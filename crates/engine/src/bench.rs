@@ -130,8 +130,8 @@ pub fn run_optional_tools(iperf_peer: Option<&str>, fio_scratch: bool) -> Vec<To
         "cyclictest",
         &[
             "--priority=1",
-            "--interval=200",
-            "--duration=3s",
+            "--interval=1000",
+            "--loops=3000",
             "--mlockall",
         ],
         8,
@@ -287,11 +287,21 @@ fn run_bounded(
 }
 
 fn cyclictest_summary(stdout: &str, stderr: &str) -> Option<String> {
-    stdout
-        .lines()
-        .chain(stderr.lines())
-        .find(|line| line.contains("Max:"))
-        .map(|line| format!("максимальная задержка: {}", line.trim()))
+    stdout.lines().chain(stderr.lines()).find_map(|line| {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let value_after = |key: &str| {
+            fields.iter().enumerate().find_map(|(index, field)| {
+                if *field == key {
+                    fields.get(index + 1)?.parse::<u64>().ok()
+                } else {
+                    field.strip_prefix(key)?.parse::<u64>().ok()
+                }
+            })
+        };
+        let cycles = value_after("C:")?;
+        let maximum = value_after("Max:")?;
+        (cycles > 0).then(|| format!("максимальная задержка: {maximum} мкс ({cycles} циклов)"))
+    })
 }
 
 fn run_fio_scratch() -> ToolSample {
@@ -584,12 +594,15 @@ mod tests {
 
     #[test]
     fn cyclictest_summary_reports_maximum_latency_line() {
-        let summary =
-            cyclictest_summary("T: 0 (test) P:1 I:200 C:99 Min: 2 Act: 3 Avg: 4 Max: 9", "");
+        let summary = cyclictest_summary(
+            "T: 0 (test) P:1 I:1000 C:3000 Min: 2 Act: 3 Avg: 4 Max: 9",
+            "",
+        );
         assert_eq!(
             summary.as_deref(),
-            Some("максимальная задержка: T: 0 (test) P:1 I:200 C:99 Min: 2 Act: 3 Avg: 4 Max: 9")
+            Some("максимальная задержка: 9 мкс (3000 циклов)")
         );
+        assert!(cyclictest_summary("T: 0 P:1 I:1000 C:0 Min: 1000000 Max: 0", "").is_none());
     }
 
     #[test]
