@@ -137,10 +137,7 @@ pub fn apply_with_guard(
                 &config,
                 format!("{} = {}\n", item.key, item.proposed).as_bytes(),
             )?;
-            let runtime = runtime_path(root, &item.key)?;
-            let mut file = fs::OpenOptions::new().write(true).open(runtime)?;
-            file.write_all(item.proposed.as_bytes())?;
-            file.flush()?;
+            write_runtime(root, &item.key, &item.proposed)?;
         }
         tx.state = "applied".into();
         save_transaction(&tx_dir, &tx)
@@ -263,10 +260,7 @@ fn now_unix() -> u64 {
 
 fn restore(root: &Path, tx: &Transaction) -> anyhow::Result<()> {
     for entry in tx.entries.iter().rev() {
-        let runtime = runtime_path(root, &entry.key)?;
-        let mut file = fs::OpenOptions::new().write(true).open(runtime)?;
-        file.write_all(entry.old_runtime.as_bytes())?;
-        file.flush()?;
+        write_runtime(root, &entry.key, &entry.old_runtime)?;
         // Restore the previous exact bytes at the same per-rule path.
         let original_config = config_path(root, &entry.rule_id)?;
         if entry.config_existed {
@@ -286,6 +280,18 @@ fn restore(root: &Path, tx: &Transaction) -> anyhow::Result<()> {
 fn runtime_path(root: &Path, key: &str) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(key == "net.core.somaxconn", "Недопустимый sysctl");
     Ok(root.join("proc/sys/net/core/somaxconn"))
+}
+fn write_runtime(root: &Path, key: &str, value: &str) -> anyhow::Result<()> {
+    let path = runtime_path(root, key)?;
+    if root == Path::new("/") {
+        let mut file = fs::OpenOptions::new().write(true).open(path)?;
+        file.write_all(value.as_bytes())?;
+        file.flush()?;
+    } else {
+        // A regular file under an injected test/chroot root emulates a proc sysctl.
+        fs::write(path, value)?;
+    }
+    Ok(())
 }
 fn config_path(root: &Path, rule_id: &str) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(
