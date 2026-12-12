@@ -36,7 +36,7 @@ jobs:
           name: tunewright-linux-amd64
           path: target/release
       - run: chmod 0755 target/release/tw
-      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client gcc
       - name: Boot disposable QEMU guest and run rollback scenarios
         env:
           TW_E2E_ARTIFACT_DIR: ${{ runner.temp }}/tunewright-e2e

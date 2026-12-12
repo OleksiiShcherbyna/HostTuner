@@ -20,6 +20,13 @@ pub struct HostScan {
     pub firewall: Option<String>,
     pub cpu_mitigations: Option<String>,
     pub sysctls: BTreeMap<String, String>,
+    pub cpu_governors: BTreeMap<String, String>,
+    pub cpu_governor_options: BTreeMap<String, Vec<String>>,
+    pub io_schedulers: BTreeMap<String, String>,
+    pub io_scheduler_options: BTreeMap<String, Vec<String>>,
+    pub disk_rotational: BTreeMap<String, bool>,
+    pub irq_counts: BTreeMap<String, u64>,
+    pub irqbalance_available: bool,
     pub listen_overflows: Option<u64>,
     pub listen_overflow_delta: Option<u64>,
     pub passive_opens_delta: Option<u64>,
@@ -200,11 +207,63 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
                 "udp",
             ))
             .collect();
-    let key = "net.core.somaxconn";
-    let path = root.join(format!("proc/sys/{}", key.replace('.', "/")));
-    if let Some(v) = read(path) {
-        s.sysctls.insert(key.into(), v.trim().into());
+    for key in [
+        "net.core.somaxconn",
+        "net.core.netdev_max_backlog",
+        "vm.swappiness",
+        "vm.nr_hugepages",
+    ] {
+        let path = root.join(format!("proc/sys/{}", key.replace('.', "/")));
+        if let Some(v) = read(path) {
+            s.sysctls.insert(key.into(), v.trim().into());
+        }
     }
+    for entry in fs::read_dir(root.join("sys/devices/system/cpu"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("cpu") || !name[3..].chars().all(|ch| ch.is_ascii_digit()) {
+            continue;
+        }
+        let cpu_path = entry.path().join("cpufreq");
+        if let Some(value) = read(cpu_path.join("scaling_governor")) {
+            s.cpu_governors.insert(name.clone(), value.trim().into());
+        }
+        if let Some(value) = read(cpu_path.join("scaling_available_governors")) {
+            s.cpu_governor_options
+                .insert(name, value.split_whitespace().map(str::to_owned).collect());
+        }
+    }
+    for entry in fs::read_dir(sys_root.join("block"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let device = entry.file_name().to_string_lossy().into_owned();
+        let scheduler = entry.path().join("queue/scheduler");
+        if let Some(value) = read(scheduler) {
+            let active = value
+                .split_whitespace()
+                .find_map(|word| word.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
+                .unwrap_or("");
+            s.io_schedulers.insert(device.clone(), active.to_owned());
+            s.io_scheduler_options.insert(
+                device.clone(),
+                value
+                    .split_whitespace()
+                    .map(|word| word.trim_matches(['[', ']']).to_owned())
+                    .collect(),
+            );
+        }
+        if let Some(value) = read(entry.path().join("queue/rotational")) {
+            s.disk_rotational.insert(device, value.trim() == "1");
+        }
+    }
+    s.irqbalance_available =
+        root.join("usr/bin/irqbalance").exists() || root.join("usr/sbin/irqbalance").exists();
+    s.irq_counts = parse_irq_counts(&read(proc_root.join("interrupts")).unwrap_or_default());
     let snmp = read(proc_root.join("net/netstat")).unwrap_or_default();
     s.listen_overflows = parse_named_counter(&snmp, "TcpExt", "ListenOverflows");
     let snmp = read(proc_root.join("net/snmp")).unwrap_or_default();
@@ -271,6 +330,23 @@ fn parse_routes(data: &str) -> Vec<String> {
             let destination = ipv4_from_proc_hex(columns.get(1)?)?;
             let gateway = ipv4_from_proc_hex(columns.get(2)?)?;
             Some(format!("{iface}: {destination} через {gateway}"))
+        })
+        .collect()
+}
+fn parse_irq_counts(data: &str) -> BTreeMap<String, u64> {
+    data.lines()
+        .filter_map(|line| {
+            let (irq, rest) = line.split_once(':')?;
+            let irq = irq.trim();
+            if irq.is_empty() || !irq.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            let total = rest
+                .split_whitespace()
+                .take_while(|v| v.chars().all(|c| c.is_ascii_digit()))
+                .filter_map(|v| v.parse::<u64>().ok())
+                .sum();
+            Some((irq.to_owned(), total))
         })
         .collect()
 }
@@ -372,8 +448,12 @@ mod tests {
             "proc/self",
             "proc/net",
             "proc/sys/net/core",
+            "proc/sys/vm",
             "sys/block",
+            "sys/block/vda/queue",
+            "sys/devices/system/cpu/cpu0/cpufreq",
             "sys/devices/system/cpu/vulnerabilities",
+            "usr/bin",
         ] {
             fs::create_dir_all(root.join(path)).unwrap();
         }
@@ -396,6 +476,30 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("proc/sys/net/core/somaxconn"), "128\n").unwrap();
+        fs::write(root.join("proc/sys/vm/swappiness"), "60\n").unwrap();
+        fs::write(root.join("proc/sys/vm/nr_hugepages"), "0\n").unwrap();
+        fs::write(
+            root.join("proc/interrupts"),
+            "           CPU0 CPU1\n  0: 10 20 IO-APIC  timer\nNMI: 3 4 Non-maskable\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
+            "powersave\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors"),
+            "powersave performance\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("sys/block/vda/queue/scheduler"),
+            "[mq-deadline] none\n",
+        )
+        .unwrap();
+        fs::write(root.join("sys/block/vda/queue/rotational"), "0\n").unwrap();
+        fs::write(root.join("usr/bin/irqbalance"), "").unwrap();
         let s = scan_from(root, &root.join("proc"), &root.join("sys"));
         assert_eq!(s.os.as_deref(), Some("Example Linux"));
         assert_eq!(s.kernel.as_deref(), Some("6.1-test"));
@@ -405,5 +509,28 @@ mod tests {
             Some("128")
         );
         assert_eq!(s.mounts, vec!["/ ext4 (/dev/vda1)"]);
+        assert_eq!(
+            s.sysctls.get("vm.swappiness").map(String::as_str),
+            Some("60")
+        );
+        assert_eq!(
+            s.cpu_governors.get("cpu0").map(String::as_str),
+            Some("powersave")
+        );
+        assert_eq!(
+            s.cpu_governor_options.get("cpu0").unwrap(),
+            &["powersave", "performance"]
+        );
+        assert_eq!(
+            s.io_schedulers.get("vda").map(String::as_str),
+            Some("mq-deadline")
+        );
+        assert_eq!(
+            s.io_scheduler_options.get("vda").unwrap(),
+            &["mq-deadline", "none"]
+        );
+        assert_eq!(s.disk_rotational.get("vda"), Some(&false));
+        assert_eq!(s.irq_counts.get("0"), Some(&30));
+        assert!(s.irqbalance_available);
     }
 }

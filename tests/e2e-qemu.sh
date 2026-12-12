@@ -125,6 +125,20 @@ cat /tmp/tw-apply.log
 exit 1
 SH
 chmod +x "$TMP/kill-apply.sh"
+cat > "$TMP/snapshot-v02.py" <<'PY'
+import glob,json,os
+result={"swappiness":open("/proc/sys/vm/swappiness").read().strip(),"governors":{},"schedulers":{}}
+for path in sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor")):
+    cpu=path.split("/")[-3]
+    result["governors"][cpu]=open(path).read().strip()
+for path in sorted(glob.glob("/sys/block/*/queue/scheduler")):
+    active=None
+    for word in open(path).read().split():
+        if word.startswith("[") and word.endswith("]"):
+            active=word[1:-1]
+    result["schedulers"][path.split("/")[3]]=active
+print(json.dumps(result,sort_keys=True))
+PY
 cat > "$TMP/hold-sysctl-write.c" <<'C'
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -152,10 +166,12 @@ ssize_t write(int fd, const void *buf, size_t count) {
 }
 C
 gcc -shared -fPIC -O2 -o "$TMP/hold-sysctl-write.so" "$TMP/hold-sysctl-write.c" -ldl
-"${SCP[@]}" "$TMP/hold.py" "$TMP/pressure.py" "$TMP/kill-apply.sh" "$TMP/hold-sysctl-write.so" twtest@127.0.0.1:/tmp/
+"${SCP[@]}" "$TMP/hold.py" "$TMP/pressure.py" "$TMP/kill-apply.sh" "$TMP/hold-sysctl-write.so" "$TMP/snapshot-v02.py" twtest@127.0.0.1:/tmp/
 ssh_vm 'sudo install -o root -g root -m 0644 /tmp/hold.py /usr/local/lib/tw-e2e/hold.py; sudo install -o root -g root -m 0644 /tmp/pressure.py /usr/local/lib/tw-e2e/pressure.py; sudo install -o root -g root -m 0755 /tmp/kill-apply.sh /usr/local/sbin/tw-e2e-kill-apply'
-ssh_vm 'sudo install -o root -g root -m 0644 /tmp/hold-sysctl-write.so /usr/local/lib/tw-e2e/hold-sysctl-write.so'
-ssh_vm 'sudo sysctl -w net.core.somaxconn=128; test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf; sudo tw bench'
+ssh_vm 'sudo install -o root -g root -m 0644 /tmp/hold-sysctl-write.so /usr/local/lib/tw-e2e/hold-sysctl-write.so; sudo install -o root -g root -m 0755 /tmp/snapshot-v02.py /usr/local/sbin/tw-e2e-snapshot-v02'
+# Install optional benchmark tools only in the disposable guest and provide an explicit local iperf3 peer.
+ssh_vm 'sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fio sysbench iperf3 rt-tests && sudo systemd-run --quiet --unit=tw-e2e-iperf --collect /usr/bin/iperf3 -s -p 5201'
+ssh_vm 'sudo sysctl -w net.core.somaxconn=128 vm.swappiness=60; test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf; sudo tw bench --iperf-peer 127.0.0.1 --fio-scratch'
 
 stop_pressure() { ssh_vm 'sudo systemctl stop tw-e2e-pressure.service tw-e2e-hold.service >/dev/null 2>&1 || true'; sleep 1; }
 start_pressure() {
@@ -230,4 +246,18 @@ assert_original "$id" || fail kill-during-apply
 record kill-during-apply PASS
 
 stop_pressure
+
+# v0.2 low-latency sysctl/sysfs application and exact rollback.
+ssh_vm 'sudo sysctl -w vm.swappiness=60 >/dev/null; sudo /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-before.json; sudo tw bench --iperf-peer 127.0.0.1 --fio-scratch'
+plan=$(ssh_vm 'sudo tw plan low-latency')
+printf '%s\n' "$plan" | tee -a "$LOG"
+grep -q 'vm.swappiness: 60 → 10' <<<"$plan" || fail low-latency-plan
+id=$(ssh_vm "printf 'ПРИМЕНИТЬ\\n' | sudo /usr/local/bin/tw apply low-latency" | sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\\1/p' | tail -n1)
+[[ -n "$id" ]] || fail low-latency-apply
+after_output=$(ssh_vm 'sudo tw bench --after --iperf-peer 127.0.0.1 --fio-scratch')
+printf '%s\n' "$after_output" | tee -a "$LOG"
+grep -q 'vm.swappiness: 60 → 10' <<<"$after_output" || fail low-latency-after-bench
+ssh_vm "test \"\$(sudo sysctl -n vm.swappiness)\" = 10; test \"\$(sudo cat /etc/sysctl.d/91-tunewright-low-latency.conf)\" = 'vm.swappiness = 10'; sudo tw rollback $id; sudo /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-after.json; cmp -s /tmp/tw-v02-before.json /tmp/tw-v02-after.json; test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf"
+record low-latency-apply-rollback PASS
+
 echo "ALL QEMU VM SCENARIOS PASSED: $DISTRO"

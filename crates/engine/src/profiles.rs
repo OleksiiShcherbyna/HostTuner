@@ -10,6 +10,20 @@ pub struct Profile {
     pub sources: Vec<String>,
     #[serde(default)]
     pub rules: Vec<Rule>,
+    #[serde(default)]
+    pub checks: Vec<ProfileCheck>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileCheck {
+    pub id: String,
+    pub area: String,
+    pub interface: String,
+    pub target: String,
+    pub summary: String,
+    pub risk: String,
+    pub vm_note: String,
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,16 +84,26 @@ fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
         anyhow::bail!("Неподдерживаемая версия профиля");
     }
     for r in &p.rules {
-        if r.key != "net.core.somaxconn"
-            || r.id != "web.listen-backlog"
-            || !r.requires_listen_overflow
-        {
+        let valid = match r.key.as_str() {
+            "net.core.somaxconn" => r.id == "web.listen-backlog" && r.requires_listen_overflow,
+            "vm.swappiness" => r.id == "low-latency.swappiness" && !r.requires_listen_overflow,
+            _ => false,
+        };
+        if !valid {
             anyhow::bail!("Недопустимый ключ настройки: {}", r.key);
         }
         crate::tune::validate_action(&crate::tune::Action::Sysctl {
             key: r.key.clone(),
             value: r.value.clone(),
         })?;
+    }
+    for check in &p.checks {
+        if !matches!(
+            check.interface.as_str(),
+            "cpu-governor" | "irq" | "hugepages" | "io-scheduler" | "network" | "swappiness"
+        ) {
+            anyhow::bail!("Недопустимая проверка профиля: {}", check.interface);
+        }
     }
     Ok(p)
 }

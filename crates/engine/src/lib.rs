@@ -17,40 +17,121 @@ pub fn build_plan(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
     if !scan.supported_platform {
         return Vec::new();
     }
-    profile
-        .rules
-        .iter()
-        .filter_map(|rule| {
-            let observed = scan.sysctls.get(&rule.key)?;
-            let current = observed.parse::<i64>().ok()?;
-            let target = rule.value.parse::<i64>().ok()?;
-            let overflow = scan.listen_overflow_delta.unwrap_or(0);
-            let pressured: Vec<_> = scan.listener_queues.iter()
-                .filter(|listener| listener.at_capacity() && listener.backlog_limit as i64 == current && listener.process.is_some() && listener.pid.is_some())
-                .collect();
-            if current < target && overflow > 0 && !pressured.is_empty() {
-                Some(Recommendation {
-                    id: rule.id.clone(),
-                    key: rule.key.clone(),
-                    current: observed.clone(),
-                    proposed: rule.value.clone(),
-                    summary: rule.summary.clone(),
-                    expected_effect: rule.expected_effect.clone(),
-                    risk: format!("{} Очередь приложения может иметь собственный меньший предел. Проверьте настройку приложения и перезапустите службу; если её предел ниже нового значения, увеличение не поможет.", rule.risk),
-                    reboot_required: rule.reboot_required,
-                    service_restart: rule.service_restart.clone(),
-                    evidence: format!("{key}={current}; TcpExtListenOverflows delta={overflow}/500ms; кандидаты: {listeners}", key=rule.key, listeners=pressured.iter().map(|item| item.attribution()).collect::<Vec<_>>().join("; ")),
+    let mut plan = Vec::new();
+    for rule in &profile.rules {
+        let Some(observed) = scan.sysctls.get(&rule.key) else {
+            continue;
+        };
+        let Ok(current) = observed.parse::<i64>() else {
+            continue;
+        };
+        let Ok(target) = rule.value.parse::<i64>() else {
+            continue;
+        };
+        if rule.requires_listen_overflow {
+            let pressured: Vec<_> = scan
+                .listener_queues
+                .iter()
+                .filter(|l| {
+                    l.at_capacity()
+                        && l.backlog_limit as i64 == current
+                        && l.process.is_some()
+                        && l.pid.is_some()
                 })
-            } else {
-                None
+                .collect();
+            let overflow = scan.listen_overflow_delta.unwrap_or(0);
+            if current < target && overflow > 0 && !pressured.is_empty() {
+                plan.push(recommendation(
+                    rule,
+                    observed,
+                    &format!(
+                        "{}; TcpExt.ListenOverflows delta={overflow}/500ms; кандидаты: {}",
+                        rule.key,
+                        pressured
+                            .iter()
+                            .map(|l| l.attribution())
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ),
+                ));
             }
-        })
-        .collect()
+        } else if current != target {
+            plan.push(recommendation(
+                rule,
+                observed,
+                &format!(
+                    "Текущее значение {} прочитано из /proc/sys; поддерживаемый диапазон проверен.",
+                    rule.key
+                ),
+            ));
+        }
+    }
+    for check in &profile.checks {
+        match check.interface.as_str() {
+            "cpu-governor" => {
+                for (cpu, current) in &scan.cpu_governors {
+                    if scan
+                        .cpu_governor_options
+                        .get(cpu)
+                        .is_some_and(|options| options.iter().any(|v| v == &check.target))
+                        && current != &check.target
+                    {
+                        plan.push(Recommendation::from_check(
+                            check,
+                            format!("cpu:{cpu}"),
+                            current.clone(),
+                            check.target.clone(),
+                            format!("{cpu}: target is listed in scaling_available_governors"),
+                        ));
+                    }
+                }
+            }
+            "io-scheduler" => {
+                for (device, options) in &scan.io_scheduler_options {
+                    let Some(rotational) = scan.disk_rotational.get(device) else {
+                        continue;
+                    };
+                    let target = if *rotational { "mq-deadline" } else { "none" };
+                    let current = scan.io_schedulers.get(device).cloned().unwrap_or_default();
+                    if options.iter().any(|v| v == target) && current != target {
+                        plan.push(Recommendation::from_check(
+                            check,
+                            format!("block:{device}"),
+                            current,
+                            target.into(),
+                            format!(
+                                "Устройство {device}; доступные scheduler: {}",
+                                options.join(", ")
+                            ),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    plan
+}
+
+fn recommendation(rule: &Rule, current: &str, evidence: &str) -> Recommendation {
+    Recommendation {
+        id: rule.id.clone(),
+        key: rule.key.clone(),
+        current: current.into(),
+        proposed: rule.value.clone(),
+        summary: rule.summary.clone(),
+        expected_effect: rule.expected_effect.clone(),
+        risk: rule.risk.clone(),
+        reboot_required: rule.reboot_required,
+        service_restart: rule.service_restart.clone(),
+        evidence: evidence.into(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Recommendation {
     pub id: String,
+    /// Allowlisted sysctl key, `cpu:cpuN`, or `block:<device>`; never a raw path.
     pub key: String,
     pub current: String,
     pub proposed: String,
@@ -60,6 +141,32 @@ pub struct Recommendation {
     pub reboot_required: bool,
     pub service_restart: Option<String>,
     pub evidence: String,
+}
+impl Recommendation {
+    fn from_check(
+        check: &profiles::ProfileCheck,
+        key: String,
+        current: String,
+        proposed: String,
+        evidence: String,
+    ) -> Self {
+        let suffix = key
+            .strip_prefix("cpu:")
+            .or_else(|| key.strip_prefix("block:"))
+            .unwrap_or("setting");
+        Self {
+            id: format!("low-latency.{}.{suffix}", check.id),
+            key,
+            current,
+            proposed,
+            summary: check.summary.clone(),
+            expected_effect: check.vm_note.clone(),
+            risk: check.risk.clone(),
+            reboot_required: false,
+            service_restart: None,
+            evidence,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -88,5 +195,30 @@ mod tests {
         scan.listener_queues[0].backlog_limit = 128;
         scan.listener_queues[0].pid = None;
         assert!(build_plan(&profile, &scan).is_empty());
+    }
+
+    #[test]
+    fn low_latency_plan_only_offers_supported_sysfs_controls() {
+        let profile = profiles::builtin("low-latency").unwrap();
+        let mut scan = HostScan {
+            supported_platform: true,
+            ..HostScan::default()
+        };
+        scan.sysctls.insert("vm.swappiness".into(), "60".into());
+        scan.cpu_governors.insert("cpu0".into(), "powersave".into());
+        scan.cpu_governor_options.insert(
+            "cpu0".into(),
+            vec!["powersave".into(), "performance".into()],
+        );
+        scan.io_schedulers
+            .insert("vda".into(), "mq-deadline".into());
+        scan.io_scheduler_options
+            .insert("vda".into(), vec!["none".into(), "mq-deadline".into()]);
+        scan.disk_rotational.insert("vda".into(), false);
+        let plan = build_plan(&profile, &scan);
+        assert!(plan.iter().any(|r| r.key == "vm.swappiness"));
+        assert!(plan.iter().any(|r| r.key == "cpu:cpu0"));
+        assert!(plan.iter().any(|r| r.key == "block:vda"));
+        assert!(!plan.iter().any(|r| r.key.contains("irq")));
     }
 }

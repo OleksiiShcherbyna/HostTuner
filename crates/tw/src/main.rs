@@ -22,6 +22,12 @@ enum Command {
     Bench {
         #[arg(long)]
         after: bool,
+        /// Explicit remote iperf3 server; the benchmark sends network traffic for five seconds.
+        #[arg(long)]
+        iperf_peer: Option<String>,
+        /// Opt in to writing and reading a 16 MiB temporary scratch file for fio.
+        #[arg(long)]
+        fio_scratch: bool,
     },
     Report,
     Apply {
@@ -109,10 +115,16 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
-        Command::Bench { after } => {
+        Command::Bench {
+            after,
+            iperf_peer,
+            fio_scratch,
+        } => {
             require_root()?;
             let scan = scan_host();
-            let measurement = tw_engine::bench::measure(&scan);
+            let mut measurement = tw_engine::bench::measure(&scan);
+            measurement.tools =
+                tw_engine::bench::run_optional_tools(iperf_peer.as_deref(), fio_scratch);
             let dir = std::path::Path::new("/var/lib/tunewright/benchmarks");
             if after {
                 let before = tw_engine::bench::load_baseline(std::path::Path::new("/"))?;
@@ -135,6 +147,9 @@ fn main() -> anyhow::Result<()> {
                     "Базовый замер сохранён: {} операций/с. Он короткий и синтетический; прирост приложений не гарантируется.",
                     measurement.operations_per_second
                 );
+                for tool in &measurement.tools {
+                    println!("{}: {}", tool.tool, tool.result);
+                }
             }
         }
         Command::Report => {
@@ -175,9 +190,15 @@ fn main() -> anyhow::Result<()> {
                 "Подтверждение не совпало; изменений нет"
             );
             let id = tw_engine::apply::apply(std::path::Path::new("/"), &plan, true)?;
-            println!(
-                "Применено. Подтвердите, что доступ по SSH сохранился, в течение 2 минут: sudo tw confirm {id}. Если подтверждения не будет, Tunewright автоматически отменит сетевое изменение."
-            );
+            if plan.iter().any(|item| item.key.starts_with("net.")) {
+                println!(
+                    "Применено. Подтвердите, что доступ по SSH сохранился, в течение 2 минут: sudo tw confirm {id}. Если подтверждения не будет, Tunewright автоматически отменит сетевое изменение."
+                );
+            } else {
+                println!(
+                    "Применено. Для возврата исходных значений выполните: sudo tw rollback {id}."
+                );
+            }
         }
         Command::Rollback { transaction } => {
             require_root()?;

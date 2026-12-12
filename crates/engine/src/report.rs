@@ -16,7 +16,122 @@ pub fn render_profile(
     scan: &HostScan,
     items: &[Recommendation],
 ) -> String {
-    render_plan_with_sources(&profile.id, scan, items, profile.sources.clone())
+    let mut output = render_plan_with_sources(&profile.id, scan, items, profile.sources.clone());
+    for check in &profile.checks {
+        let (support, observed) = match check.interface.as_str() {
+            "cpu-governor" if scan.cpu_governors.is_empty() => (
+                "не поддерживается/не виден",
+                "cpufreq-интерфейс отсутствует".to_owned(),
+            ),
+            "cpu-governor" => {
+                let supported = scan
+                    .cpu_governor_options
+                    .values()
+                    .filter(|values| values.iter().any(|v| v == &check.target))
+                    .count();
+                (
+                    if supported == scan.cpu_governors.len() {
+                        "поддерживается"
+                    } else {
+                        "частично или не поддерживается"
+                    },
+                    format!(
+                        "governors {}/{} CPU поддерживают {}; текущие: {}",
+                        supported,
+                        scan.cpu_governors.len(),
+                        check.target,
+                        scan.cpu_governors
+                            .iter()
+                            .map(|(cpu, v)| format!("{cpu}={v}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                )
+            }
+            "irq" => (
+                if scan.irq_counts.is_empty() {
+                    "счётчики недоступны"
+                } else {
+                    "только наблюдение"
+                },
+                format!(
+                    "IRQ записей: {}; irqbalance доступен: {}",
+                    scan.irq_counts.len(),
+                    if scan.irqbalance_available {
+                        "да"
+                    } else {
+                        "нет"
+                    }
+                ),
+            ),
+            "hugepages" => (
+                if scan.sysctls.contains_key("vm.nr_hugepages") {
+                    "поддерживается, без автоизменения"
+                } else {
+                    "интерфейс недоступен"
+                },
+                format!(
+                    "текущий vm.nr_hugepages={}",
+                    scan.sysctls
+                        .get("vm.nr_hugepages")
+                        .map(String::as_str)
+                        .unwrap_or("неизвестно")
+                ),
+            ),
+            "io-scheduler" => (
+                if scan.io_scheduler_options.is_empty() {
+                    "устройства не обнаружены"
+                } else {
+                    "проверено на обнаруженных устройствах"
+                },
+                scan.io_scheduler_options
+                    .iter()
+                    .map(|(d, opts)| {
+                        format!(
+                            "{d}: сейчас {}, доступны {}",
+                            scan.io_schedulers.get(d).map(String::as_str).unwrap_or("?"),
+                            opts.join("/")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
+            "network" => (
+                if scan.sysctls.contains_key("net.core.somaxconn") {
+                    "поддерживается при измеренном переполнении"
+                } else {
+                    "интерфейс недоступен"
+                },
+                format!(
+                    "net.core.somaxconn={}",
+                    scan.sysctls
+                        .get("net.core.somaxconn")
+                        .map(String::as_str)
+                        .unwrap_or("неизвестно")
+                ),
+            ),
+            "swappiness" => (
+                if scan.sysctls.contains_key("vm.swappiness") {
+                    "поддерживается"
+                } else {
+                    "интерфейс недоступен"
+                },
+                format!(
+                    "текущее vm.swappiness={}",
+                    scan.sysctls
+                        .get("vm.swappiness")
+                        .map(String::as_str)
+                        .unwrap_or("неизвестно")
+                ),
+            ),
+            _ => ("неизвестно", String::new()),
+        };
+        output.push_str(&format!("\nПроверка: {} · {}\n  Поддержка: {support}. {observed}\n  Что делать: {}\n  Риск: {}\n  Замер в VM: {}\n", check.area, check.id, check.summary, check.risk, check.vm_note));
+    }
+    if !profile.checks.is_empty() {
+        output.push_str("\nСравнение: выполните `sudo tw bench` до применения и `sudo tw bench --after` после. Значения governor, IRQ и scheduler показывают изменение настройки, но не доказывают снижение задержек на физическом сервере.\n");
+    }
+    output
 }
 
 fn render_plan_with_sources(

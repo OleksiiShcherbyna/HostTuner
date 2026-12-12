@@ -1,5 +1,21 @@
 version = 1
 id = "low-latency"
 title = "Малая задержка"
-sources = ["https://docs.kernel.org/admin-guide/pm/cpufreq.html — интерфейс CPU frequency scaling"]
-rules = []
+sources = [
+  "https://docs.kernel.org/admin-guide/pm/cpufreq.html — governor CPU",
+  "https://docs.kernel.org/admin-guide/sysctl/vm.html — vm.swappiness и huge pages",
+  "https://docs.kernel.org/block/ — планировщики блочных устройств",
+  "https://docs.kernel.org/admin-guide/sysctl/net.html — сетевые очереди",
+]
+rules = [
+  { id = "low-latency.swappiness", key = "vm.swappiness", value = "10", summary = "Снизить склонность ядра выгружать анонимную память в swap.", expected_effect = "Может уменьшить паузы при работе с памятью; эффект зависит от нагрузки и объёма RAM.", risk = "При нехватке памяти процессы могут быть завершены раньше; следите за доступной памятью и swap.", reboot_required = false },
+  { id = "web.listen-backlog", key = "net.core.somaxconn", value = "4096", summary = "Поднять верхний предел очереди новых сетевых подключений.", expected_effect = "Может помочь только при измеренных переполнениях и достаточном backlog приложения.", risk = "Увеличивает память, занятую очередями; требует проверить лимит самого приложения.", reboot_required = false, service_restart = "служба приложения, чтобы повторно открыть listening socket", requires_listen_overflow = true },
+]
+checks = [
+  { id = "cpu-governor", area = "CPU", interface = "cpu-governor", target = "performance", summary = "Проверить, можно ли временно выбрать governor performance на всех CPU.", risk = "Выше энергопотребление и нагрев; на VPS governor обычно контролирует гипервизор.", vm_note = "Даже если интерфейс виден, QEMU не подтверждает частоты и задержки физического CPU." },
+  { id = "irq", area = "Прерывания", interface = "irq", target = "observe", summary = "Снять счётчики IRQ и проверить наличие irqbalance.", risk = "Закрепление IRQ за CPU без измерений может ухудшить задержки и пропускную способность.", vm_note = "Распределение виртуальных IRQ не доказывает поведение физических устройств; автоматически affinity не меняется." },
+  { id = "hugepages", area = "Huge pages", interface = "hugepages", target = "observe", summary = "Показать поддержку и текущее число huge pages.", risk = "Резервирование памяти может оставить приложения без RAM; размер зависит от приложения.", vm_note = "QEMU не моделирует приложение, потребляющее huge pages; резерв не меняется автоматически." },
+  { id = "io-scheduler", area = "Диски", interface = "io-scheduler", target = "auto", summary = "Для вращающегося диска предложить mq-deadline, для устройства без вращения — none, только если это поддерживается.", risk = "Оптимальный scheduler зависит от контроллера и очередей приложения; смена действует только до перезагрузки.", vm_note = "Виртуальный диск не показывает задержки и особенности физического накопителя." },
+  { id = "network", area = "Сеть", interface = "network", target = "measured-only", summary = "Менять сетевой backlog только при повторно измеренных переполнениях и заполненном сокете.", risk = "Глобальные счётчики не указывают виноватый сокет без проверки процесса и его backlog.", vm_note = "В VM проверяется механизм очереди; это не прогноз пропускной способности реальной сети." },
+  { id = "swappiness", area = "Обмен памяти", interface = "swappiness", target = "10", summary = "Снижать swap активных процессов менее охотно.", risk = "Если RAM закончится, ядро может раньше завершить процессы; эффект зависит от нагрузки и памяти.", vm_note = "Смена параметра проверяется в VM; выигрыш приложения без контролируемого memory-pressure теста не подтверждён." },
+]

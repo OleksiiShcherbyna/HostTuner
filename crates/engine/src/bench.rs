@@ -2,9 +2,12 @@
 use crate::{HostScan, scan::ListenerQueue};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs,
     hint::black_box,
+    io::Write,
     path::Path,
+    process::{Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -26,6 +29,25 @@ pub struct Measurement {
     pub operations: u64,
     pub operations_per_second: u64,
     pub network: NetworkSample,
+    #[serde(default)]
+    pub settings: SettingsSnapshot,
+    #[serde(default)]
+    pub tools: Vec<ToolSample>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SettingsSnapshot {
+    pub swappiness: Option<String>,
+    pub hugepages: Option<String>,
+    pub cpu_governors: BTreeMap<String, String>,
+    pub io_schedulers: BTreeMap<String, String>,
+    pub irq_total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolSample {
+    pub tool: String,
+    pub result: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,7 +98,269 @@ pub fn measure(scan: &HostScan) -> Measurement {
             passive_opens_delta: scan.passive_opens_delta,
             listeners: scan.listener_queues.clone(),
         },
+        settings: SettingsSnapshot {
+            swappiness: scan.sysctls.get("vm.swappiness").cloned(),
+            hugepages: scan.sysctls.get("vm.nr_hugepages").cloned(),
+            cpu_governors: scan.cpu_governors.clone(),
+            io_schedulers: scan.io_schedulers.clone(),
+            irq_total: scan.irq_counts.values().copied().sum(),
+        },
+        tools: Vec::new(),
     }
+}
+
+/// Runs only bounded, fixed-argument benchmarks. `--fio-scratch` opts in to a
+/// 16 MiB temporary scratch-file write; no block device is ever opened.
+pub fn run_optional_tools(iperf_peer: Option<&str>, fio_scratch: bool) -> Vec<ToolSample> {
+    let mut samples = Vec::new();
+    samples.push(run_fixed(
+        "sysbench",
+        "sysbench",
+        &[
+            "cpu",
+            "--threads=1",
+            "--time=5",
+            "--cpu-max-prime=20000",
+            "run",
+        ],
+        8,
+    ));
+    samples.push(run_fixed(
+        "cyclictest",
+        "cyclictest",
+        &[
+            "--quiet",
+            "--priority=1",
+            "--interval=200",
+            "--duration=3s",
+            "--mlockall",
+        ],
+        8,
+    ));
+    if let Some(peer) = iperf_peer {
+        if safe_peer(peer) {
+            samples.push(run_fixed(
+                "iperf3",
+                "iperf3",
+                &["-c", peer, "-t", "5", "-P", "1", "-J"],
+                8,
+            ));
+        } else {
+            samples.push(ToolSample {
+                tool: "iperf3".into(),
+                result: "пропущен: неверное имя узла/адрес".into(),
+            });
+        }
+    } else {
+        samples.push(ToolSample {
+            tool: "iperf3".into(),
+            result: "не запускался: задайте peer явно через --iperf-peer".into(),
+        });
+    }
+    if fio_scratch {
+        samples.push(run_fio_scratch());
+    } else {
+        samples.push(ToolSample { tool: "fio".into(), result: "не запускался: для записи scratch-файла укажите --fio-scratch; блочные устройства не открываются".into() });
+    }
+    samples
+}
+
+fn safe_peer(peer: &str) -> bool {
+    !peer.is_empty()
+        && peer.len() <= 253
+        && peer
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'_'))
+}
+
+fn run_fixed(name: &str, executable: &str, args: &[&str], limit_secs: u64) -> ToolSample {
+    let Some(path) = find_executable(executable) else {
+        return ToolSample {
+            tool: name.into(),
+            result: "не установлен; пропущен".into(),
+        };
+    };
+    match run_bounded(&path, args, limit_secs) {
+        Ok((status, output)) if status.success() => {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let summary = match name {
+                "iperf3" => serde_json::from_slice::<serde_json::Value>(&output.stdout)
+                    .ok()
+                    .and_then(|v| {
+                        v.pointer("/end/sum_received/bits_per_second")
+                            .and_then(|n| n.as_f64())
+                    })
+                    .map(|bps| format!("получено {:.2} Mbit/s за 5 секунд", bps / 1_000_000.0)),
+                "fio" => serde_json::from_slice::<serde_json::Value>(&output.stdout)
+                    .ok()
+                    .and_then(|v| v.pointer("/jobs/0/read/bw_bytes").and_then(|n| n.as_f64()))
+                    .map(|bps| format!("чтение scratch-файла {:.2} MiB/s", bps / 1_048_576.0)),
+                _ => {
+                    let lines = text
+                        .lines()
+                        .filter(|l| l.contains("events per second") || l.contains("Max Latencies"))
+                        .take(4)
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    (!lines.is_empty()).then_some(lines)
+                }
+            }
+            .unwrap_or_else(|| "завершён; итоговая метрика не распознана".into());
+            ToolSample {
+                tool: name.into(),
+                result: if summary.is_empty() {
+                    "завершён; метрика в стандартном выводе не распознана".into()
+                } else {
+                    summary
+                },
+            }
+        }
+        Ok((status, output)) => ToolSample {
+            tool: name.into(),
+            result: format!(
+                "код {}; {}",
+                status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&output.stderr)
+                    .lines()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+        },
+        Err(error) => ToolSample {
+            tool: name.into(),
+            result: format!("ошибка запуска/таймаут: {error}"),
+        },
+    }
+}
+
+fn find_executable(name: &str) -> Option<std::path::PathBuf> {
+    ["/usr/bin", "/usr/sbin", "/bin", "/sbin"]
+        .iter()
+        .map(|dir| Path::new(dir).join(name))
+        .find(|path| path.is_file())
+}
+
+fn run_bounded(
+    path: &Path,
+    args: &[&str],
+    limit_secs: u64,
+) -> std::io::Result<(std::process::ExitStatus, std::process::Output)> {
+    let mut child = Command::new(path)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(limit_secs);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            if let Some(mut pipe) = child.stdout.take() {
+                use std::io::Read;
+                pipe.read_to_end(&mut stdout)?;
+            }
+            if let Some(mut pipe) = child.stderr.take() {
+                use std::io::Read;
+                pipe.read_to_end(&mut stderr)?;
+            }
+            return Ok((
+                status,
+                std::process::Output {
+                    status,
+                    stdout,
+                    stderr,
+                },
+            ));
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "превышен лимит времени",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn run_fio_scratch() -> ToolSample {
+    let Some(path) = find_executable("fio") else {
+        return ToolSample {
+            tool: "fio".into(),
+            result: "не установлен; пропущен".into(),
+        };
+    };
+    let scratch = std::env::temp_dir().join(format!("tunewright-fio-{}.tmp", std::process::id()));
+    let created = (|| -> std::io::Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&scratch)?;
+        let block = [0u8; 64 * 1024];
+        for _ in 0..256 {
+            file.write_all(&block)?;
+        }
+        file.sync_all()
+    })();
+    if let Err(error) = created {
+        let _ = fs::remove_file(&scratch);
+        return ToolSample {
+            tool: "fio".into(),
+            result: format!("scratch-файл не создан: {error}"),
+        };
+    }
+    let filename = scratch.to_string_lossy().into_owned();
+    let result = match run_bounded(
+        &path,
+        &[
+            "--name=tw-read",
+            "--rw=read",
+            "--bs=4k",
+            "--ioengine=sync",
+            "--direct=1",
+            "--runtime=3",
+            "--time_based",
+            "--output-format=json",
+            "--readonly",
+            "--filename",
+            &filename,
+            "--size=16m",
+        ],
+        8,
+    ) {
+        Ok((status, output)) if status.success() => {
+            let rate = serde_json::from_slice::<serde_json::Value>(&output.stdout)
+                .ok()
+                .and_then(|v| v.pointer("/jobs/0/read/bw_bytes").and_then(|n| n.as_f64()));
+            ToolSample {
+                tool: "fio".into(),
+                result: rate
+                    .map(|v| format!("чтение scratch-файла {:.2} MiB/s", v / 1_048_576.0))
+                    .unwrap_or_else(|| "завершён; итоговая метрика не распознана".into()),
+            }
+        }
+        Ok((status, output)) => ToolSample {
+            tool: "fio".into(),
+            result: format!(
+                "код {}; {}",
+                status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&output.stderr)
+                    .lines()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+        },
+        Err(error) => ToolSample {
+            tool: "fio".into(),
+            result: format!("ошибка/таймаут: {error}"),
+        },
+    };
+    let _ = fs::remove_file(scratch);
+    result
 }
 
 pub fn store_baseline(root: &Path, measurement: &Measurement) -> anyhow::Result<()> {
@@ -146,7 +430,7 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
         Comparison::Inconclusive => "недостаточно сопоставимых данных",
     };
     let network = compare_network(&before.network, &after.network);
-    format!(
+    let mut output = format!(
         "Синтетический однопоточный CPU-тест: {verdict} ({percent:+.1}%).\nДо: {} операций/с; после: {} операций/с.\nЭффект на TCP backlog: {network}\nОкна: overflow {:?}/{:?}; passive opens {:?}/{:?}.\nОкна короткие и не создают контролируемую нагрузку; при различии трафика или слушателей вывод неопределённый. CPU-тест не предсказывает ускорение приложения.\n",
         before.operations_per_second,
         after.operations_per_second,
@@ -154,7 +438,41 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
         after.network.listen_overflows_delta,
         before.network.passive_opens_delta,
         after.network.passive_opens_delta
-    )
+    );
+    for (label, old, new) in [
+        (
+            "vm.swappiness",
+            before.settings.swappiness.as_deref(),
+            after.settings.swappiness.as_deref(),
+        ),
+        (
+            "vm.nr_hugepages",
+            before.settings.hugepages.as_deref(),
+            after.settings.hugepages.as_deref(),
+        ),
+    ] {
+        if old != new {
+            output.push_str(&format!(
+                "{label}: {} → {}\n",
+                old.unwrap_or("неизвестно"),
+                new.unwrap_or("неизвестно")
+            ));
+        }
+    }
+    output.push_str(&format!("CPU governor: {}; I/O scheduler: {}; IRQ total до/после: {}/{}. Значения подтверждают только изменение параметров/счётчиков, не улучшение задержки. Эффект физического CPU, IRQ и накопителя в QEMU не проверен.\n", if before.settings.cpu_governors != after.settings.cpu_governors { "изменён" } else { "без изменения" }, if before.settings.io_schedulers != after.settings.io_schedulers { "изменён" } else { "без изменения" }, before.settings.irq_total, after.settings.irq_total));
+    for new in &after.tools {
+        let old = before
+            .tools
+            .iter()
+            .find(|item| item.tool == new.tool)
+            .map(|item| item.result.as_str())
+            .unwrap_or("нет парного замера");
+        output.push_str(&format!(
+            "{}: до [{}], после [{}]\n",
+            new.tool, old, new.result
+        ));
+    }
+    output
 }
 
 pub fn compare_network(before: &NetworkSample, after: &NetworkSample) -> &'static str {
@@ -221,6 +539,8 @@ mod tests {
                 passive_opens_delta: Some(100),
                 listeners: Vec::new(),
             },
+            settings: SettingsSnapshot::default(),
+            tools: Vec::new(),
         }
     }
     #[test]
@@ -252,5 +572,13 @@ mod tests {
         old.passive_opens_delta = Some(100);
         new.passive_opens_delta = Some(500);
         assert!(compare_network(&old, &new).contains("различалась"));
+    }
+
+    #[test]
+    fn explicit_iperf_peer_rejects_shell_syntax() {
+        assert!(safe_peer("127.0.0.1"));
+        assert!(safe_peer("bench.example.net"));
+        assert!(!safe_peer("-c attacker"));
+        assert!(!safe_peer("host; touch /tmp/pwned"));
     }
 }

@@ -119,16 +119,12 @@ pub fn apply_with_guard(
     };
 
     for item in recommendations {
-        let action = Action::Sysctl {
-            key: item.key.clone(),
-            value: item.proposed.clone(),
-        };
+        let action = action_for(&item.key, &item.proposed)?;
         validate_action(&action)?;
-        let runtime = runtime_path(root, &item.key)?;
         let config = config_path(root, &item.id)?;
-        let old_runtime = fs::read_to_string(&runtime)?;
-        let old_config = match fs::read(&config) {
-            Ok(bytes) => Some(bytes),
+        let old_runtime = read_runtime(root, &item.key)?;
+        let old_config = match config.as_ref().map(fs::read).transpose() {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
@@ -136,7 +132,7 @@ pub fn apply_with_guard(
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                Some(fs::metadata(&config)?.permissions().mode())
+                Some(fs::metadata(config.as_ref().unwrap())?.permissions().mode())
             }
             #[cfg(not(unix))]
             {
@@ -157,17 +153,18 @@ pub fn apply_with_guard(
     let pending: Vec<_> = recommendations
         .iter()
         .filter(|item| {
-            let runtime = runtime_path(root, &item.key);
             let config = config_path(root, &item.id);
             let desired = format!("{} = {}\n", item.key, item.proposed);
-            runtime
-                .and_then(|p| fs::read_to_string(p).map_err(anyhow::Error::from))
+            read_runtime(root, &item.key)
                 .map(|value| value.trim() != item.proposed)
                 .unwrap_or(true)
-                || config
-                    .and_then(|p| fs::read_to_string(p).map_err(anyhow::Error::from))
-                    .map(|value| value != desired)
-                    .unwrap_or(true)
+                || match config {
+                    Ok(Some(path)) => fs::read_to_string(path)
+                        .map(|value| value != desired)
+                        .unwrap_or(true),
+                    Ok(None) => false,
+                    Err(_) => true,
+                }
         })
         .collect();
     if pending.is_empty() {
@@ -183,11 +180,12 @@ pub fn apply_with_guard(
 
     let result = (|| {
         for item in &pending {
-            let config = config_path(root, &item.id)?;
-            atomic_write(
-                &config,
-                format!("{} = {}\n", item.key, item.proposed).as_bytes(),
-            )?;
+            if let Some(config) = config_path(root, &item.id)? {
+                atomic_write(
+                    &config,
+                    format!("{} = {}\n", item.key, item.proposed).as_bytes(),
+                )?;
+            }
             write_runtime(root, &item.key, &item.proposed)?;
         }
         tx.state = "applied".into();
@@ -321,27 +319,88 @@ fn now_unix() -> u64 {
 }
 
 fn restore(root: &Path, tx: &Transaction) -> anyhow::Result<()> {
+    let mut errors = Vec::new();
     for entry in tx.entries.iter().rev() {
-        write_runtime(root, &entry.key, &entry.old_runtime)?;
+        if let Err(error) = write_runtime(root, &entry.key, &entry.old_runtime) {
+            errors.push(format!("{}: {error}", entry.key));
+        }
         // Restore the previous exact bytes at the same per-rule path.
-        let original_config = config_path(root, &entry.rule_id)?;
-        if entry.config_existed {
-            atomic_write_with_mode(
-                &original_config,
-                entry.old_config.as_deref().unwrap_or_default(),
-                entry.old_config_mode.unwrap_or(0o600),
-            )?;
-        } else if original_config.exists() {
-            fs::remove_file(&original_config)?;
-            sync_dir(original_config.parent().unwrap())?;
+        let config = match config_path(root, &entry.rule_id) {
+            Ok(path) => path,
+            Err(error) => {
+                errors.push(format!("{} config: {error}", entry.rule_id));
+                continue;
+            }
+        };
+        if let Some(original_config) = config {
+            if entry.config_existed {
+                if let Err(error) = atomic_write_with_mode(
+                    &original_config,
+                    entry.old_config.as_deref().unwrap_or_default(),
+                    entry.old_config_mode.unwrap_or(0o600),
+                ) {
+                    errors.push(format!("{} config: {error}", entry.rule_id));
+                }
+            } else if original_config.exists() {
+                if let Err(error) = fs::remove_file(&original_config) {
+                    errors.push(format!("{} config: {error}", entry.rule_id));
+                } else if let Err(error) = sync_dir(original_config.parent().unwrap()) {
+                    errors.push(format!("{} config sync: {error}", entry.rule_id));
+                }
+            }
         }
     }
-    Ok(())
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!("Не удалось полностью восстановить: {}", errors.join("; "))
+    }
 }
 
 fn runtime_path(root: &Path, key: &str) -> anyhow::Result<PathBuf> {
-    anyhow::ensure!(key == "net.core.somaxconn", "Недопустимый sysctl");
-    Ok(root.join("proc/sys/net/core/somaxconn"))
+    let path = if let Some(sysctl) = key.strip_prefix("sysctl:") {
+        sysctl_path(root, sysctl)?
+    } else if let Some(cpu) = key.strip_prefix("cpu:") {
+        anyhow::ensure!(
+            cpu.strip_prefix("cpu")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
+            "Недопустимый CPU"
+        );
+        root.join(format!(
+            "sys/devices/system/cpu/{cpu}/cpufreq/scaling_governor"
+        ))
+    } else if let Some(device) = key.strip_prefix("block:") {
+        anyhow::ensure!(
+            !device.is_empty()
+                && device
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.'),
+            "Недопустимое устройство"
+        );
+        root.join(format!("sys/block/{device}/queue/scheduler"))
+    } else {
+        sysctl_path(root, key)?
+    };
+    Ok(path)
+}
+fn read_runtime(root: &Path, key: &str) -> anyhow::Result<String> {
+    let value = fs::read_to_string(runtime_path(root, key)?)?;
+    if key.starts_with("block:") {
+        let active = value
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
+            .ok_or_else(|| anyhow::anyhow!("Активный I/O scheduler не найден"))?;
+        Ok(active.to_owned())
+    } else {
+        Ok(value)
+    }
+}
+fn sysctl_path(root: &Path, key: &str) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(
+        matches!(key, "net.core.somaxconn" | "vm.swappiness"),
+        "Недопустимый sysctl"
+    );
+    Ok(root.join(format!("proc/sys/{}", key.replace('.', "/"))))
 }
 fn write_runtime(root: &Path, key: &str, value: &str) -> anyhow::Result<()> {
     let path = runtime_path(root, key)?;
@@ -355,12 +414,37 @@ fn write_runtime(root: &Path, key: &str, value: &str) -> anyhow::Result<()> {
     }
     Ok(())
 }
-fn config_path(root: &Path, rule_id: &str) -> anyhow::Result<PathBuf> {
-    anyhow::ensure!(
-        rule_id == "web.listen-backlog",
-        "Недопустимый идентификатор правила"
-    );
-    Ok(root.join("etc/sysctl.d/90-tunewright-web-listen-backlog.conf"))
+fn config_path(root: &Path, rule_id: &str) -> anyhow::Result<Option<PathBuf>> {
+    let file = match rule_id {
+        "web.listen-backlog" => "90-tunewright-web-listen-backlog.conf",
+        "low-latency.swappiness" => "91-tunewright-low-latency.conf",
+        _ if rule_id.starts_with("low-latency.cpu-governor.cpu")
+            || rule_id.starts_with("low-latency.io-scheduler.") =>
+        {
+            return Ok(None);
+        }
+        _ => anyhow::bail!("Недопустимый идентификатор правила"),
+    };
+    Ok(Some(root.join("etc/sysctl.d").join(file)))
+}
+
+fn action_for(key: &str, value: &str) -> anyhow::Result<Action> {
+    if let Some(cpu) = key.strip_prefix("cpu:") {
+        Ok(Action::CpuGovernor {
+            cpu: cpu.to_owned(),
+            value: value.to_owned(),
+        })
+    } else if let Some(device) = key.strip_prefix("block:") {
+        Ok(Action::IoScheduler {
+            device: device.to_owned(),
+            value: value.to_owned(),
+        })
+    } else {
+        Ok(Action::Sysctl {
+            key: key.to_owned(),
+            value: value.to_owned(),
+        })
+    }
 }
 fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
@@ -541,6 +625,90 @@ mod tests {
     }
 
     #[test]
+    fn low_latency_sysctl_and_sysfs_changes_restore_exact_original_values_in_ci_fixture() {
+        if !mutation_tests_enabled() {
+            return;
+        }
+        let (root, _) = fixture();
+        let swappiness = root.path().join("proc/sys/vm/swappiness");
+        fs::create_dir_all(swappiness.parent().unwrap()).unwrap();
+        fs::write(&swappiness, "60\n").unwrap();
+        let governor = root
+            .path()
+            .join("sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
+        fs::create_dir_all(governor.parent().unwrap()).unwrap();
+        fs::write(&governor, "powersave\n").unwrap();
+        let scheduler = root.path().join("sys/block/vda/queue/scheduler");
+        fs::create_dir_all(scheduler.parent().unwrap()).unwrap();
+        fs::write(&scheduler, "[mq-deadline] none\n").unwrap();
+        let recommendations = vec![
+            Recommendation {
+                id: "low-latency.swappiness".into(),
+                key: "vm.swappiness".into(),
+                current: "60".into(),
+                proposed: "10".into(),
+                summary: "swap".into(),
+                expected_effect: "unknown".into(),
+                risk: "memory".into(),
+                reboot_required: false,
+                service_restart: None,
+                evidence: "fixture".into(),
+            },
+            Recommendation {
+                id: "low-latency.cpu-governor.cpu0".into(),
+                key: "cpu:cpu0".into(),
+                current: "powersave".into(),
+                proposed: "performance".into(),
+                summary: "governor".into(),
+                expected_effect: "not measured in VM".into(),
+                risk: "power".into(),
+                reboot_required: false,
+                service_restart: None,
+                evidence: "available option".into(),
+            },
+            Recommendation {
+                id: "low-latency.io-scheduler.vda".into(),
+                key: "block:vda".into(),
+                current: "mq-deadline".into(),
+                proposed: "none".into(),
+                summary: "scheduler".into(),
+                expected_effect: "not measured in VM".into(),
+                risk: "disk".into(),
+                reboot_required: false,
+                service_restart: None,
+                evidence: "available option".into(),
+            },
+        ];
+        let id = apply_with_guard(root.path(), &recommendations, true, &NoopGuard).unwrap();
+        assert_eq!(fs::read_to_string(swappiness).unwrap(), "10");
+        assert_eq!(fs::read_to_string(governor).unwrap(), "performance");
+        assert_eq!(fs::read_to_string(scheduler).unwrap(), "none");
+        rollback_with_guard(root.path(), &id, &NoopGuard).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.path().join("proc/sys/vm/swappiness")).unwrap(),
+            "60\n"
+        );
+        assert_eq!(
+            fs::read_to_string(
+                root.path()
+                    .join("sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+            )
+            .unwrap(),
+            "powersave\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("sys/block/vda/queue/scheduler")).unwrap(),
+            "mq-deadline"
+        );
+        assert!(
+            !root
+                .path()
+                .join("etc/sysctl.d/91-tunewright-low-latency.conf")
+                .exists()
+        );
+    }
+
+    #[test]
     fn missing_ssh_confirmation_rolls_back_after_simulated_reboot() {
         if std::env::var("TW_ALLOW_MUTATION_TESTS").as_deref() != Ok("1") {
             return;
@@ -628,7 +796,9 @@ mod tests {
         let tx_dir = root.path().join("var/lib/tunewright/transactions");
         fs::create_dir_all(&tx_dir).unwrap();
         save_transaction(&tx_dir, &tx).unwrap(); // durable undo record precedes mutation
-        let config = config_path(root.path(), &recommendation.id).unwrap();
+        let config = config_path(root.path(), &recommendation.id)
+            .unwrap()
+            .unwrap();
         atomic_write(&config, b"net.core.somaxconn = 4096\n").unwrap();
         fs::write(
             runtime_path(root.path(), &recommendation.key).unwrap(),
