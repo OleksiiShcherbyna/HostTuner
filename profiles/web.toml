@@ -1,0 +1,15 @@
+version = 1
+id = "web"
+title = "Веб-сервер"
+sources = ["https://www.kernel.org/doc/html/next/networking/ip-sysctl.html — net.core.somaxconn"]
+
+[[rules]]
+id = "web.listen-backlog"
+key = "net.core.somaxconn"
+value = "4096"
+summary = "Увеличить верхний предел очереди ожидающих соединений только при зарегистрированных переполнениях."
+expected_effect = "Может уменьшить потери входящих соединений при кратковременных всплесках; улучшение не гарантируется."
+risk = "Дополнительное состояние очереди; не устранит медленное принятие соединений приложением."
+reboot_required = false
+service_restart = "служба приложения, чтобы повторно открыть listening socket"
+requires_listen_overflow = true

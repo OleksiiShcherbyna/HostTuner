@@ -1,0 +1,409 @@
+use std::{collections::BTreeMap, fs, path::Path};
+
+#[derive(Debug, Clone, Default)]
+pub struct HostScan {
+    pub os: Option<String>,
+    pub supported_platform: bool,
+    pub kernel: Option<String>,
+    pub architecture: String,
+    pub virtualization: Option<String>,
+    pub cpu_model: Option<String>,
+    pub cpu_count: Option<usize>,
+    pub memory_total_kib: Option<u64>,
+    pub disks: Vec<String>,
+    pub mounts: Vec<String>,
+    pub interfaces: Vec<String>,
+    pub routes: Vec<String>,
+    pub listening_ports: Vec<String>,
+    pub listener_queues: Vec<ListenerQueue>,
+    pub services: Option<Vec<String>>,
+    pub firewall: Option<String>,
+    pub cpu_mitigations: Option<String>,
+    pub sysctls: BTreeMap<String, String>,
+    pub listen_overflows: Option<u64>,
+    pub listen_overflow_delta: Option<u64>,
+    pub passive_opens_delta: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ListenerQueue {
+    pub address: String,
+    pub port: u16,
+    pub queued: u32,
+    pub backlog_limit: u32,
+    pub process: Option<String>,
+    pub pid: Option<u32>,
+}
+impl ListenerQueue {
+    pub fn at_capacity(&self) -> bool {
+        self.backlog_limit > 0 && self.queued >= self.backlog_limit
+    }
+    pub fn attribution(&self) -> String {
+        format!(
+            "{}:{} process={} pid={} queue={}/{}",
+            self.address,
+            self.port,
+            self.process.as_deref().unwrap_or("unknown"),
+            self.pid
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "unknown".into()),
+            self.queued,
+            self.backlog_limit
+        )
+    }
+}
+
+pub fn scan_host() -> HostScan {
+    let mut scan = scan_from(Path::new("/"), Path::new("/proc"), Path::new("/sys"));
+    let initial = scan.listen_overflows;
+    let initial_passive = scan.passive_opens_delta;
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let later = read(Path::new("/proc/net/netstat"))
+        .and_then(|data| parse_named_counter(&data, "TcpExt", "ListenOverflows"));
+    scan.listen_overflow_delta = initial.zip(later).map(|(a, b)| b.saturating_sub(a));
+    let later_passive = read(Path::new("/proc/net/snmp"))
+        .and_then(|data| parse_named_counter(&data, "Tcp:", "PassiveOpens"));
+    scan.passive_opens_delta = initial_passive
+        .zip(later_passive)
+        .map(|(a, b)| b.saturating_sub(a));
+    scan.listener_queues = fixed_command("/usr/bin/ss", &["-H", "-lntp"])
+        .map(|out| parse_ss_listeners(&out))
+        .unwrap_or_default();
+    scan.services = fixed_command(
+        "/usr/bin/systemctl",
+        &[
+            "list-units",
+            "--type=service",
+            "--state=running",
+            "--no-legend",
+            "--no-pager",
+        ],
+    )
+    .map(|out| {
+        out.lines()
+            .filter_map(|line| line.split_whitespace().next().map(str::to_owned))
+            .collect()
+    });
+    scan.firewall = fixed_command("/usr/sbin/ufw", &["status"]).or_else(|| {
+        fixed_command("/usr/sbin/nft", &["list", "ruleset"]).map(|rules| {
+            if rules.trim().is_empty() {
+                "nftables: правила не найдены".into()
+            } else {
+                "nftables: набор правил загружен".into()
+            }
+        })
+    });
+    scan
+}
+
+fn fixed_command(program: &str, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
+    let mut s = HostScan {
+        architecture: std::env::consts::ARCH.into(),
+        ..Default::default()
+    };
+    let os_release = read(root.join("etc/os-release")).unwrap_or_default();
+    s.os = os_release
+        .lines()
+        .find(|l| l.starts_with("PRETTY_NAME="))
+        .map(|l| unquote(&l[12..]));
+    let os_id = os_release
+        .lines()
+        .find(|l| l.starts_with("ID="))
+        .map(|l| unquote(&l[3..]));
+    let version = os_release
+        .lines()
+        .find(|l| l.starts_with("VERSION_ID="))
+        .map(|l| unquote(&l[11..]));
+    s.supported_platform = s.architecture == "x86_64"
+        && ((os_id.as_deref() == Some("ubuntu")
+            && version.as_deref().is_some_and(|v| v.starts_with("24.04")))
+            || (os_id.as_deref() == Some("debian") && version.as_deref() == Some("13")));
+    s.kernel = read(proc_root.join("sys/kernel/osrelease")).map(|x| x.trim().to_owned());
+    let cpuinfo = read(proc_root.join("cpuinfo")).unwrap_or_default();
+    s.cpu_model = cpuinfo
+        .lines()
+        .find(|l| l.starts_with("model name") || l.starts_with("Hardware"))
+        .and_then(|l| l.split_once(':'))
+        .map(|(_, v)| v.trim().to_owned());
+    s.cpu_count = Some(
+        cpuinfo
+            .lines()
+            .filter(|l| l.starts_with("processor\t") || l.starts_with("processor :"))
+            .count(),
+    )
+    .filter(|n| *n > 0);
+    let meminfo = read(proc_root.join("meminfo")).unwrap_or_default();
+    s.memory_total_kib = meminfo
+        .lines()
+        .find(|l| l.starts_with("MemTotal:"))
+        .and_then(|l| l.split_whitespace().nth(1)?.parse().ok());
+    let virt = read(proc_root.join("cpuinfo")).unwrap_or_default();
+    if virt.contains("hypervisor") {
+        s.virtualization = Some("гипервизор обнаружен (точный тип не определён)".into());
+    } else if root.join("sys/hypervisor/type").exists() {
+        s.virtualization = read(root.join("sys/hypervisor/type")).map(|x| x.trim().to_owned());
+    }
+    s.mounts = read(proc_root.join("self/mounts"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let p: Vec<_> = l.split_whitespace().collect();
+            (p.len() >= 3).then(|| format!("{} {} ({})", p[1], p[2], p[0]))
+        })
+        .collect();
+    s.interfaces = read(root.join("proc/net/dev"))
+        .unwrap_or_default()
+        .lines()
+        .skip(2)
+        .filter_map(|l| {
+            l.split(':')
+                .next()
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(str::to_owned)
+        })
+        .collect();
+    s.disks = fs::read_dir(sys_root.join("block"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let sectors = read(sys_root.join("block").join(&name).join("size"))?
+                .trim()
+                .parse::<u64>()
+                .ok()?;
+            Some(format!("{name} ({} байт)", sectors.saturating_mul(512)))
+        })
+        .collect();
+    s.routes = parse_routes(&read(proc_root.join("net/route")).unwrap_or_default());
+    s.listening_ports =
+        parse_listeners(&read(proc_root.join("net/tcp")).unwrap_or_default(), "tcp")
+            .into_iter()
+            .chain(parse_listeners(
+                &read(proc_root.join("net/tcp6")).unwrap_or_default(),
+                "tcp6",
+            ))
+            .chain(parse_listeners(
+                &read(proc_root.join("net/udp")).unwrap_or_default(),
+                "udp",
+            ))
+            .collect();
+    let key = "net.core.somaxconn";
+    let path = root.join(format!("proc/sys/{}", key.replace('.', "/")));
+    if let Some(v) = read(path) {
+        s.sysctls.insert(key.into(), v.trim().into());
+    }
+    let snmp = read(proc_root.join("net/netstat")).unwrap_or_default();
+    s.listen_overflows = parse_named_counter(&snmp, "TcpExt", "ListenOverflows");
+    let snmp = read(proc_root.join("net/snmp")).unwrap_or_default();
+    s.passive_opens_delta = parse_named_counter(&snmp, "Tcp:", "PassiveOpens");
+    let cmdline = read(proc_root.join("cmdline")).unwrap_or_default();
+    if cmdline.contains("mitigations=off") {
+        s.cpu_mitigations = Some("обнаружен параметр mitigations=off".into());
+    } else {
+        s.cpu_mitigations = read(root.join("sys/devices/system/cpu/vulnerabilities/meltdown"))
+            .map(|x| x.trim().to_owned());
+    }
+    s.firewall = None;
+    s
+}
+
+fn read(p: impl AsRef<Path>) -> Option<String> {
+    fs::read_to_string(p).ok()
+}
+fn unquote(s: &str) -> String {
+    s.trim().trim_matches('"').to_owned()
+}
+fn parse_listeners(data: &str, proto: &str) -> Vec<String> {
+    data.lines()
+        .skip(1)
+        .filter_map(|l| {
+            let p: Vec<_> = l.split_whitespace().collect();
+            let addr = *p.get(1)?;
+            let state = *p.get(3)?;
+            let udp_bound =
+                proto != "udp" || p.get(2).is_some_and(|remote| remote.ends_with(":0000"));
+            if (proto == "udp" && udp_bound || proto != "udp" && state == "0A")
+                && addr.contains(':')
+            {
+                Some(format!(
+                    "{}/{}",
+                    u16::from_str_radix(addr.rsplit(':').next()?, 16).ok()?,
+                    proto
+                ))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+fn parse_named_counter(data: &str, header: &str, name: &str) -> Option<u64> {
+    let mut lines = data.lines();
+    while let Some(h) = lines.next() {
+        let v = lines.next()?;
+        if h.starts_with(header) && v.starts_with(header) {
+            let names: Vec<_> = h.split_whitespace().collect();
+            let vals: Vec<_> = v.split_whitespace().collect();
+            let idx = names.iter().position(|n| *n == name)?;
+            return vals.get(idx).and_then(|x| x.parse().ok());
+        }
+    }
+    None
+}
+fn parse_routes(data: &str) -> Vec<String> {
+    data.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let columns: Vec<_> = line.split_whitespace().collect();
+            let iface = *columns.first()?;
+            let destination = ipv4_from_proc_hex(columns.get(1)?)?;
+            let gateway = ipv4_from_proc_hex(columns.get(2)?)?;
+            Some(format!("{iface}: {destination} через {gateway}"))
+        })
+        .collect()
+}
+pub fn parse_ss_listeners(data: &str) -> Vec<ListenerQueue> {
+    data.lines()
+        .filter_map(|line| {
+            let columns: Vec<_> = line.split_whitespace().collect();
+            if columns.first().copied()? != "LISTEN" {
+                return None;
+            }
+            let queued = columns.get(1)?.parse().ok()?;
+            let backlog_limit = columns.get(2)?.parse().ok()?;
+            let address_port = *columns.get(3)?;
+            let (address, port) = address_port.rsplit_once(':')?;
+            let port = port.parse().ok()?;
+            let process_info = columns.iter().find(|field| field.starts_with("users:("));
+            let process = process_info
+                .and_then(|field| field.split('"').nth(1))
+                .map(str::to_owned);
+            let pid = process_info
+                .and_then(|field| field.split("pid=").nth(1))
+                .and_then(|tail| tail.split(|ch: char| !ch.is_ascii_digit()).next())
+                .and_then(|raw| raw.parse().ok());
+            Some(ListenerQueue {
+                address: address.trim_matches(['[', ']']).to_owned(),
+                port,
+                queued,
+                backlog_limit,
+                process,
+                pid,
+            })
+        })
+        .collect()
+}
+fn ipv4_from_proc_hex(raw: &str) -> Option<String> {
+    let value = u32::from_str_radix(raw, 16).ok()?.to_le_bytes();
+    Some(format!(
+        "{}.{}.{}.{}",
+        value[0], value[1], value[2], value[3]
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn listener_parser_keeps_only_listening_tcp_and_udp() {
+        let d = "sl local_address rem_address st\n0: 00000000:1F90 00000000:0000 0A\n1: 00000000:0050 00000000:0000 01\n";
+        assert_eq!(parse_listeners(d, "tcp"), vec!["8080/tcp"]);
+    }
+    #[test]
+    fn netstat_parser_uses_header_names() {
+        assert_eq!(
+            parse_named_counter(
+                "TcpExt SyncookiesSent ListenOverflows\nTcpExt 0 4\n",
+                "TcpExt",
+                "ListenOverflows"
+            ),
+            Some(4)
+        );
+    }
+    #[test]
+    fn tcp_counter_parser_uses_passive_open_header() {
+        assert_eq!(
+            parse_named_counter(
+                "Tcp: ActiveOpens PassiveOpens\nTcp: 4 10\n",
+                "Tcp:",
+                "PassiveOpens"
+            ),
+            Some(10)
+        );
+    }
+    #[test]
+    fn parses_proc_route_gateway_byte_order() {
+        assert_eq!(
+            parse_routes("Iface Destination Gateway Flags\neth0 00000000 0101A8C0 0003\n"),
+            vec!["eth0: 0.0.0.0 через 192.168.1.1"]
+        );
+    }
+    #[test]
+    fn ss_listener_parser_extracts_process_port_and_backlog_pressure() {
+        let parsed = parse_ss_listeners(
+            "LISTEN 128 128 0.0.0.0:443 0.0.0.0:* users:((\"nginx\",pid=321,fd=5))\n",
+        );
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].port, 443);
+        assert_eq!(parsed[0].process.as_deref(), Some("nginx"));
+        assert_eq!(parsed[0].pid, Some(321));
+        assert!(parsed[0].at_capacity());
+    }
+
+    #[test]
+    fn fixture_scan_reads_host_facts_without_running_commands() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for path in [
+            "etc",
+            "proc/sys/kernel",
+            "proc/self",
+            "proc/net",
+            "proc/sys/net/core",
+            "sys/block",
+            "sys/devices/system/cpu/vulnerabilities",
+        ] {
+            fs::create_dir_all(root.join(path)).unwrap();
+        }
+        fs::write(
+            root.join("etc/os-release"),
+            "PRETTY_NAME=\"Example Linux\"\n",
+        )
+        .unwrap();
+        fs::write(root.join("proc/sys/kernel/osrelease"), "6.1-test\n").unwrap();
+        fs::write(
+            root.join("proc/cpuinfo"),
+            "processor\t: 0\nmodel name\t: Test CPU\n",
+        )
+        .unwrap();
+        fs::write(root.join("proc/meminfo"), "MemTotal:       2048 kB\n").unwrap();
+        fs::write(root.join("proc/self/mounts"), "/dev/vda1 / ext4 rw 0 0\n").unwrap();
+        fs::write(
+            root.join("proc/net/dev"),
+            "Inter-| Receive\n face |bytes\n lo: 0 0\n",
+        )
+        .unwrap();
+        fs::write(root.join("proc/sys/net/core/somaxconn"), "128\n").unwrap();
+        let s = scan_from(root, &root.join("proc"), &root.join("sys"));
+        assert_eq!(s.os.as_deref(), Some("Example Linux"));
+        assert_eq!(s.kernel.as_deref(), Some("6.1-test"));
+        assert_eq!(s.memory_total_kib, Some(2048));
+        assert_eq!(
+            s.sysctls.get("net.core.somaxconn").map(String::as_str),
+            Some("128")
+        );
+        assert_eq!(s.mounts, vec!["/ ext4 (/dev/vda1)"]);
+    }
+}

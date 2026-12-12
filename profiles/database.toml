@@ -1,0 +1,5 @@
+version = 1
+id = "database"
+title = "База данных"
+sources = ["https://www.freedesktop.org/software/systemd/man/262/systemd.exec.html — LimitNOFILE"]
+rules = []

@@ -1,0 +1,5 @@
+version = 1
+id = "common"
+title = "Безопасный режим"
+sources = ["https://ubuntu.com/server/docs/how-to/security/firewalls/", "https://docs.kernel.org/admin-guide/hw-vuln/attack_vector_controls.html"]
+rules = []

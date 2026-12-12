@@ -1,0 +1,5 @@
+version = 1
+id = "low-latency"
+title = "Малая задержка"
+sources = ["https://docs.kernel.org/admin-guide/pm/cpufreq.html — интерфейс CPU frequency scaling"]
+rules = []

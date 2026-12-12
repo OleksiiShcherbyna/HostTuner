@@ -1,0 +1,16 @@
+[package]
+name = "tw"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tw"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tw-engine = { path = "../engine" }
+libc.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,601 @@
+//! Transactional application for the deliberately small sysctl allowlist.
+//! Paths are rooted to permit isolated test fixtures; production passes `/`.
+use crate::{
+    Recommendation,
+    network_guard::{RollbackGuard, SystemdGuard},
+    tune::{Action, validate_action},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Transaction {
+    id: String,
+    state: String,
+    deadline_unix: u64,
+    entries: Vec<Entry>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+struct Entry {
+    rule_id: String,
+    key: String,
+    old_runtime: String,
+    old_config: Option<Vec<u8>>,
+    old_config_mode: Option<u32>,
+    config_existed: bool,
+}
+
+pub fn apply(
+    root: &Path,
+    recommendations: &[Recommendation],
+    confirmed: bool,
+) -> anyhow::Result<String> {
+    apply_with_guard(root, recommendations, confirmed, &SystemdGuard)
+}
+
+pub fn apply_with_guard(
+    root: &Path,
+    recommendations: &[Recommendation],
+    confirmed: bool,
+    guard: &dyn RollbackGuard,
+) -> anyhow::Result<String> {
+    anyhow::ensure!(confirmed, "Изменения требуют явного подтверждения");
+    anyhow::ensure!(!recommendations.is_empty(), "В плане нет изменений");
+    crate::bench::load_baseline(root)
+        .map_err(|_| anyhow::anyhow!("Сначала выполните `sudo tw bench` для базового замера"))?;
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let id = format!(
+        "{epoch}-{}-{:010}",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    );
+    let tx_dir = root.join("var/lib/tunewright/transactions");
+    fs::create_dir_all(&tx_dir)?;
+    let mut tx = Transaction {
+        id: id.clone(),
+        state: "prepared".into(),
+        deadline_unix: epoch + 120,
+        entries: Vec::new(),
+    };
+
+    for item in recommendations {
+        let action = Action::Sysctl {
+            key: item.key.clone(),
+            value: item.proposed.clone(),
+        };
+        validate_action(&action)?;
+        let runtime = runtime_path(root, &item.key)?;
+        let config = config_path(root, &item.id)?;
+        let old_runtime = fs::read_to_string(&runtime)?;
+        let old_config = match fs::read(&config) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let old_config_mode = if old_config.is_some() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                Some(fs::metadata(&config)?.permissions().mode())
+            }
+            #[cfg(not(unix))]
+            {
+                None
+            }
+        } else {
+            None
+        };
+        tx.entries.push(Entry {
+            rule_id: item.id.clone(),
+            key: item.key.clone(),
+            old_runtime,
+            config_existed: old_config.is_some(),
+            old_config,
+            old_config_mode,
+        });
+    }
+    let pending: Vec<_> = recommendations
+        .iter()
+        .filter(|item| {
+            let runtime = runtime_path(root, &item.key);
+            let config = config_path(root, &item.id);
+            let desired = format!("{} = {}\n", item.key, item.proposed);
+            runtime
+                .and_then(|p| fs::read_to_string(p).map_err(anyhow::Error::from))
+                .map(|value| value.trim() != item.proposed)
+                .unwrap_or(true)
+                || config
+                    .and_then(|p| fs::read_to_string(p).map_err(anyhow::Error::from))
+                    .map(|value| value != desired)
+                    .unwrap_or(true)
+        })
+        .collect();
+    if pending.is_empty() {
+        anyhow::bail!("Настройки уже применены; изменений не требуется");
+    }
+    tx.entries
+        .retain(|entry| pending.iter().any(|item| item.id == entry.rule_id));
+    save_transaction(&tx_dir, &tx)?;
+    let needs_guard = pending.iter().any(|item| item.key.starts_with("net."));
+    if needs_guard {
+        guard.arm(&id)?;
+    }
+
+    let result = (|| {
+        for item in &pending {
+            let config = config_path(root, &item.id)?;
+            atomic_write(
+                &config,
+                format!("{} = {}\n", item.key, item.proposed).as_bytes(),
+            )?;
+            let runtime = runtime_path(root, &item.key)?;
+            let mut file = fs::OpenOptions::new().write(true).open(runtime)?;
+            file.write_all(item.proposed.as_bytes())?;
+            file.flush()?;
+        }
+        tx.state = "applied".into();
+        save_transaction(&tx_dir, &tx)
+    })();
+    if let Err(error) = result {
+        let rollback_result = restore(root, &tx);
+        if needs_guard {
+            let _ = guard.disarm(&id);
+        }
+        tx.state = if rollback_result.is_ok() {
+            "rolled_back_after_error"
+        } else {
+            "rollback_failed"
+        }
+        .into();
+        let _ = save_transaction(&tx_dir, &tx);
+        return Err(error.context(
+            "применение не завершилось; выполнена попытка восстановить исходное состояние",
+        ));
+    }
+    Ok(id)
+}
+
+pub fn rollback(root: &Path, requested: &str) -> anyhow::Result<String> {
+    rollback_with_guard(root, requested, &SystemdGuard)
+}
+
+pub fn rollback_with_guard(
+    root: &Path,
+    requested: &str,
+    guard: &dyn RollbackGuard,
+) -> anyhow::Result<String> {
+    let dir = root.join("var/lib/tunewright/transactions");
+    let id = if requested == "latest" {
+        latest_id(&dir)?
+    } else {
+        requested.to_owned()
+    };
+    anyhow::ensure!(safe_id(&id), "Недопустимый идентификатор транзакции");
+    let path = dir.join(format!("{id}.json"));
+    let mut tx: Transaction = serde_json::from_slice(&fs::read(&path)?)?;
+    anyhow::ensure!(
+        tx.state == "applied" || tx.state == "prepared" || tx.state == "confirmed",
+        "Транзакция не находится в состоянии, допускающем откат"
+    );
+    if tx.entries.iter().any(|entry| entry.key.starts_with("net.")) {
+        let _ = guard.disarm(&id);
+    }
+    restore(root, &tx)?;
+    tx.state = "rolled_back".into();
+    save_transaction(&dir, &tx)?;
+    Ok(id)
+}
+
+pub fn confirm(root: &Path, requested: &str, guard: &dyn RollbackGuard) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        requested != "latest",
+        "Для подтверждения нужен ID транзакции"
+    );
+    anyhow::ensure!(safe_id(requested), "Недопустимый идентификатор транзакции");
+    let path = root.join(format!("var/lib/tunewright/transactions/{requested}.json"));
+    let mut tx: Transaction = serde_json::from_slice(&fs::read(&path)?)?;
+    anyhow::ensure!(
+        tx.id == requested && (tx.state == "applied" || tx.state == "confirmed"),
+        "Транзакция уже отменена или не найдена"
+    );
+    anyhow::ensure!(
+        tx.entries.iter().any(|entry| entry.key.starts_with("net.")),
+        "Для этой транзакции сетевое подтверждение не требуется"
+    );
+    if tx.state == "applied" {
+        anyhow::ensure!(
+            now_unix() < tx.deadline_unix,
+            "Срок подтверждения истёк; дождитесь автоматического отката"
+        );
+        tx.state = "confirmed".into();
+        save_transaction(path.parent().unwrap(), &tx)?;
+    }
+    guard.disarm(requested)?;
+    Ok(requested.to_owned())
+}
+
+pub fn rollback_guard(
+    root: &Path,
+    requested: &str,
+    guard: &dyn RollbackGuard,
+) -> anyhow::Result<bool> {
+    rollback_guard_at(root, requested, guard, now_unix())
+}
+
+fn rollback_guard_at(
+    root: &Path,
+    requested: &str,
+    guard: &dyn RollbackGuard,
+    now: u64,
+) -> anyhow::Result<bool> {
+    anyhow::ensure!(safe_id(requested), "Недопустимый идентификатор транзакции");
+    let path = root.join(format!("var/lib/tunewright/transactions/{requested}.json"));
+    let tx: Transaction = serde_json::from_slice(&fs::read(path)?)?;
+    anyhow::ensure!(
+        tx.id == requested,
+        "Идентификатор транзакции не совпадает с журналом"
+    );
+    if now < tx.deadline_unix {
+        return Ok(false);
+    }
+    if tx.state != "applied" && tx.state != "prepared" {
+        return Ok(false);
+    }
+    rollback_with_guard(root, requested, guard)?;
+    Ok(true)
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn restore(root: &Path, tx: &Transaction) -> anyhow::Result<()> {
+    for entry in tx.entries.iter().rev() {
+        let runtime = runtime_path(root, &entry.key)?;
+        let mut file = fs::OpenOptions::new().write(true).open(runtime)?;
+        file.write_all(entry.old_runtime.as_bytes())?;
+        file.flush()?;
+        // Restore the previous exact bytes at the same per-rule path.
+        let original_config = config_path(root, &entry.rule_id)?;
+        if entry.config_existed {
+            atomic_write_with_mode(
+                &original_config,
+                entry.old_config.as_deref().unwrap_or_default(),
+                entry.old_config_mode.unwrap_or(0o600),
+            )?;
+        } else if original_config.exists() {
+            fs::remove_file(&original_config)?;
+            sync_dir(original_config.parent().unwrap())?;
+        }
+    }
+    Ok(())
+}
+
+fn runtime_path(root: &Path, key: &str) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(key == "net.core.somaxconn", "Недопустимый sysctl");
+    Ok(root.join("proc/sys/net/core/somaxconn"))
+}
+fn config_path(root: &Path, rule_id: &str) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(
+        rule_id == "web.listen-backlog",
+        "Недопустимый идентификатор правила"
+    );
+    Ok(root.join("etc/sysctl.d/90-tunewright-web-listen-backlog.conf"))
+}
+fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+}
+fn latest_id(dir: &Path) -> anyhow::Result<String> {
+    let mut items: Vec<_> = fs::read_dir(dir)?
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension()?.to_str()? != "json" {
+                return None;
+            }
+            let tx: Transaction = serde_json::from_slice(&fs::read(&p).ok()?).ok()?;
+            (tx.state == "applied" || tx.state == "prepared" || tx.state == "confirmed")
+                .then_some(tx.id)
+        })
+        .collect();
+    items.sort();
+    items
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("Транзакции не найдены"))
+}
+fn save_transaction(dir: &Path, tx: &Transaction) -> anyhow::Result<()> {
+    atomic_write(
+        &dir.join(format!("{}.json", tx.id)),
+        &serde_json::to_vec_pretty(tx)?,
+    )
+}
+fn atomic_write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    atomic_write_with_mode(path, bytes, 0o600)
+}
+fn atomic_write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("У файла нет родительского каталога"))?;
+    fs::create_dir_all(parent)?;
+    let temp = parent.join(format!(
+        ".tw-{}-{}.tmp",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(fs::Permissions::from_mode(mode & 0o777))?;
+    }
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(&temp, path)?;
+    sync_dir(parent)?;
+    Ok(())
+}
+fn sync_dir(path: &Path) -> anyhow::Result<()> {
+    fs::File::open(path)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn fixture() -> (tempfile::TempDir, Recommendation) {
+        let root = tempfile::tempdir().unwrap();
+        let scan = crate::HostScan {
+            architecture: "x86_64".into(),
+            ..Default::default()
+        };
+        crate::bench::store_baseline(root.path(), &crate::bench::measure(&scan)).unwrap();
+        let sysctl = root.path().join("proc/sys/net/core/somaxconn");
+        fs::create_dir_all(sysctl.parent().unwrap()).unwrap();
+        fs::write(&sysctl, "128\n").unwrap();
+        let recommendation = Recommendation {
+            id: "web.listen-backlog".into(),
+            key: "net.core.somaxconn".into(),
+            current: "128".into(),
+            proposed: "4096".into(),
+            summary: "increase queue".into(),
+            expected_effect: "may help bursts".into(),
+            risk: "resource use".into(),
+            reboot_required: false,
+            service_restart: Some("web service".into()),
+            evidence: "fixture counter delta".into(),
+        };
+        (root, recommendation)
+    }
+
+    #[test]
+    fn apply_and_rollback_in_disposable_ci_fixture() {
+        if std::env::var("TW_ALLOW_MUTATION_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        let (root, recommendation) = fixture();
+        let guard = NoopGuard;
+        let id = apply_with_guard(
+            root.path(),
+            std::slice::from_ref(&recommendation),
+            true,
+            &guard,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(root.path().join("proc/sys/net/core/somaxconn")).unwrap(),
+            "4096"
+        );
+        let config = root
+            .path()
+            .join("etc/sysctl.d/90-tunewright-web-listen-backlog.conf");
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "net.core.somaxconn = 4096\n"
+        );
+        assert_eq!(
+            fs::metadata(
+                root.path()
+                    .join(format!("var/lib/tunewright/transactions/{id}.json"))
+            )
+            .unwrap()
+            .permissions()
+            .mode()
+                & 0o777,
+            0o600
+        );
+        assert_eq!(
+            rollback_with_guard(root.path(), "latest", &guard).unwrap(),
+            id
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("proc/sys/net/core/somaxconn")).unwrap(),
+            "128\n"
+        );
+        assert!(!config.exists());
+    }
+
+    #[test]
+    fn apply_requires_confirmation_and_is_idempotent_in_ci_fixture() {
+        if std::env::var("TW_ALLOW_MUTATION_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        let (root, recommendation) = fixture();
+        assert!(apply(root.path(), std::slice::from_ref(&recommendation), false).is_err());
+        let guard = NoopGuard;
+        let id = apply_with_guard(
+            root.path(),
+            std::slice::from_ref(&recommendation),
+            true,
+            &guard,
+        )
+        .unwrap();
+        assert!(
+            apply_with_guard(
+                root.path(),
+                std::slice::from_ref(&recommendation),
+                true,
+                &guard
+            )
+            .is_err()
+        );
+        rollback_with_guard(root.path(), &id, &guard).unwrap();
+        assert!(
+            apply_with_guard(
+                root.path(),
+                std::slice::from_ref(&recommendation),
+                true,
+                &guard
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn missing_ssh_confirmation_rolls_back_after_simulated_reboot() {
+        if std::env::var("TW_ALLOW_MUTATION_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        let (root, recommendation) = fixture();
+        let guard = CountingGuard::default();
+        let id = apply_with_guard(root.path(), &[recommendation], true, &guard).unwrap();
+        let tx_dir = root.path().join("var/lib/tunewright/transactions");
+        let mut tx: Transaction =
+            serde_json::from_slice(&fs::read(tx_dir.join(format!("{id}.json"))).unwrap()).unwrap();
+        tx.deadline_unix = 10;
+        save_transaction(&tx_dir, &tx).unwrap();
+        // A new process after reboot observes the durable transaction and timer.
+        assert!(rollback_guard_at(root.path(), &id, &guard, 11).unwrap());
+        assert_eq!(
+            fs::read_to_string(root.path().join("proc/sys/net/core/somaxconn")).unwrap(),
+            "128\n"
+        );
+        assert_eq!(guard.disarms.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn ssh_disconnect_leaves_independent_watchdog_armed() {
+        if std::env::var("TW_ALLOW_MUTATION_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        let (root, recommendation) = fixture();
+        let guard = CountingGuard::default();
+        let id = apply_with_guard(root.path(), &[recommendation], true, &guard).unwrap();
+        // Simulate the SSH client disappearing: no confirm call is made, but the
+        // systemd-owned timer remains armed and can invoke the guard command.
+        assert_eq!(guard.arms.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let tx_dir = root.path().join("var/lib/tunewright/transactions");
+        let mut tx: Transaction =
+            serde_json::from_slice(&fs::read(tx_dir.join(format!("{id}.json"))).unwrap()).unwrap();
+        tx.deadline_unix = 10;
+        save_transaction(&tx_dir, &tx).unwrap();
+        assert!(rollback_guard_at(root.path(), &id, &guard, 11).unwrap());
+        assert_eq!(
+            fs::read_to_string(root.path().join("proc/sys/net/core/somaxconn")).unwrap(),
+            "128\n"
+        );
+    }
+
+    #[test]
+    fn confirm_disarms_watchdog_and_repeated_rollback_is_rejected() {
+        if std::env::var("TW_ALLOW_MUTATION_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        let (root, recommendation) = fixture();
+        let guard = CountingGuard::default();
+        let id = apply_with_guard(root.path(), &[recommendation], true, &guard).unwrap();
+        assert_eq!(confirm(root.path(), &id, &guard).unwrap(), id);
+        let tx_dir = root.path().join("var/lib/tunewright/transactions");
+        let mut tx: Transaction =
+            serde_json::from_slice(&fs::read(tx_dir.join(format!("{id}.json"))).unwrap()).unwrap();
+        tx.deadline_unix = 1;
+        save_transaction(&tx_dir, &tx).unwrap();
+        assert!(!rollback_guard_at(root.path(), &id, &guard, 2).unwrap());
+        rollback_with_guard(root.path(), &id, &guard).unwrap();
+        assert!(rollback_with_guard(root.path(), &id, &guard).is_err());
+        assert_eq!(guard.disarms.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn prepared_journal_recovers_partial_apply_after_process_crash() {
+        if std::env::var("TW_ALLOW_MUTATION_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        let (root, recommendation) = fixture();
+        let id = "123-456";
+        let tx = Transaction {
+            id: id.into(),
+            state: "prepared".into(),
+            deadline_unix: 10,
+            entries: vec![Entry {
+                rule_id: recommendation.id.clone(),
+                key: recommendation.key.clone(),
+                old_runtime: "128\n".into(),
+                old_config: None,
+                old_config_mode: None,
+                config_existed: false,
+            }],
+        };
+        let tx_dir = root.path().join("var/lib/tunewright/transactions");
+        fs::create_dir_all(&tx_dir).unwrap();
+        save_transaction(&tx_dir, &tx).unwrap(); // durable undo record precedes mutation
+        let config = config_path(root.path(), &recommendation.id).unwrap();
+        atomic_write(&config, b"net.core.somaxconn = 4096\n").unwrap();
+        fs::write(
+            runtime_path(root.path(), &recommendation.key).unwrap(),
+            "4096\n",
+        )
+        .unwrap();
+        let guard = CountingGuard::default();
+        assert!(rollback_guard_at(root.path(), id, &guard, 11).unwrap());
+        assert_eq!(
+            fs::read_to_string(runtime_path(root.path(), &recommendation.key).unwrap()).unwrap(),
+            "128\n"
+        );
+        assert!(!config.exists());
+    }
+
+    struct NoopGuard;
+    impl RollbackGuard for NoopGuard {
+        fn arm(&self, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn disarm(&self, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct CountingGuard {
+        arms: std::sync::atomic::AtomicUsize,
+        disarms: std::sync::atomic::AtomicUsize,
+    }
+    impl RollbackGuard for CountingGuard {
+        fn arm(&self, _: &str) -> anyhow::Result<()> {
+            self.arms.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+        fn disarm(&self, _: &str) -> anyhow::Result<()> {
+            self.disarms
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+}
