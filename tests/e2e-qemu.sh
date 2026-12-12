@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+DISTRO=${1:?usage: tests/e2e-qemu.sh ubuntu-24.04|debian-13}
+case "$DISTRO" in ubuntu-24.04|debian-13) ;; *) exit 2 ;; esac
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+ARTIFACT_DIR=${TW_E2E_ARTIFACT_DIR:-"$ROOT/artifacts"}
+mkdir -p "$ARTIFACT_DIR"
+LOG="$ARTIFACT_DIR/tunewright-$DISTRO-qemu.log"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/tw-qemu-${DISTRO}.XXXXXX")
+PORT=${TW_E2E_SSH_PORT:-2229}
+PIDFILE="$TMP/qemu.pid"
+RESULTS="$TMP/results.tsv"
+touch "$RESULTS"
+exec > >(tee -a "$LOG") 2>&1
+
+cleanup() {
+  if [[ -f "$PIDFILE" ]]; then qpid=$(cat "$PIDFILE"); kill "$qpid" 2>/dev/null || true; fi
+  echo "--- QEMU result table: $DISTRO ---"
+  column -t -s $'\t' "$RESULTS" 2>/dev/null || cat "$RESULTS"
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+record() { printf '%s\t%s\n' "$1" "$2" | tee -a "$RESULTS"; }
+fail() { record "$1" FAIL; exit 1; }
+
+for tool in qemu-system-x86_64 qemu-img cloud-localds ssh ssh-keygen scp curl; do command -v "$tool" >/dev/null || { echo "missing $tool"; exit 2; }; done
+if [[ "$DISTRO" == ubuntu-24.04 ]]; then
+  BASE_URL=https://cloud-images.ubuntu.com/noble/current
+  IMAGE=noble-server-cloudimg-amd64.img
+  SUMS=SHA256SUMS
+  SUM_CMD=sha256sum
+else
+  BASE_URL=https://cloud.debian.org/images/cloud/trixie/latest
+  IMAGE=debian-13-generic-amd64.qcow2
+  SUMS=SHA512SUMS
+  SUM_CMD=sha512sum
+fi
+curl -fsSL "$BASE_URL/$SUMS" -o "$TMP/SUMS"
+curl -fL --retry 3 "$BASE_URL/$IMAGE" -o "$TMP/base.qcow2"
+hash=$(awk -v f="$IMAGE" '$2 == f || $2 == "*" f {print $1}' "$TMP/SUMS" | head -n1)
+[[ -n "$hash" ]] || { echo "No official checksum for $IMAGE"; exit 2; }
+printf '%s  %s\n' "$hash" "$TMP/base.qcow2" | "$SUM_CMD" -c -
+qemu-img resize "$TMP/base.qcow2" 8G
+cp "$TMP/base.qcow2" "$TMP/disk.qcow2"
+
+ssh-keygen -q -t ed25519 -N '' -f "$TMP/key"
+pubkey=$(cat "$TMP/key.pub")
+cat > "$TMP/user-data" <<EOF
+#cloud-config
+users:
+  - default
+  - name: twtest
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys: [$pubkey]
+ssh_pwauth: false
+EOF
+printf 'instance-id: tunewright-%s\nlocal-hostname: tw-e2e\n' "$DISTRO" > "$TMP/meta-data"
+cloud-localds "$TMP/seed.iso" "$TMP/user-data" "$TMP/meta-data"
+ACCEL=tcg
+[[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] && ACCEL=kvm
+echo "[INFO] booting $DISTRO with QEMU accel=$ACCEL"
+qemu-system-x86_64 -machine "accel=$ACCEL" -cpu max -m 2048 -smp 2 \
+  -drive "file=$TMP/disk.qcow2,if=virtio,format=qcow2" \
+  -drive "file=$TMP/seed.iso,if=virtio,media=cdrom,readonly=on" \
+  -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$PORT-:22" -device virtio-net-pci,netdev=net0 \
+  -display none -monitor none -serial "file:$TMP/serial.log" -daemonize -pidfile "$PIDFILE"
+SSH=(ssh -i "$TMP/key" -p "$PORT" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile="$TMP/known_hosts" -o ConnectTimeout=3)
+SCP=(scp -i "$TMP/key" -P "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile="$TMP/known_hosts")
+ssh_vm() { "${SSH[@]}" twtest@127.0.0.1 "$@"; }
+ready=0
+for _ in $(seq 1 180); do if ssh_vm true >/dev/null 2>&1; then ready=1; break; fi; sleep 2; done
+[[ $ready == 1 ]] || { cat "$TMP/serial.log"; echo 'SSH boot timeout'; exit 1; }
+
+"${SCP[@]}" "$ROOT/target/release/tw" twtest@127.0.0.1:/tmp/tw
+ssh_vm 'sudo install -o root -g root -m 0755 /tmp/tw /usr/local/bin/tw; sudo mkdir -p /usr/local/lib/tw-e2e'
+cat > "$TMP/hold.py" <<'PY'
+import socket,time
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",18443)); s.listen(65535)
+while True: time.sleep(60)
+PY
+cat > "$TMP/pressure.py" <<'PY'
+import socket,threading,time
+keep=[]; lock=threading.Lock()
+def run():
+ while True:
+  s=socket.socket(); s.settimeout(.08)
+  try:
+   s.connect(("127.0.0.1",18443))
+   with lock:
+    keep.append(s)
+    if len(keep)>512: keep.pop(0).close()
+  except OSError: s.close()
+  time.sleep(.002)
+for _ in range(48): threading.Thread(target=run,daemon=True).start()
+while True: time.sleep(60)
+PY
+cat > "$TMP/kill-apply.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'ПРИМЕНИТЬ\n' >/tmp/tw-confirm
+/usr/local/bin/tw apply web </tmp/tw-confirm >/tmp/tw-apply.log 2>&1 & p=$!
+end=$((SECONDS+35))
+while (( SECONDS < end )); do
+  for f in /var/lib/tunewright/transactions/*.json; do
+    [[ -e "$f" ]] || continue
+    state=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("state",""))' "$f")
+    [[ "$state" == prepared ]] || continue
+    id=$(basename "$f" .json)
+    systemctl is-active --quiet "tunewright-rollback-$id.timer" || continue
+    [[ "$(sysctl -n net.core.somaxconn)" == 128 ]] || continue
+    kill -9 "$p" 2>/dev/null || true
+    echo "KILLED_TW id=$id"
+    exit 0
+  done
+  kill -0 "$p" 2>/dev/null || break
+  sleep .01
+done
+cat /tmp/tw-apply.log
+exit 1
+SH
+chmod +x "$TMP/kill-apply.sh"
+"${SCP[@]}" "$TMP/hold.py" "$TMP/pressure.py" "$TMP/kill-apply.sh" twtest@127.0.0.1:/tmp/
+ssh_vm 'sudo install -o root -g root -m 0644 /tmp/hold.py /usr/local/lib/tw-e2e/hold.py; sudo install -o root -g root -m 0644 /tmp/pressure.py /usr/local/lib/tw-e2e/pressure.py; sudo install -o root -g root -m 0755 /tmp/kill-apply.sh /usr/local/sbin/tw-e2e-kill-apply'
+ssh_vm 'sudo sysctl -w net.core.somaxconn=128; test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf; sudo tw bench'
+
+stop_pressure() { ssh_vm 'sudo systemctl stop tw-e2e-pressure.service tw-e2e-hold.service >/dev/null 2>&1 || true'; sleep 1; }
+start_pressure() {
+  ssh_vm 'sudo sysctl -w net.core.somaxconn=128 >/dev/null; sudo rm -f /etc/sysctl.d/90-tunewright-web-listen-backlog.conf; sudo systemd-run --quiet --unit=tw-e2e-hold --collect /usr/bin/python3 /usr/local/lib/tw-e2e/hold.py; sudo systemd-run --quiet --unit=tw-e2e-pressure --collect /usr/bin/python3 /usr/local/lib/tw-e2e/pressure.py'
+  sleep 2
+}
+assert_original() {
+  local id=${1:-none}
+  ssh_vm "test \"\$(sudo sysctl -n net.core.somaxconn)\" = 128 && test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf && test ! -e /etc/systemd/system/tunewright-rollback-$id.timer && test ! -e /etc/systemd/system/tunewright-rollback-$id.service && test \"\$(sudo python3 -c 'import json; print(json.load(open(\"/var/lib/tunewright/transactions/$id.json\"))[\"state\"])')\" = rolled_back"
+}
+prepare() {
+  stop_pressure; start_pressure
+  plan=$(ssh_vm 'sudo tw plan web')
+  printf '%s\n' "$plan" | tee -a "$LOG"
+  grep -q 'net.core.somaxconn: 128 → 4096' <<<"$plan" && grep -Eq 'process=python3 pid=[0-9]+' <<<"$plan"
+}
+do_apply() {
+  output=$(ssh_vm "printf 'ПРИМЕНИТЬ\\n' | sudo /usr/local/bin/tw apply web") || { printf '%s\n' "$output"; return 1; }
+  printf '%s\n' "$output" | tee -a "$LOG"
+  printf '%s\n' "$output" | sed -nE 's/.*sudo tw confirm ([0-9-]+).*/\1/p' | tail -n1
+}
+
+# Scenario 1: apply + confirm, inspect applied state, rollback to exact baseline.
+prepare || fail apply-confirm
+id=$(do_apply) || fail apply-confirm
+[[ -n "$id" ]] || fail apply-confirm
+ssh_vm "sudo tw confirm $id; test \"\$(sudo sysctl -n net.core.somaxconn)\" = 4096; test \"\$(sudo cat /etc/sysctl.d/90-tunewright-web-listen-backlog.conf)\" = 'net.core.somaxconn = 4096'; sudo tw rollback $id"
+assert_original "$id" || fail apply-confirm
+record apply-confirm PASS
+
+# Scenario 2: apply + explicit rollback.
+prepare || fail apply-rollback
+id=$(do_apply) || fail apply-rollback
+ssh_vm "sudo tw rollback $id"
+assert_original "$id" || fail apply-rollback
+record apply-rollback PASS
+
+# Scenario 3: actual QEMU reboot before confirm; persistent timer must restore original state.
+prepare || fail reboot-before-confirm
+id=$(do_apply) || fail reboot-before-confirm
+ssh_vm 'sudo systemctl reboot' >/dev/null 2>&1 || true
+sleep 12
+ready=0
+for _ in $(seq 1 90); do if ssh_vm true >/dev/null 2>&1; then ready=1; break; fi; sleep 2; done
+[[ $ready == 1 ]] || fail reboot-before-confirm
+sleep 130
+assert_original "$id" || fail reboot-before-confirm
+record reboot-before-confirm PASS
+
+# Scenario 4: drop the SSH client after apply returns, never confirm, wait for systemd rollback.
+prepare || fail ssh-loss
+ssh -i "$TMP/key" -p "$PORT" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile="$TMP/known_hosts" \
+  twtest@127.0.0.1 "printf 'ПРИМЕНИТЬ\\n' | sudo /usr/local/bin/tw apply web; sleep 600" >"$TMP/ssh-loss.log" 2>&1 &
+ssh_pid=$!
+for _ in $(seq 1 90); do grep -q 'sudo tw confirm ' "$TMP/ssh-loss.log" && break; sleep 1; done
+cat "$TMP/ssh-loss.log" | tee -a "$LOG"
+id=$(sed -nE 's/.*sudo tw confirm ([0-9-]+).*/\1/p' "$TMP/ssh-loss.log" | tail -n1)
+[[ -n "$id" ]] || { kill -9 "$ssh_pid" 2>/dev/null || true; fail ssh-loss; }
+kill -9 "$ssh_pid" 2>/dev/null || true; wait "$ssh_pid" 2>/dev/null || true
+sleep 130
+assert_original "$id" || fail ssh-loss
+record ssh-loss PASS
+
+# Scenario 5: SIGKILL tw after its durable prepare record and timer are present.
+prepare || fail kill-during-apply
+kill_output=$(ssh_vm 'sudo /usr/local/sbin/tw-e2e-kill-apply') || { printf '%s\n' "$kill_output"; fail kill-during-apply; }
+printf '%s\n' "$kill_output" | tee -a "$LOG"
+id=$(sed -nE 's/.*KILLED_TW id=([0-9-]+).*/\1/p' <<<"$kill_output" | tail -n1)
+[[ -n "$id" ]] || fail kill-during-apply
+sleep 130
+assert_original "$id" || fail kill-during-apply
+record kill-during-apply PASS
+
+stop_pressure
+echo "ALL QEMU VM SCENARIOS PASSED: $DISTRO"

@@ -13,6 +13,56 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+struct OperationLock(fs::File);
+impl OperationLock {
+    fn acquire(root: &Path) -> anyhow::Result<Self> {
+        let directory = root.join("var/lib/tunewright");
+        fs::create_dir_all(&directory)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+        }
+        let path = directory.join("operation.lock");
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            #[cfg(target_os = "linux")]
+            {
+                let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+                anyhow::ensure!(
+                    result == 0,
+                    "Не удалось получить блокировку Tunewright: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
+        Ok(Self(file))
+    }
+}
+impl Drop for OperationLock {
+    fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            unsafe {
+                libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+    }
+}
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -48,6 +98,7 @@ pub fn apply_with_guard(
 ) -> anyhow::Result<String> {
     anyhow::ensure!(confirmed, "Изменения требуют явного подтверждения");
     anyhow::ensure!(!recommendations.is_empty(), "В плане нет изменений");
+    let _lock = OperationLock::acquire(root)?;
     crate::bench::load_baseline(root)
         .map_err(|_| anyhow::anyhow!("Сначала выполните `sudo tw bench` для базового замера"))?;
     let epoch = std::time::SystemTime::now()
@@ -170,6 +221,15 @@ pub fn rollback_with_guard(
     requested: &str,
     guard: &dyn RollbackGuard,
 ) -> anyhow::Result<String> {
+    let _lock = OperationLock::acquire(root)?;
+    rollback_unlocked(root, requested, guard)
+}
+
+fn rollback_unlocked(
+    root: &Path,
+    requested: &str,
+    guard: &dyn RollbackGuard,
+) -> anyhow::Result<String> {
     let dir = root.join("var/lib/tunewright/transactions");
     let id = if requested == "latest" {
         latest_id(&dir)?
@@ -193,6 +253,7 @@ pub fn rollback_with_guard(
 }
 
 pub fn confirm(root: &Path, requested: &str, guard: &dyn RollbackGuard) -> anyhow::Result<String> {
+    let _lock = OperationLock::acquire(root)?;
     anyhow::ensure!(
         requested != "latest",
         "Для подтверждения нужен ID транзакции"
@@ -234,6 +295,7 @@ fn rollback_guard_at(
     guard: &dyn RollbackGuard,
     now: u64,
 ) -> anyhow::Result<bool> {
+    let _lock = OperationLock::acquire(root)?;
     anyhow::ensure!(safe_id(requested), "Недопустимый идентификатор транзакции");
     let path = root.join(format!("var/lib/tunewright/transactions/{requested}.json"));
     let tx: Transaction = serde_json::from_slice(&fs::read(path)?)?;
@@ -247,7 +309,7 @@ fn rollback_guard_at(
     if tx.state != "applied" && tx.state != "prepared" {
         return Ok(false);
     }
-    rollback_with_guard(root, requested, guard)?;
+    rollback_unlocked(root, requested, guard)?;
     Ok(true)
 }
 
@@ -376,7 +438,12 @@ mod tests {
         let sysctl = root.path().join("proc/sys/net/core/somaxconn");
         fs::create_dir_all(sysctl.parent().unwrap()).unwrap();
         fs::write(&sysctl, "128\n").unwrap();
-        let recommendation = Recommendation {
+        let recommendation = recommendation();
+        (root, recommendation)
+    }
+
+    fn recommendation() -> Recommendation {
+        Recommendation {
             id: "web.listen-backlog".into(),
             key: "net.core.somaxconn".into(),
             current: "128".into(),
@@ -387,8 +454,7 @@ mod tests {
             reboot_required: false,
             service_restart: Some("web service".into()),
             evidence: "fixture counter delta".into(),
-        };
-        (root, recommendation)
+        }
     }
 
     #[test]
@@ -576,6 +642,180 @@ mod tests {
             "128\n"
         );
         assert!(!config.exists());
+    }
+
+    #[test]
+    fn interprocess_apply_is_serialized() {
+        if !mutation_tests_enabled() {
+            return;
+        }
+        let (root, _) = fixture();
+        let children = (0..6)
+            .map(|_| spawn_worker(root.path(), "apply", ""))
+            .collect::<Vec<_>>();
+        let outcomes = collect_workers(children, root.path());
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| outcome.starts_with("OK "))
+                .count(),
+            1,
+            "{outcomes:?}"
+        );
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| outcome.contains("уже применены"))
+                .count(),
+            5,
+            "{outcomes:?}"
+        );
+        let guard = NoopGuard;
+        rollback_with_guard(root.path(), "latest", &guard).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.path().join("proc/sys/net/core/somaxconn")).unwrap(),
+            "128\n"
+        );
+    }
+
+    #[test]
+    fn interprocess_confirm_and_timer_rollback_are_serialized() {
+        if !mutation_tests_enabled() {
+            return;
+        }
+        let (root, rec) = fixture();
+        let guard = NoopGuard;
+        let id = apply_with_guard(root.path(), &[rec], true, &guard).unwrap();
+        set_deadline(root.path(), &id, 0);
+        let children = vec![
+            spawn_worker(root.path(), "confirm", &id),
+            spawn_worker(root.path(), "auto", &id),
+        ];
+        let outcomes = collect_workers(children, root.path());
+        assert!(
+            outcomes.iter().any(|outcome| outcome == "AUTO_ROLLED_BACK"),
+            "{outcomes:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("proc/sys/net/core/somaxconn")).unwrap(),
+            "128\n"
+        );
+        let tx: Transaction = serde_json::from_slice(
+            &fs::read(
+                root.path()
+                    .join(format!("var/lib/tunewright/transactions/{id}.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tx.state, "rolled_back");
+    }
+
+    #[test]
+    fn interprocess_repeated_rollbacks_restore_once() {
+        if !mutation_tests_enabled() {
+            return;
+        }
+        let (root, rec) = fixture();
+        let guard = NoopGuard;
+        apply_with_guard(root.path(), &[rec], true, &guard).unwrap();
+        let children = vec![
+            spawn_worker(root.path(), "rollback", "latest"),
+            spawn_worker(root.path(), "rollback", "latest"),
+        ];
+        let outcomes = collect_workers(children, root.path());
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| outcome.starts_with("OK "))
+                .count(),
+            1,
+            "{outcomes:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("proc/sys/net/core/somaxconn")).unwrap(),
+            "128\n"
+        );
+    }
+
+    #[test]
+    fn interprocess_worker() -> anyhow::Result<()> {
+        let (Some(root), Some(mode)) = (
+            std::env::var_os("TW_LOCK_TEST_ROOT"),
+            std::env::var("TW_LOCK_TEST_MODE").ok(),
+        ) else {
+            return Ok(());
+        };
+        let root = PathBuf::from(root);
+        let result = match mode.as_str() {
+            "apply" => apply_with_guard(&root, &[recommendation()], true, &NoopGuard)
+                .map(|id| format!("OK {id}")),
+            "confirm" => {
+                let id = std::env::var("TW_LOCK_TEST_TX").unwrap();
+                confirm(&root, &id, &NoopGuard).map(|id| format!("CONFIRMED {id}"))
+            }
+            "auto" => {
+                let id = std::env::var("TW_LOCK_TEST_TX").unwrap();
+                rollback_guard(&root, &id, &NoopGuard).map(|did_rollback| {
+                    if did_rollback {
+                        "AUTO_ROLLED_BACK".into()
+                    } else {
+                        "AUTO_NOT_DUE".into()
+                    }
+                })
+            }
+            "rollback" => {
+                let id = std::env::var("TW_LOCK_TEST_TX").unwrap();
+                rollback_with_guard(&root, &id, &NoopGuard).map(|id| format!("OK {id}"))
+            }
+            _ => anyhow::bail!("unknown worker mode"),
+        };
+        let output = match result {
+            Ok(value) => value,
+            Err(error) => format!("ERR {error:#}"),
+        };
+        fs::write(
+            root.join(format!("worker-{}.out", std::process::id())),
+            output,
+        )?;
+        Ok(())
+    }
+
+    fn mutation_tests_enabled() -> bool {
+        std::env::var("TW_ALLOW_MUTATION_TESTS").as_deref() == Ok("1")
+    }
+
+    fn set_deadline(root: &Path, id: &str, deadline: u64) {
+        let path = root.join(format!("var/lib/tunewright/transactions/{id}.json"));
+        let mut tx: Transaction = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        tx.deadline_unix = deadline;
+        save_transaction(path.parent().unwrap(), &tx).unwrap();
+    }
+
+    fn spawn_worker(root: &Path, mode: &str, id: &str) -> std::process::Child {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("apply::tests::interprocess_worker")
+            .env("TW_ALLOW_MUTATION_TESTS", "1")
+            .env("TW_LOCK_TEST_ROOT", root)
+            .env("TW_LOCK_TEST_MODE", mode)
+            .env("TW_LOCK_TEST_TX", id)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    fn collect_workers(children: Vec<std::process::Child>, root: &Path) -> Vec<String> {
+        children
+            .into_iter()
+            .map(|mut child| {
+                let status = child.wait().unwrap();
+                assert!(status.success(), "worker process failed: {status}");
+                let path = root.join(format!("worker-{}.out", child.id()));
+                fs::read_to_string(path).unwrap()
+            })
+            .collect()
     }
 
     struct NoopGuard;

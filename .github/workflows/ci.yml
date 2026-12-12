@@ -15,3 +15,36 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo test --workspace
       - run: cargo build --release -p tw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tunewright-linux-amd64
+          path: target/release/tw
+          retention-days: 1
+
+  qemu-e2e:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [ubuntu-24.04, debian-13]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tunewright-linux-amd64
+          path: target/release
+      - run: chmod 0755 target/release/tw
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+      - name: Boot disposable QEMU guest and run rollback scenarios
+        env:
+          TW_E2E_ARTIFACT_DIR: ${{ runner.temp }}/tunewright-e2e
+        run: bash tests/e2e-qemu.sh "${{ matrix.distro }}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tunewright-qemu-${{ matrix.distro }}-logs
+          path: ${{ runner.temp }}/tunewright-e2e
+          if-no-files-found: warn
+          retention-days: 7
