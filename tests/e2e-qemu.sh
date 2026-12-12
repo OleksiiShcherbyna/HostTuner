@@ -194,6 +194,10 @@ do_apply() {
   printf '%s\n' "$output" | sed -nE 's/.*sudo tw confirm ([0-9-]+).*/\1/p' | tail -n1
 }
 
+# Rollback failure-injection scenarios are separate from the focused network
+# diagnostics. CI normally runs both; the manual diagnostic workflow can skip
+# these to avoid spending most of its time in unrelated 2-minute watchdog waits.
+if [[ "${TW_E2E_IPERF_ONLY:-0}" != 1 ]]; then
 # Scenario 1: apply + confirm, inspect applied state, rollback to exact baseline.
 prepare || fail apply-confirm
 id=$(do_apply) || fail apply-confirm
@@ -245,6 +249,8 @@ sleep 130
 assert_original "$id" || fail kill-during-apply
 record kill-during-apply PASS
 
+stop_pressure
+fi
 stop_pressure
 
 # v0.2 low-latency sysctl/sysfs application and exact rollback.
@@ -322,7 +328,17 @@ print(" ".join(bad))
 PY')
 if [[ -n "$failed_iperf" || "$bench_iperf_failed" == 1 ]]; then
   echo "iperf3 failure reproduced after applying profile; testing each active setting disabled individually: $failed_iperf" | tee -a "$LOG"
-  while IFS=$'\t' read -r key old_value; do
+  ssh_vm "sudo cat /var/lib/tunewright/transactions/$id.json" >"$DIAG_HOST/transaction-$DISTRO.json"
+  mapfile -t applied_settings < <(python3 - "$DIAG_HOST/transaction-$DISTRO.json" <<'PY'
+import json,sys
+transaction=json.load(open(sys.argv[1]))
+for entry in transaction["entries"]:
+    print(f"{entry['key']}\t{entry['old_runtime']}")
+PY
+)
+  printf 'transaction settings tested individually:\n%s\n' "${applied_settings[*]}" | tee -a "$LOG"
+  for entry in "${applied_settings[@]}"; do
+    IFS=$'\t' read -r key old_value <<<"$entry"
     [[ -n "$key" ]] || continue
     case "$key" in
       vm.*|net.*) path="/proc/sys/${key//.//}"; current=$(ssh_vm "sudo cat '$path'");;
@@ -334,7 +350,7 @@ if [[ -n "$failed_iperf" || "$bench_iperf_failed" == 1 ]]; then
     echo "isolation disabled $key: $current -> $old_value" | tee -a "$LOG"
     run_iperf_repeats "isolate-${key//[:.]/-}"
     ssh_vm "printf '%s\\n' '$current' | sudo tee '$path' >/dev/null"
-  done < <(ssh_vm "sudo python3 -c 'import json; t=json.load(open(\"/var/lib/tunewright/transactions/$id.json\")); [print(e[\"key\"]+\"\\t\"+e[\"old_runtime\"]) for e in t[\"entries\"]]' ")
+  done
 fi
 ssh_vm 'sudo sh -c "sysctl -a > /var/tmp/tw-iperf-diagnostics/sysctl-after-settings-final.txt 2>/var/tmp/tw-iperf-diagnostics/sysctl-after-settings-final.stderr; journalctl -k -b --no-pager > /var/tmp/tw-iperf-diagnostics/kernel-journal-final.txt 2>&1; journalctl -b --no-pager > /var/tmp/tw-iperf-diagnostics/journal-final.txt 2>&1"'
 ssh_vm "sudo tar -C /var/tmp -czf /tmp/tw-iperf-diagnostics-final.tgz tw-iperf-diagnostics; sudo chmod 0644 /tmp/tw-iperf-diagnostics-final.tgz"

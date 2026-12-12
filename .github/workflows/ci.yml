@@ -3,6 +3,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      iperf_diagnostics_only:
+        description: Run the focused iperf3 before/after and per-setting diagnosis without unrelated rollback scenarios
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   test:
@@ -43,6 +49,7 @@ jobs:
       - name: Boot disposable QEMU guest and run rollback scenarios
         env:
           TW_E2E_ARTIFACT_DIR: ${{ runner.temp }}/tunewright-e2e
+          TW_E2E_IPERF_ONLY: ${{ inputs.iperf_diagnostics_only && '1' || '0' }}
         run: bash tests/e2e-qemu.sh "${{ matrix.distro }}"
       - if: always()
         uses: actions/upload-artifact@v4
