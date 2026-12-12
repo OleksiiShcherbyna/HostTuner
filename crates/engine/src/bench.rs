@@ -194,6 +194,7 @@ fn run_fixed(name: &str, executable: &str, args: &[&str], limit_secs: u64) -> To
                     .ok()
                     .and_then(|v| v.pointer("/jobs/0/read/bw_bytes").and_then(|n| n.as_f64()))
                     .map(|bps| format!("чтение scratch-файла {:.2} MiB/s", bps / 1_048_576.0)),
+                "cyclictest" => cyclictest_summary(&text, &String::from_utf8_lossy(&output.stderr)),
                 _ => {
                     let lines = text
                         .lines()
@@ -283,6 +284,14 @@ fn run_bounded(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn cyclictest_summary(stdout: &str, stderr: &str) -> Option<String> {
+    stdout
+        .lines()
+        .chain(stderr.lines())
+        .find(|line| line.contains("Max:"))
+        .map(|line| format!("максимальная задержка: {}", line.trim()))
 }
 
 fn run_fio_scratch() -> ToolSample {
@@ -571,6 +580,16 @@ mod tests {
         old.passive_opens_delta = Some(100);
         new.passive_opens_delta = Some(500);
         assert!(compare_network(&old, &new).contains("различалась"));
+    }
+
+    #[test]
+    fn cyclictest_summary_reports_maximum_latency_line() {
+        let summary =
+            cyclictest_summary("T: 0 (test) P:1 I:200 C:99 Min: 2 Act: 3 Avg: 4 Max: 9", "");
+        assert_eq!(
+            summary.as_deref(),
+            Some("максимальная задержка: T: 0 (test) P:1 I:200 C:99 Min: 2 Act: 3 Avg: 4 Max: 9")
+        );
     }
 
     #[test]
