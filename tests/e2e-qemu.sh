@@ -248,16 +248,97 @@ record kill-during-apply PASS
 stop_pressure
 
 # v0.2 low-latency sysctl/sysfs application and exact rollback.
-ssh_vm 'sudo systemd-run --quiet --unit=tw-e2e-iperf --collect /usr/bin/iperf3 -s -p 5201; sleep 1; sudo systemctl is-active --quiet tw-e2e-iperf.service; sudo sysctl -w vm.swappiness=60 >/dev/null; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-before.json; sudo tw bench --iperf-peer 127.0.0.1 --fio-scratch'
+DIAG_HOST="$ARTIFACT_DIR/iperf-diagnostics/$DISTRO"
+mkdir -p "$DIAG_HOST"
+ssh_vm 'sudo systemd-run --quiet --unit=tw-e2e-iperf --collect /usr/bin/iperf3 -s -p 5201; sleep 1; sudo systemctl is-active --quiet tw-e2e-iperf.service; sudo mkdir -p /var/tmp/tw-iperf-diagnostics; sudo sysctl -w vm.swappiness=60 >/dev/null; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-before.json; sudo tw bench --iperf-peer 127.0.0.1 --fio-scratch'
+
+run_iperf_repeats() {
+  local phase=$1
+  ssh_vm "sudo bash -s -- '$phase'" <<'REMOTE'
+set -u
+phase=$1
+dir=/var/tmp/tw-iperf-diagnostics
+sysctl -a >"$dir/sysctl-$phase-before.txt" 2>"$dir/sysctl-$phase-before.stderr"
+for n in 1 2 3 4 5; do
+  set +e
+  timeout --signal=TERM --kill-after=1s 8s /usr/bin/iperf3 -c 127.0.0.1 -p 5201 -t 5 -P 1 -J >"$dir/$phase-client-$n.json" 2>"$dir/$phase-client-$n.stderr"
+  status=$?
+  set -e
+  printf '%s\n' "$status" >"$dir/$phase-client-$n.exit"
+  printf '%s run %s exit=%s\n' "$phase" "$n" "$status"
+done
+sysctl -a >"$dir/sysctl-$phase-after.txt" 2>"$dir/sysctl-$phase-after.stderr"
+journalctl -k -b --no-pager >"$dir/kernel-journal-$phase.txt" 2>&1 || true
+journalctl -b --no-pager >"$dir/journal-$phase.txt" 2>&1 || true
+journalctl -u tw-e2e-iperf.service --no-pager >"$dir/iperf-server-journal-$phase.txt" 2>&1 || true
+python3 - "$dir" "$phase" <<'PY'
+import glob,json,os,sys
+directory,phase=sys.argv[1:]
+rows=[]
+for path in sorted(glob.glob(f"{directory}/{phase}-client-*.exit")):
+    code=int(open(path).read())
+    jpath=path[:-5]+".json"
+    mbps=None
+    try:
+        data=json.load(open(jpath))
+        mbps=data["end"]["sum_received"]["bits_per_second"]/1_000_000
+    except Exception:
+        pass
+    rows.append((os.path.basename(path),code,mbps))
+print("repeat-summary",phase,rows)
+print("timeouts",sum(code == 124 for _,code,_ in rows),"of",len(rows),"failures",sum(code != 0 or rate is None for _,code,rate in rows))
+PY
+REMOTE
+  ssh_vm "sudo tar -C /var/tmp -czf /tmp/tw-iperf-$phase.tgz tw-iperf-diagnostics; sudo chmod 0644 /tmp/tw-iperf-$phase.tgz"
+  "${SCP[@]}" "twtest@127.0.0.1:/tmp/tw-iperf-$phase.tgz" "$DIAG_HOST/"
+}
+
+run_iperf_repeats before-settings
 plan=$(ssh_vm 'sudo tw plan low-latency')
 printf '%s\n' "$plan" | tee -a "$LOG"
 grep -q 'vm.swappiness: 60 → 10' <<<"$plan" || fail low-latency-plan
 id=$(ssh_vm "printf 'ПРИМЕНИТЬ\\n' | sudo /usr/local/bin/tw apply low-latency" | sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\1/p' | tail -n1)
 [[ -n "$id" ]] || fail low-latency-apply
 echo "low-latency transaction: $id"
+run_iperf_repeats after-settings
 after_output=$(ssh_vm 'sudo tw bench --after --iperf-peer 127.0.0.1 --fio-scratch')
 printf '%s\n' "$after_output" | tee -a "$LOG"
 grep -q 'vm.swappiness: 60 → 10' <<<"$after_output" || fail low-latency-after-bench
+bench_iperf_failed=0
+if grep -Eq 'iperf3:.*(ошибка|код )' <<<"$after_output"; then
+  bench_iperf_failed=1
+  grep -q 'РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН' <<<"$after_output" || fail failed-iperf-not-marked-unconfirmed
+  grep -q 'sudo tw rollback latest' <<<"$after_output" || fail failed-iperf-no-rollback-guidance
+fi
+failed_iperf=$(ssh_vm 'sudo python3 - <<'\''PY'\''
+import glob,json,os
+bad=[]
+for p in glob.glob("/var/tmp/tw-iperf-diagnostics/after-settings-client-*.exit"):
+ code=int(open(p).read()); j=p[:-5]+".json"
+ try: json.load(open(j))["end"]["sum_received"]["bits_per_second"]
+ except Exception: bad.append(os.path.basename(p))
+ if code != 0 and os.path.basename(p) not in bad: bad.append(os.path.basename(p))
+print(" ".join(bad))
+PY')
+if [[ -n "$failed_iperf" || "$bench_iperf_failed" == 1 ]]; then
+  echo "iperf3 failure reproduced after applying profile; testing each active setting disabled individually: $failed_iperf" | tee -a "$LOG"
+  while IFS=$'\t' read -r key old_value; do
+    [[ -n "$key" ]] || continue
+    case "$key" in
+      vm.*|net.*) path="/proc/sys/${key//.//}"; current=$(ssh_vm "sudo cat '$path'");;
+      cpu:cpu[0-9]*) cpu=${key#cpu:}; path="/sys/devices/system/cpu/$cpu/cpufreq/scaling_governor"; current=$(ssh_vm "sudo cat '$path'");;
+      block:*) device=${key#block:}; path="/sys/block/$device/queue/scheduler"; current=$(ssh_vm "sudo cat '$path' | sed -n 's/.*\\[\\([^]]*\\)\\].*/\\1/p'");;
+      *) continue;;
+    esac
+    ssh_vm "printf '%s\\n' '$old_value' | sudo tee '$path' >/dev/null"
+    echo "isolation disabled $key: $current -> $old_value" | tee -a "$LOG"
+    run_iperf_repeats "isolate-${key//[:.]/-}"
+    ssh_vm "printf '%s\\n' '$current' | sudo tee '$path' >/dev/null"
+  done < <(ssh_vm "sudo python3 -c 'import json; t=json.load(open(\"/var/lib/tunewright/transactions/$id.json\")); [print(e[\"key\"]+\"\\t\"+e[\"old_runtime\"]) for e in t[\"entries\"]]' ")
+fi
+ssh_vm 'sudo sysctl -a > /var/tmp/tw-iperf-diagnostics/sysctl-after-settings-final.txt 2>/var/tmp/tw-iperf-diagnostics/sysctl-after-settings-final.stderr; sudo journalctl -k -b --no-pager > /var/tmp/tw-iperf-diagnostics/kernel-journal-final.txt 2>&1'
+ssh_vm "sudo tar -C /var/tmp -czf /tmp/tw-iperf-diagnostics-final.tgz tw-iperf-diagnostics; sudo chmod 0644 /tmp/tw-iperf-diagnostics-final.tgz"
+"${SCP[@]}" twtest@127.0.0.1:/tmp/tw-iperf-diagnostics-final.tgz "$DIAG_HOST/"
 grep -Eq 'cyclictest: до \[максимальная задержка: [0-9]+ мкс \([1-9][0-9]* циклов\)\], после \[максимальная задержка: [0-9]+ мкс \([1-9][0-9]* циклов\)\]' <<<"$after_output" || fail cyclictest-measurement
 if ! ssh_vm "set -e; test \"\$(sudo sysctl -n vm.swappiness)\" = 10; test \"\$(sudo cat /etc/sysctl.d/91-tunewright-low-latency.conf)\" = 'vm.swappiness = 10'; sudo tw rollback $id; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-after.json; cmp -s /tmp/tw-v02-before.json /tmp/tw-v02-after.json; test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf"; then
   ssh_vm "sudo python3 -c 'import json; t=json.load(open(\"/var/lib/tunewright/transactions/$id.json\")); print(json.dumps(t,indent=2))'; sudo find /sys/block -maxdepth 3 -path '*/queue/scheduler' -print -exec cat {} \\;"

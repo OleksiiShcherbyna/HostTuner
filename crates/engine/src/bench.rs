@@ -445,22 +445,40 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
     } else {
         (after.operations_per_second as f64 / before.operations_per_second as f64 - 1.0) * 100.0
     };
-    let verdict = match compare(before, after) {
-        Comparison::Better => "лучше",
-        Comparison::Worse => "хуже",
-        Comparison::Neutral => "без заметной разницы",
-        Comparison::Inconclusive => "недостаточно сопоставимых данных",
+    let failed_tools: Vec<_> = after
+        .tools
+        .iter()
+        .filter(|tool| benchmark_failed(tool))
+        .map(|tool| format!("{}: {}", tool.tool, tool.result))
+        .collect();
+    let verdict = if failed_tools.is_empty() {
+        match compare(before, after) {
+            Comparison::Better => "лучше",
+            Comparison::Worse => "хуже",
+            Comparison::Neutral => "без заметной разницы",
+            Comparison::Inconclusive => "недостаточно сопоставимых данных",
+        }
+    } else {
+        "не подтверждено"
     };
     let network = compare_network(&before.network, &after.network);
-    let mut output = format!(
-        "Синтетический однопоточный CPU-тест: {verdict} ({percent:+.1}%).\nДо: {} операций/с; после: {} операций/с.\nЭффект на TCP backlog: {network}\nОкна: overflow {:?}/{:?}; passive opens {:?}/{:?}.\nОкна короткие и не создают контролируемую нагрузку; при различии трафика или слушателей вывод неопределённый. CPU-тест не предсказывает ускорение приложения.\n",
+    let mut output = String::new();
+    if !failed_tools.is_empty() {
+        output.push_str("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН: один или несколько замеров после применения завершились ошибкой. Не считайте изменение успешным. Проверьте причину; для возврата выполните `sudo tw rollback latest`.\n");
+        for failure in &failed_tools {
+            output.push_str(&format!("Ошибка замера — {failure}\n"));
+        }
+    }
+    output.push_str(&format!(
+        "Синтетический однопоточный CPU-тест: {verdict}{}.\nДо: {} операций/с; после: {} операций/с.\nЭффект на TCP backlog: {network}\nОкна: overflow {:?}/{:?}; passive opens {:?}/{:?}.\nОкна короткие и не создают контролируемую нагрузку; при различии трафика или слушателей вывод неопределённый. CPU-тест не предсказывает ускорение приложения.\n",
+        if failed_tools.is_empty() { format!(" ({percent:+.1}%)") } else { String::new() },
         before.operations_per_second,
         after.operations_per_second,
         before.network.listen_overflows_delta,
         after.network.listen_overflows_delta,
         before.network.passive_opens_delta,
         after.network.passive_opens_delta
-    );
+    ));
     for (label, old, new) in [
         (
             "vm.swappiness",
@@ -495,6 +513,19 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
         ));
     }
     output
+}
+
+fn benchmark_failed(sample: &ToolSample) -> bool {
+    if sample.result.contains("не установлен")
+        || sample.result.contains("не запускался")
+        || sample.result.contains("пропущен")
+    {
+        return false;
+    }
+    sample.result.starts_with("ошибка")
+        || sample.result.starts_with("код ")
+        || sample.result.contains("итоговая метрика не распознана")
+        || (sample.tool == "iperf3" && !sample.result.contains("Mbit/s за 5 секунд"))
 }
 
 pub fn compare_network(before: &NetworkSample, after: &NetworkSample) -> &'static str {
@@ -615,5 +646,31 @@ mod tests {
         assert!(safe_peer("bench.example.net"));
         assert!(!safe_peer("-c attacker"));
         assert!(!safe_peer("host; touch /tmp/pwned"));
+    }
+
+    #[test]
+    fn failed_post_apply_iperf_is_unconfirmed_and_offers_rollback() {
+        let before = sample(100);
+        let mut after = sample(110);
+        after.tools.push(ToolSample {
+            tool: "iperf3".into(),
+            result: "ошибка запуска/таймаут: превышен лимит времени".into(),
+        });
+        let report = render_comparison(&before, &after);
+        assert!(report.contains("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН"));
+        assert!(report.contains("sudo tw rollback latest"));
+        assert!(report.contains("iperf3"));
+    }
+
+    #[test]
+    fn missing_optional_benchmark_is_not_reported_as_failure() {
+        let before = sample(100);
+        let mut after = sample(100);
+        after.tools.push(ToolSample {
+            tool: "iperf3".into(),
+            result: "не установлен; пропущен".into(),
+        });
+        let report = render_comparison(&before, &after);
+        assert!(!report.contains("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН"));
     }
 }
