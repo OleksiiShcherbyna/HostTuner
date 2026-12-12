@@ -5,6 +5,7 @@ use crate::{
     network_guard::{RollbackGuard, SystemdGuard},
     tune::{Action, validate_action},
 };
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -236,7 +237,10 @@ fn rollback_unlocked(
     };
     anyhow::ensure!(safe_id(&id), "Недопустимый идентификатор транзакции");
     let path = dir.join(format!("{id}.json"));
-    let mut tx: Transaction = serde_json::from_slice(&fs::read(&path)?)?;
+    let bytes = fs::read(&path)
+        .with_context(|| format!("не удалось прочитать журнал транзакции {}", path.display()))?;
+    let mut tx: Transaction = serde_json::from_slice(&bytes)
+        .with_context(|| format!("не удалось разобрать журнал транзакции {}", path.display()))?;
     anyhow::ensure!(
         tx.state == "applied" || tx.state == "prepared" || tx.state == "confirmed",
         "Транзакция не находится в состоянии, допускающем откат"
@@ -405,12 +409,18 @@ fn sysctl_path(root: &Path, key: &str) -> anyhow::Result<PathBuf> {
 fn write_runtime(root: &Path, key: &str, value: &str) -> anyhow::Result<()> {
     let path = runtime_path(root, key)?;
     if root == Path::new("/") {
-        let mut file = fs::OpenOptions::new().write(true).open(path)?;
-        file.write_all(value.as_bytes())?;
-        file.flush()?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("не удалось открыть runtime-настройку {}", path.display()))?;
+        file.write_all(value.as_bytes())
+            .with_context(|| format!("не удалось записать runtime-настройку {}", path.display()))?;
+        file.flush()
+            .with_context(|| format!("не удалось сбросить runtime-настройку {}", path.display()))?;
     } else {
         // A regular file under an injected test/chroot root emulates a proc sysctl.
-        fs::write(path, value)?;
+        fs::write(&path, value)
+            .with_context(|| format!("не удалось записать runtime-настройку {}", path.display()))?;
     }
     Ok(())
 }

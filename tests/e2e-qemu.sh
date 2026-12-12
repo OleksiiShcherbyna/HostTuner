@@ -254,10 +254,14 @@ printf '%s\n' "$plan" | tee -a "$LOG"
 grep -q 'vm.swappiness: 60 → 10' <<<"$plan" || fail low-latency-plan
 id=$(ssh_vm "printf 'ПРИМЕНИТЬ\\n' | sudo /usr/local/bin/tw apply low-latency" | sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\\1/p' | tail -n1)
 [[ -n "$id" ]] || fail low-latency-apply
+echo "low-latency transaction: $id"
 after_output=$(ssh_vm 'sudo tw bench --after --iperf-peer 127.0.0.1 --fio-scratch')
 printf '%s\n' "$after_output" | tee -a "$LOG"
 grep -q 'vm.swappiness: 60 → 10' <<<"$after_output" || fail low-latency-after-bench
-ssh_vm "set -e; test \"\$(sudo sysctl -n vm.swappiness)\" = 10; test \"\$(sudo cat /etc/sysctl.d/91-tunewright-low-latency.conf)\" = 'vm.swappiness = 10'; sudo tw rollback $id; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-after.json; cmp -s /tmp/tw-v02-before.json /tmp/tw-v02-after.json; test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf"
+if ! ssh_vm "set -e; test \"\$(sudo sysctl -n vm.swappiness)\" = 10; test \"\$(sudo cat /etc/sysctl.d/91-tunewright-low-latency.conf)\" = 'vm.swappiness = 10'; sudo tw rollback $id; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-after.json; cmp -s /tmp/tw-v02-before.json /tmp/tw-v02-after.json; test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf"; then
+  ssh_vm "sudo python3 -c 'import json; t=json.load(open(\"/var/lib/tunewright/transactions/$id.json\")); print(json.dumps(t,indent=2))'; sudo find /sys/block -maxdepth 3 -path '*/queue/scheduler' -print -exec cat {} \\;"
+  fail low-latency-apply-rollback
+fi
 record low-latency-apply-rollback PASS
 
 echo "ALL QEMU VM SCENARIOS PASSED: $DISTRO"
