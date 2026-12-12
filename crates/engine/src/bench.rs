@@ -287,21 +287,25 @@ fn run_bounded(
 }
 
 fn cyclictest_summary(stdout: &str, stderr: &str) -> Option<String> {
-    stdout.lines().chain(stderr.lines()).find_map(|line| {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        let value_after = |key: &str| {
-            fields.iter().enumerate().find_map(|(index, field)| {
-                if *field == key {
-                    fields.get(index + 1)?.parse::<u64>().ok()
-                } else {
-                    field.strip_prefix(key)?.parse::<u64>().ok()
-                }
-            })
-        };
-        let cycles = value_after("C:")?;
-        let maximum = value_after("Max:")?;
-        (cycles > 0).then(|| format!("максимальная задержка: {maximum} мкс ({cycles} циклов)"))
-    })
+    stdout
+        .split(['\r', '\n'])
+        .chain(stderr.split(['\r', '\n']))
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let value_after = |key: &str| {
+                fields.iter().enumerate().find_map(|(index, field)| {
+                    if *field == key {
+                        fields.get(index + 1)?.parse::<u64>().ok()
+                    } else {
+                        field.strip_prefix(key)?.parse::<u64>().ok()
+                    }
+                })
+            };
+            let cycles = value_after("C:")?;
+            let maximum = value_after("Max:")?;
+            (cycles > 0).then(|| format!("максимальная задержка: {maximum} мкс ({cycles} циклов)"))
+        })
+        .next_back()
 }
 
 fn run_fio_scratch() -> ToolSample {
@@ -595,12 +599,12 @@ mod tests {
     #[test]
     fn cyclictest_summary_reports_maximum_latency_line() {
         let summary = cyclictest_summary(
-            "T: 0 (test) P:1 I:1000 C:3000 Min: 2 Act: 3 Avg: 4 Max: 9",
+            "T: 0 P:1 I:1000 C:8 Min: 2 Avg: 4 Max: 9\rT: 0 P:1 I:1000 C:3000 Min: 2 Avg: 4 Max: 12",
             "",
         );
         assert_eq!(
             summary.as_deref(),
-            Some("максимальная задержка: 9 мкс (3000 циклов)")
+            Some("максимальная задержка: 12 мкс (3000 циклов)")
         );
         assert!(cyclictest_summary("T: 0 P:1 I:1000 C:0 Min: 1000000 Max: 0", "").is_none());
     }
