@@ -24,7 +24,7 @@ trap cleanup EXIT
 record() { printf '%s\t%s\n' "$1" "$2" | tee -a "$RESULTS"; }
 fail() { record "$1" FAIL; exit 1; }
 
-for tool in qemu-system-x86_64 qemu-img cloud-localds ssh ssh-keygen scp curl; do command -v "$tool" >/dev/null || { echo "missing $tool"; exit 2; }; done
+for tool in qemu-system-x86_64 qemu-img cloud-localds ssh ssh-keygen scp curl gcc; do command -v "$tool" >/dev/null || { echo "missing $tool"; exit 2; }; done
 if [[ "$DISTRO" == ubuntu-24.04 ]]; then
   BASE_URL=https://cloud-images.ubuntu.com/noble/current
   IMAGE=noble-server-cloudimg-amd64.img
@@ -100,30 +100,61 @@ PY
 cat > "$TMP/kill-apply.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+rm -f /tmp/tw-sysctl-write-blocked
 printf 'ПРИМЕНИТЬ\n' >/tmp/tw-confirm
-/usr/local/bin/tw apply web </tmp/tw-confirm >/tmp/tw-apply.log 2>&1 & p=$!
-end=$((SECONDS+35))
-while (( SECONDS < end )); do
-  for f in /var/lib/tunewright/transactions/*.json; do
-    [[ -e "$f" ]] || continue
-    state=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("state",""))' "$f")
-    [[ "$state" == prepared ]] || continue
-    id=$(basename "$f" .json)
-    systemctl is-active --quiet "tunewright-rollback-$id.timer" || continue
-    [[ "$(sysctl -n net.core.somaxconn)" == 128 ]] || continue
-    kill -9 "$p" 2>/dev/null || true
-    echo "KILLED_TW id=$id"
-    exit 0
-  done
+LD_PRELOAD=/usr/local/lib/tw-e2e/hold-sysctl-write.so /usr/local/bin/tw apply web </tmp/tw-confirm >/tmp/tw-apply.log 2>&1 & p=$!
+end=$((SECONDS+45))
+while (( SECONDS < end )) && [[ ! -e /tmp/tw-sysctl-write-blocked ]]; do
   kill -0 "$p" 2>/dev/null || break
   sleep .01
+done
+[[ -e /tmp/tw-sysctl-write-blocked ]] || { cat /tmp/tw-apply.log; exit 1; }
+for f in /var/lib/tunewright/transactions/*.json; do
+  [[ -e "$f" ]] || continue
+  state=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("state",""))' "$f")
+  [[ "$state" == prepared ]] || continue
+  id=$(basename "$f" .json)
+  systemctl is-active --quiet "tunewright-rollback-$id.timer"
+  [[ "$(sysctl -n net.core.somaxconn)" == 128 ]]
+  [[ -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf ]]
+  kill -9 "$p" 2>/dev/null || true
+  echo "KILLED_TW id=$id at sysctl write; durable journal and active timer verified"
+  exit 0
 done
 cat /tmp/tw-apply.log
 exit 1
 SH
 chmod +x "$TMP/kill-apply.sh"
-"${SCP[@]}" "$TMP/hold.py" "$TMP/pressure.py" "$TMP/kill-apply.sh" twtest@127.0.0.1:/tmp/
+cat > "$TMP/hold-sysctl-write.c" <<'C'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+ssize_t write(int fd, const void *buf, size_t count) {
+  static ssize_t (*real_write)(int, const void *, size_t);
+  if (!real_write) real_write = dlsym(RTLD_NEXT, "write");
+  char procfd[64], target[PATH_MAX];
+  snprintf(procfd, sizeof(procfd), "/proc/self/fd/%d", fd);
+  ssize_t n = readlink(procfd, target, sizeof(target) - 1);
+  if (n > 0) {
+    target[n] = '\0';
+    if (strcmp(target, "/proc/sys/net/core/somaxconn") == 0) {
+      int marker = open("/tmp/tw-sysctl-write-blocked", O_CREAT | O_WRONLY, 0644);
+      if (marker >= 0) close(marker);
+      for (;;) pause();
+    }
+  }
+  return real_write(fd, buf, count);
+}
+C
+gcc -shared -fPIC -O2 -o "$TMP/hold-sysctl-write.so" "$TMP/hold-sysctl-write.c" -ldl
+"${SCP[@]}" "$TMP/hold.py" "$TMP/pressure.py" "$TMP/kill-apply.sh" "$TMP/hold-sysctl-write.so" twtest@127.0.0.1:/tmp/
 ssh_vm 'sudo install -o root -g root -m 0644 /tmp/hold.py /usr/local/lib/tw-e2e/hold.py; sudo install -o root -g root -m 0644 /tmp/pressure.py /usr/local/lib/tw-e2e/pressure.py; sudo install -o root -g root -m 0755 /tmp/kill-apply.sh /usr/local/sbin/tw-e2e-kill-apply'
+ssh_vm 'sudo install -o root -g root -m 0644 /tmp/hold-sysctl-write.so /usr/local/lib/tw-e2e/hold-sysctl-write.so'
 ssh_vm 'sudo sysctl -w net.core.somaxconn=128; test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf; sudo tw bench'
 
 stop_pressure() { ssh_vm 'sudo systemctl stop tw-e2e-pressure.service tw-e2e-hold.service >/dev/null 2>&1 || true'; sleep 1; }
