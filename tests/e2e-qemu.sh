@@ -252,7 +252,7 @@ ssh_vm 'sudo systemd-run --quiet --unit=tw-e2e-iperf --collect /usr/bin/iperf3 -
 plan=$(ssh_vm 'sudo tw plan low-latency')
 printf '%s\n' "$plan" | tee -a "$LOG"
 grep -q 'vm.swappiness: 60 → 10' <<<"$plan" || fail low-latency-plan
-id=$(ssh_vm "printf 'ПРИМЕНИТЬ\\n' | sudo /usr/local/bin/tw apply low-latency" | sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\\1/p' | tail -n1)
+id=$(ssh_vm "printf 'ПРИМЕНИТЬ\\n' | sudo /usr/local/bin/tw apply low-latency" | sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\1/p' | tail -n1)
 [[ -n "$id" ]] || fail low-latency-apply
 echo "low-latency transaction: $id"
 after_output=$(ssh_vm 'sudo tw bench --after --iperf-peer 127.0.0.1 --fio-scratch')
