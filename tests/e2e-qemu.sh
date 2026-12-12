@@ -248,7 +248,7 @@ record kill-during-apply PASS
 stop_pressure
 
 # v0.2 low-latency sysctl/sysfs application and exact rollback.
-ssh_vm 'sudo sysctl -w vm.swappiness=60 >/dev/null; sudo /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-before.json; sudo tw bench --iperf-peer 127.0.0.1 --fio-scratch'
+ssh_vm 'sudo systemd-run --quiet --unit=tw-e2e-iperf --collect /usr/bin/iperf3 -s -p 5201; sleep 1; sudo systemctl is-active --quiet tw-e2e-iperf.service; sudo sysctl -w vm.swappiness=60 >/dev/null; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-before.json; sudo tw bench --iperf-peer 127.0.0.1 --fio-scratch'
 plan=$(ssh_vm 'sudo tw plan low-latency')
 printf '%s\n' "$plan" | tee -a "$LOG"
 grep -q 'vm.swappiness: 60 → 10' <<<"$plan" || fail low-latency-plan
@@ -257,7 +257,7 @@ id=$(ssh_vm "printf 'ПРИМЕНИТЬ\\n' | sudo /usr/local/bin/tw apply low-l
 after_output=$(ssh_vm 'sudo tw bench --after --iperf-peer 127.0.0.1 --fio-scratch')
 printf '%s\n' "$after_output" | tee -a "$LOG"
 grep -q 'vm.swappiness: 60 → 10' <<<"$after_output" || fail low-latency-after-bench
-ssh_vm "test \"\$(sudo sysctl -n vm.swappiness)\" = 10; test \"\$(sudo cat /etc/sysctl.d/91-tunewright-low-latency.conf)\" = 'vm.swappiness = 10'; sudo tw rollback $id; sudo /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-after.json; cmp -s /tmp/tw-v02-before.json /tmp/tw-v02-after.json; test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf"
+ssh_vm "set -e; test \"\$(sudo sysctl -n vm.swappiness)\" = 10; test \"\$(sudo cat /etc/sysctl.d/91-tunewright-low-latency.conf)\" = 'vm.swappiness = 10'; sudo tw rollback $id; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-after.json; cmp -s /tmp/tw-v02-before.json /tmp/tw-v02-after.json; test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf"
 record low-latency-apply-rollback PASS
 
 echo "ALL QEMU VM SCENARIOS PASSED: $DISTRO"

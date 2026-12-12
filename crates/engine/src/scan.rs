@@ -242,6 +242,18 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
         .flatten()
     {
         let device = entry.file_name().to_string_lossy().into_owned();
+        let device_path = entry.path();
+        let removable = read(device_path.join("queue/removable"))
+            .or_else(|| read(device_path.join("removable")));
+        let size =
+            read(device_path.join("size")).and_then(|value| value.trim().parse::<u64>().ok());
+        // Optical/removable devices and empty virtual drives can expose a
+        // scheduler node that disappears or rejects writes when no medium is present.
+        if removable.as_deref().map(str::trim) != Some("0")
+            || size.is_none_or(|sectors| sectors == 0)
+        {
+            continue;
+        }
         let scheduler = entry.path().join("queue/scheduler");
         if let Some(value) = read(scheduler) {
             let active = value
@@ -499,6 +511,17 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("sys/block/vda/queue/rotational"), "0\n").unwrap();
+        fs::write(root.join("sys/block/vda/removable"), "0\n").unwrap();
+        fs::write(root.join("sys/block/vda/size"), "2048\n").unwrap();
+        fs::create_dir_all(root.join("sys/block/sr0/queue")).unwrap();
+        fs::write(
+            root.join("sys/block/sr0/queue/scheduler"),
+            "[mq-deadline] none\n",
+        )
+        .unwrap();
+        fs::write(root.join("sys/block/sr0/queue/rotational"), "0\n").unwrap();
+        fs::write(root.join("sys/block/sr0/removable"), "1\n").unwrap();
+        fs::write(root.join("sys/block/sr0/size"), "0\n").unwrap();
         fs::write(root.join("usr/bin/irqbalance"), "").unwrap();
         let s = scan_from(root, &root.join("proc"), &root.join("sys"));
         assert_eq!(s.os.as_deref(), Some("Example Linux"));
@@ -530,6 +553,7 @@ mod tests {
             &["mq-deadline", "none"]
         );
         assert_eq!(s.disk_rotational.get("vda"), Some(&false));
+        assert!(!s.io_schedulers.contains_key("sr0"));
         assert_eq!(s.irq_counts.get("0"), Some(&30));
         assert!(s.irqbalance_available);
     }

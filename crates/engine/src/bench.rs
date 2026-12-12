@@ -129,7 +129,6 @@ pub fn run_optional_tools(iperf_peer: Option<&str>, fio_scratch: bool) -> Vec<To
         "cyclictest",
         "cyclictest",
         &[
-            "--quiet",
             "--priority=1",
             "--interval=200",
             "--duration=3s",
