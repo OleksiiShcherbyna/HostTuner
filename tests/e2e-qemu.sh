@@ -143,7 +143,7 @@ prepare() {
 }
 do_apply() {
   output=$(ssh_vm "printf 'ПРИМЕНИТЬ\\n' | sudo /usr/local/bin/tw apply web") || { printf '%s\n' "$output"; return 1; }
-  printf '%s\n' "$output" | tee -a "$LOG"
+  printf '%s\n' "$output" | tee -a "$LOG" >&2
   printf '%s\n' "$output" | sed -nE 's/.*sudo tw confirm ([0-9-]+).*/\1/p' | tail -n1
 }
 
