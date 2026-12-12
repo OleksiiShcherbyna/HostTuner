@@ -286,7 +286,7 @@ for path in sorted(glob.glob(f"{directory}/{phase}-client-*.exit")):
         pass
     rows.append((os.path.basename(path),code,mbps))
 print("repeat-summary",phase,rows)
-print("timeouts",sum(code == 124 for _,code,_ in rows),"of",len(rows),"failures",sum(code != 0 or rate is None for _,code,rate in rows))
+print("timeouts",sum(code in (124,137) for _,code,_ in rows),"of",len(rows),"failures",sum(code != 0 or rate is None for _,code,rate in rows))
 PY
 REMOTE
   ssh_vm "sudo tar -C /var/tmp -czf /tmp/tw-iperf-$phase.tgz tw-iperf-diagnostics; sudo chmod 0644 /tmp/tw-iperf-$phase.tgz"
@@ -336,7 +336,7 @@ if [[ -n "$failed_iperf" || "$bench_iperf_failed" == 1 ]]; then
     ssh_vm "printf '%s\\n' '$current' | sudo tee '$path' >/dev/null"
   done < <(ssh_vm "sudo python3 -c 'import json; t=json.load(open(\"/var/lib/tunewright/transactions/$id.json\")); [print(e[\"key\"]+\"\\t\"+e[\"old_runtime\"]) for e in t[\"entries\"]]' ")
 fi
-ssh_vm 'sudo sysctl -a > /var/tmp/tw-iperf-diagnostics/sysctl-after-settings-final.txt 2>/var/tmp/tw-iperf-diagnostics/sysctl-after-settings-final.stderr; sudo journalctl -k -b --no-pager > /var/tmp/tw-iperf-diagnostics/kernel-journal-final.txt 2>&1'
+ssh_vm 'sudo sh -c "sysctl -a > /var/tmp/tw-iperf-diagnostics/sysctl-after-settings-final.txt 2>/var/tmp/tw-iperf-diagnostics/sysctl-after-settings-final.stderr; journalctl -k -b --no-pager > /var/tmp/tw-iperf-diagnostics/kernel-journal-final.txt 2>&1; journalctl -b --no-pager > /var/tmp/tw-iperf-diagnostics/journal-final.txt 2>&1"'
 ssh_vm "sudo tar -C /var/tmp -czf /tmp/tw-iperf-diagnostics-final.tgz tw-iperf-diagnostics; sudo chmod 0644 /tmp/tw-iperf-diagnostics-final.tgz"
 "${SCP[@]}" twtest@127.0.0.1:/tmp/tw-iperf-diagnostics-final.tgz "$DIAG_HOST/"
 grep -Eq 'cyclictest: до \[максимальная задержка: [0-9]+ мкс \([1-9][0-9]* циклов\)\], после \[максимальная задержка: [0-9]+ мкс \([1-9][0-9]* циклов\)\]' <<<"$after_output" || fail cyclictest-measurement

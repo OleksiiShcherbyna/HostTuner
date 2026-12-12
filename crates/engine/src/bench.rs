@@ -525,6 +525,9 @@ fn benchmark_failed(sample: &ToolSample) -> bool {
     sample.result.starts_with("ошибка")
         || sample.result.starts_with("код ")
         || sample.result.contains("итоговая метрика не распознана")
+        || sample
+            .result
+            .contains("метрика в стандартном выводе не распознана")
         || (sample.tool == "iperf3" && !sample.result.contains("Mbit/s за 5 секунд"))
 }
 

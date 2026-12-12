@@ -25,6 +25,9 @@ jobs:
     needs: test
     strategy:
       fail-fast: false
+      # Each guest uses software CPU emulation (TCG); serialize them to avoid
+      # host CPU contention turning the bounded 5-second iperf run into noise.
+      max-parallel: 1
       matrix:
         distro: [ubuntu-24.04, debian-13]
     runs-on: ubuntu-24.04
