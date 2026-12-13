@@ -175,7 +175,7 @@ If there is an error, a timeout, an incomplete series or a different target, the
 
 ## Testing
 
-More VM modes: `tests/quick-vm.sh <distro> fix` (SSH fixes with a real rollback timer), `kernel` (trial boot, fallback, promote and revert with a second distribution kernel), `release` (the released static file in a clean guest without Rust), `node`, `show` (records the TUI for screenshots).
+More VM modes: `cargo xtask vm <distro> fix` (Rust; SSH fixes with a real rollback timer), `cargo xtask vm <distro> kernel` (trial boot, fallback, promote and revert with a second distribution kernel), `cargo xtask vm <distro> release` (the released static file in a clean guest without Rust), `node`, `show` (records the TUI for screenshots).
 
 Unit and mutation tests of apply and rollback run in CI on a disposable file fixture. QEMU e2e runs real Ubuntu 24.04 and Debian 13 guests and compares the state before and after rollback. Apply and rollback are never exercised on a working host.
 

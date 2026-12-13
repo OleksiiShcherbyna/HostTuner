@@ -16,3 +16,5 @@ First release candidate.
 - Static `x86_64-unknown-linux-musl` binary with a SHA256 checksum.
 
 Known limits: see the "Limits" section of the README.
+- TUI: the server check runs in the background with a progress checklist; the start screen shows a "This server" card; the plan is shown as a verdict card, plan details and a security audit card; step numbers follow the real order.
+- VM tests: `cargo xtask vm <distro> smoke|release|fix|kernel` (Rust, QEMU snapshots, SSH retries). The matching shell scripts were removed.
