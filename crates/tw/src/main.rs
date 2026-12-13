@@ -88,6 +88,15 @@ enum Command {
     Report {
         #[arg(long, value_enum, default_value = "text")]
         format: Format,
+        /// One Markdown file with the server, security audit, plan, latency review and measurements.
+        #[arg(long)]
+        full: bool,
+        /// Profile for the plan in the full report.
+        #[arg(long, default_value = "common")]
+        profile: String,
+        /// File to write the full report to (default: standard output).
+        #[arg(short, long)]
+        output: Option<std::path::PathBuf>,
     },
     Apply {
         /// Profile name; not needed with --config.
@@ -370,7 +379,45 @@ fn main() -> anyhow::Result<()> {
             );
             print!("{}", tw_engine::node::live_report(&scan));
         }
-        Command::Report { format } => {
+        Command::Report {
+            full: true,
+            profile,
+            output,
+            ..
+        } => {
+            use tw_engine::{fullreport, lowlat};
+            let root = std::path::Path::new("/");
+            let host = scan_host();
+            let p = profiles::load(
+                &profile,
+                &[std::path::PathBuf::from("/etc/tunewright/profiles")],
+            )?;
+            let plan = build_plan(&p, &host);
+            let facts = audit::gather(root);
+            let items = audit::audit(&host, &facts);
+            let lat = lowlat::gather(root, host.virtualization.is_some(), &lowlat::system_runner);
+            let findings = lowlat::findings(&lat, None);
+            let comparison = tw_engine::bench::load_pair(root)
+                .ok()
+                .map(|(b, a)| tw_engine::bench::export_markdown(&b, &a));
+            let text = fullreport::render(&fullreport::Parts {
+                host: &host,
+                audit: &items,
+                latency: &lat,
+                findings: &findings,
+                profile_title: &p.title,
+                plan: &plan,
+                comparison,
+            });
+            match output {
+                Some(path) => {
+                    std::fs::write(&path, text)?;
+                    println!("Report written to {}", path.display());
+                }
+                None => print!("{text}"),
+            }
+        }
+        Command::Report { format, .. } => {
             let root = std::path::Path::new("/");
             if matches!(format, Format::Text) {
                 print!("{}", report::render_plan("report", &scan_host(), &[]));

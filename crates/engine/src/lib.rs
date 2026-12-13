@@ -4,6 +4,7 @@ pub mod bench;
 pub mod chart_view;
 pub mod conflicts;
 pub mod fixes;
+pub mod fullreport;
 pub mod kernel;
 pub mod lowlat;
 pub mod network_guard;
