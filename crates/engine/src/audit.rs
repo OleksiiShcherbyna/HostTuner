@@ -1,34 +1,553 @@
+//! Read-only security audit: SSH, firewall, updates, permissions, open ports and services.
+//! Nothing here changes the system. Fixes live in `fixes.rs` and are applied one at a time.
 use crate::HostScan;
-pub fn findings(scan: &HostScan) -> Vec<String> {
+use std::{collections::BTreeMap, path::Path};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    Ok,
+    Info,
+    Warn,
+    Problem,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditItem {
+    pub area: &'static str,
+    pub severity: Severity,
+    pub text: String,
+    /// ID for `tw fix preview <id>`. `None` means advice only.
+    pub fix: Option<&'static str>,
+}
+
+/// Facts collected from files and fixed commands. Tests build this by hand.
+#[derive(Debug, Clone, Default)]
+pub struct SystemFacts {
+    /// Effective sshd settings, lowercase keys. `None` if sshd settings could not be read.
+    pub sshd: Option<BTreeMap<String, String>>,
+    pub unattended_upgrades: Option<bool>,
+    pub security_updates: Option<usize>,
+    pub reboot_required: bool,
+    /// (path, mode, owner uid) for sensitive files that exist.
+    pub files: Vec<(String, u32, u32)>,
+}
+
+/// First occurrence wins, like sshd. `Match` blocks are ignored (they are conditional).
+pub fn parse_sshd_config(text: &str, into: &mut BTreeMap<String, String>) {
+    let mut in_match = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.splitn(2, char::is_whitespace);
+        let key = parts.next().unwrap_or("").to_lowercase();
+        let value = parts
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .to_lowercase();
+        if key == "match" {
+            in_match = true;
+            continue;
+        }
+        if !in_match && !key.is_empty() {
+            into.entry(key).or_insert(value);
+        }
+    }
+}
+
+/// Reads sshd_config and sshd_config.d under `root`, in the order sshd reads them
+/// (the main file includes the drop-ins first on Ubuntu 24.04 and Debian 13).
+pub fn read_sshd_files(root: &Path) -> Option<BTreeMap<String, String>> {
+    let main = std::fs::read_to_string(root.join("etc/ssh/sshd_config")).ok()?;
+    let mut map = BTreeMap::new();
+    let mut dropins: Vec<_> = std::fs::read_dir(root.join("etc/ssh/sshd_config.d"))
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    dropins.retain(|p| p.extension().is_some_and(|e| e == "conf"));
+    dropins.sort();
+    let include_first = main
+        .lines()
+        .position(|l| l.trim_start().to_lowercase().starts_with("include"));
+    let first_setting = main
+        .lines()
+        .position(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
+    let dropins_first = include_first.is_some() && include_first == first_setting;
+    let read_all = |map: &mut BTreeMap<String, String>| {
+        for p in &dropins {
+            if let Ok(t) = std::fs::read_to_string(p) {
+                parse_sshd_config(&t, map);
+            }
+        }
+    };
+    if dropins_first {
+        read_all(&mut map);
+    }
+    parse_sshd_config(&main, &mut map);
+    if !dropins_first {
+        read_all(&mut map);
+    }
+    Some(map)
+}
+
+pub fn gather(root: &Path) -> SystemFacts {
+    use std::os::unix::fs::MetadataExt;
+    let mut facts = SystemFacts {
+        sshd: read_sshd_files(root),
+        reboot_required: root.join("var/run/reboot-required").exists(),
+        ..SystemFacts::default()
+    };
+    if root == Path::new("/") {
+        // `sshd -T` prints the effective configuration; it needs root.
+        if let Some(text) = crate::scan::fixed_command("/usr/sbin/sshd", &["-T"]) {
+            let mut map = BTreeMap::new();
+            for line in text.lines() {
+                if let Some((k, v)) = line.split_once(' ') {
+                    map.entry(k.to_lowercase())
+                        .or_insert(v.trim().to_lowercase());
+                }
+            }
+            if !map.is_empty() {
+                facts.sshd = Some(map);
+            }
+        }
+        facts.security_updates = crate::scan::fixed_command(
+            "/usr/bin/apt-get",
+            &["-s", "-o", "Debug::NoLocking=1", "dist-upgrade"],
+        )
+        .map(|t| {
+            t.lines()
+                .filter(|l| l.starts_with("Inst ") && l.contains("-security"))
+                .count()
+        });
+    }
+    facts.unattended_upgrades =
+        std::fs::read_to_string(root.join("etc/apt/apt.conf.d/20auto-upgrades"))
+            .ok()
+            .map(|t| {
+                t.lines().any(|l| {
+                    l.contains("Unattended-Upgrade")
+                        && l.contains("\"1\"")
+                        && !l.trim_start().starts_with("//")
+                })
+            });
+    for path in [
+        "etc/shadow",
+        "etc/passwd",
+        "etc/sudoers",
+        "etc/ssh/sshd_config",
+        "root",
+    ] {
+        if let Ok(meta) = std::fs::metadata(root.join(path)) {
+            facts
+                .files
+                .push((format!("/{path}"), meta.mode() & 0o7777, meta.uid()));
+        }
+    }
+    facts
+}
+
+const RISKY_PORTS: [(u16, &str); 6] = [
+    (23, "telnet"),
+    (21, "FTP"),
+    (3306, "MySQL"),
+    (5432, "PostgreSQL"),
+    (6379, "Redis"),
+    (27017, "MongoDB"),
+];
+const RISKY_SERVICES: [&str; 5] = ["telnet", "rsh", "rlogin", "vsftpd", "tftpd"];
+
+fn is_loopback(address: &str) -> bool {
+    address.starts_with("127.") || address == "::1"
+}
+
+pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
+    use Severity::*;
     let mut out = Vec::new();
+    let mut add = |area, severity, text: String, fix| {
+        out.push(AuditItem {
+            area,
+            severity,
+            text,
+            fix,
+        })
+    };
+    // Platform and CPU protection (kept from the first version).
     if scan
         .cpu_mitigations
         .as_deref()
         .is_some_and(|s| s.contains("mitigations=off"))
     {
-        out.push("Parameter mitigations=off: check whether CPU protection is disabled.".into());
-    }
-    if scan.os.is_none() || scan.kernel.is_none() {
-        out.push("Some system details could not be determined.".into());
+        add("cpu", Problem, "Parameter mitigations=off: CPU vulnerability protection is disabled. Tunewright never disables it.".into(), None);
     }
     if !scan.supported_platform {
-        out.push(
-            "The OS or architecture is outside the tested support list; settings cannot be applied."
-                .into(),
+        add("platform", Warn, "The OS or architecture is outside the tested support list; settings cannot be applied.".into(), None);
+    }
+    // SSH
+    match &facts.sshd {
+        None => add(
+            "ssh",
+            Info,
+            "No SSH server configuration was found (sshd not installed, or not readable).".into(),
+            None,
+        ),
+        Some(ssh) => {
+            let get = |k: &str| ssh.get(k).map(String::as_str);
+            match get("permitrootlogin") {
+                Some("yes") => add(
+                    "ssh",
+                    Problem,
+                    "Root can log in over SSH with a password (PermitRootLogin yes).".into(),
+                    Some("ssh-root-login-off"),
+                ),
+                Some("no") => add("ssh", Ok, "Root login over SSH is off.".into(), None),
+                Some(other) => add(
+                    "ssh",
+                    Ok,
+                    format!("Root login over SSH: {other} (keys only)."),
+                    None,
+                ),
+                None => add(
+                    "ssh",
+                    Info,
+                    "PermitRootLogin is not set; the OpenSSH default applies (keys only).".into(),
+                    None,
+                ),
+            }
+            if get("passwordauthentication").unwrap_or("yes") == "yes" {
+                add("ssh", Warn, "Password login over SSH is on. Keys are safer, but only turn passwords off after a key login is verified in a new session.".into(), Some("ssh-password-off"));
+            } else {
+                add("ssh", Ok, "Password login over SSH is off.".into(), None);
+            }
+            if get("permitemptypasswords") == Some("yes") {
+                add("ssh", Problem, "Accounts with empty passwords may log in over SSH (PermitEmptyPasswords yes). Fix this in sshd_config by hand.".into(), None);
+            }
+            if get("pubkeyauthentication") == Some("no") {
+                add("ssh", Warn, "Key login over SSH is disabled.".into(), None);
+            }
+            if get("x11forwarding") == Some("yes") {
+                add(
+                    "ssh",
+                    Info,
+                    "X11 forwarding is on. Turn it off if you do not need it.".into(),
+                    None,
+                );
+            }
+            if get("maxauthtries")
+                .and_then(|v| v.parse::<u32>().ok())
+                .is_some_and(|n| n > 6)
+            {
+                add("ssh", Info, "MaxAuthTries is above 6.".into(), None);
+            }
+        }
+    }
+    // Firewall
+    match scan.firewall.as_deref() {
+        None => add("firewall", Warn, "The firewall state could not be determined; check it by hand.".into(), None),
+        Some(s) if s.to_lowercase().contains("inactive") || s.contains("no rules found") => add(
+            "firewall", Warn,
+            "The firewall is off or has no active rules. Tunewright does not change firewall rules in this version; enable one yourself and keep SSH allowed.".into(), None),
+        Some(_) => add("firewall", Ok, "A firewall with rules is active.".into(), None),
+    }
+    // Updates
+    match facts.unattended_upgrades {
+        Some(true) => add(
+            "updates",
+            Ok,
+            "Automatic security updates are enabled.".into(),
+            None,
+        ),
+        Some(false) | None => add(
+            "updates",
+            Warn,
+            "Automatic security updates are not enabled (unattended-upgrades).".into(),
+            None,
+        ),
+    }
+    match facts.security_updates {
+        Some(0) => add("updates", Ok, "No pending security updates.".into(), None),
+        Some(n) => add(
+            "updates",
+            Warn,
+            format!("{n} security update(s) are waiting. Install them with apt."),
+            None,
+        ),
+        None => {}
+    }
+    if facts.reboot_required {
+        add(
+            "updates",
+            Warn,
+            "A reboot is required to finish updates.".into(),
+            None,
         );
     }
-    match scan.firewall.as_deref() {
-        None => out.push("Could not determine the firewall state; check it manually.".into()),
-        Some(status)
-            if status.to_ascii_lowercase().contains("inactive")
-                || status.contains("no rules found") =>
-        {
-            out.push(
-                "The firewall is off or no active rules were found; Tunewright will not change it."
-                    .into(),
+    // Permissions
+    for (path, mode, uid) in &facts.files {
+        let world_writable = mode & 0o002 != 0;
+        let shadow_open = path == "/etc/shadow" && mode & 0o007 != 0;
+        if world_writable || shadow_open {
+            add(
+                "permissions",
+                Problem,
+                format!("{path} has mode {mode:04o}, which lets other users change or read it."),
+                None,
+            );
+        } else if *uid != 0 {
+            add(
+                "permissions",
+                Warn,
+                format!("{path} is not owned by root (uid {uid})."),
+                None,
             );
         }
-        _ => {}
+    }
+    // Open ports
+    let mut seen = std::collections::BTreeSet::new();
+    for l in scan
+        .listener_queues
+        .iter()
+        .filter(|l| !is_loopback(&l.address))
+    {
+        if !seen.insert((l.port, l.process.clone())) {
+            continue;
+        }
+        let who = l.process.as_deref().unwrap_or("unknown process");
+        if let Some((_, name)) = RISKY_PORTS.iter().find(|(p, _)| *p == l.port) {
+            add(
+                "ports",
+                Warn,
+                format!(
+                    "{name} (port {}) listens on all addresses ({who}). Bind it to localhost or firewall it unless clients need it.",
+                    l.port
+                ),
+                None,
+            );
+        } else {
+            add(
+                "ports",
+                Info,
+                format!("Port {} is open to the network ({who}).", l.port),
+                None,
+            );
+        }
+    }
+    // Services
+    if let Some(services) = &scan.services {
+        for s in services {
+            if RISKY_SERVICES.iter().any(|r| s.starts_with(r)) {
+                add(
+                    "services",
+                    Warn,
+                    format!(
+                        "The service {s} is running; it sends data in clear text or is rarely needed."
+                    ),
+                    None,
+                );
+            }
+        }
     }
     out
+}
+
+/// Legacy plain-text list of problems (used by the wizard check step).
+pub fn findings(scan: &HostScan) -> Vec<String> {
+    audit(scan, &SystemFacts::default())
+        .into_iter()
+        .filter(|i| {
+            i.severity >= Severity::Warn && matches!(i.area, "cpu" | "platform" | "firewall")
+        })
+        .map(|i| i.text)
+        .collect()
+}
+
+pub fn render(items: &[AuditItem]) -> String {
+    let mut text = String::from("SECURITY AUDIT (read-only)\n");
+    for item in items {
+        let tag = match item.severity {
+            Severity::Ok => "ok     ",
+            Severity::Info => "info   ",
+            Severity::Warn => "WARNING",
+            Severity::Problem => "PROBLEM",
+        };
+        text.push_str(&format!("[{tag}] {}: {}", item.area, item.text));
+        if let Some(fix) = item.fix {
+            text.push_str(&format!("  -> tw fix preview {fix}"));
+        }
+        text.push('\n');
+    }
+    let (problems, warnings) = (
+        items
+            .iter()
+            .filter(|i| i.severity == Severity::Problem)
+            .count(),
+        items
+            .iter()
+            .filter(|i| i.severity == Severity::Warn)
+            .count(),
+    );
+    text.push_str(&format!(
+        "\nSummary: {problems} problem(s), {warnings} warning(s).\n"
+    ));
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ssh(pairs: &[(&str, &str)]) -> SystemFacts {
+        SystemFacts {
+            sshd: Some(
+                pairs
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            ),
+            ..SystemFacts::default()
+        }
+    }
+
+    #[test]
+    fn first_value_wins_and_match_blocks_are_ignored() {
+        let mut map = BTreeMap::new();
+        parse_sshd_config(
+            "PasswordAuthentication no\nPasswordAuthentication yes\nMatch User bob\n  PermitRootLogin yes\n",
+            &mut map,
+        );
+        assert_eq!(map["passwordauthentication"], "no");
+        assert!(!map.contains_key("permitrootlogin"));
+    }
+
+    #[test]
+    fn dropins_before_include_line_override_the_main_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("etc/ssh/sshd_config.d")).unwrap();
+        std::fs::write(
+            dir.path().join("etc/ssh/sshd_config"),
+            "Include /etc/ssh/sshd_config.d/*.conf\nPasswordAuthentication yes\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("etc/ssh/sshd_config.d/90-test.conf"),
+            "PasswordAuthentication no\n",
+        )
+        .unwrap();
+        let map = read_sshd_files(dir.path()).unwrap();
+        assert_eq!(map["passwordauthentication"], "no");
+    }
+
+    #[test]
+    fn ssh_findings_offer_fixes_only_where_a_fix_exists() {
+        let scan = HostScan::default();
+        let items = audit(
+            &scan,
+            &ssh(&[
+                ("permitrootlogin", "yes"),
+                ("passwordauthentication", "yes"),
+                ("permitemptypasswords", "yes"),
+            ]),
+        );
+        let fix_ids: Vec<_> = items.iter().filter_map(|i| i.fix).collect();
+        assert!(fix_ids.contains(&"ssh-root-login-off") && fix_ids.contains(&"ssh-password-off"));
+        let empty = items
+            .iter()
+            .find(|i| i.text.contains("empty passwords"))
+            .unwrap();
+        assert_eq!(empty.fix, None, "no automatic fix for empty passwords");
+        assert_eq!(empty.severity, Severity::Problem);
+        let good = audit(
+            &scan,
+            &ssh(&[("permitrootlogin", "no"), ("passwordauthentication", "no")]),
+        );
+        assert!(
+            good.iter()
+                .all(|i| i.fix.is_none() && i.severity <= Severity::Warn)
+        );
+    }
+
+    #[test]
+    fn exposed_database_ports_and_clear_text_services_are_flagged_but_loopback_is_not() {
+        let mut scan = HostScan {
+            services: Some(vec!["vsftpd.service".into(), "nginx.service".into()]),
+            ..HostScan::default()
+        };
+        let mk = |addr: &str, port, name: &str| crate::scan::ListenerQueue {
+            address: addr.into(),
+            port,
+            queued: 0,
+            backlog_limit: 128,
+            process: Some(name.into()),
+            pid: Some(1),
+        };
+        scan.listener_queues = vec![
+            mk("0.0.0.0", 5432, "postgres"),
+            mk("127.0.0.1", 6379, "redis-server"),
+            mk("0.0.0.0", 443, "nginx"),
+        ];
+        let items = audit(&scan, &SystemFacts::default());
+        assert!(items.iter().any(|i| i.area == "ports"
+            && i.severity == Severity::Warn
+            && i.text.contains("PostgreSQL")));
+        assert!(!items.iter().any(|i| i.text.contains("Redis")));
+        assert!(
+            items.iter().any(|i| i.area == "ports"
+                && i.severity == Severity::Info
+                && i.text.contains("443"))
+        );
+        assert!(
+            items
+                .iter()
+                .any(|i| i.area == "services" && i.text.contains("vsftpd"))
+        );
+    }
+
+    #[test]
+    fn permission_problems_and_update_state_are_reported() {
+        let facts = SystemFacts {
+            files: vec![
+                ("/etc/shadow".into(), 0o644, 0),
+                ("/etc/passwd".into(), 0o644, 0),
+                ("/etc/sudoers".into(), 0o440, 1000),
+            ],
+            unattended_upgrades: Some(false),
+            security_updates: Some(3),
+            reboot_required: true,
+            ..SystemFacts::default()
+        };
+        let items = audit(&HostScan::default(), &facts);
+        assert!(
+            items
+                .iter()
+                .any(|i| i.text.contains("/etc/shadow") && i.severity == Severity::Problem)
+        );
+        assert!(!items.iter().any(|i| i.text.contains("/etc/passwd")));
+        assert!(
+            items
+                .iter()
+                .any(|i| i.text.contains("/etc/sudoers") && i.text.contains("not owned by root"))
+        );
+        assert!(items.iter().any(|i| i.text.contains("3 security update")));
+        assert!(items.iter().any(|i| i.text.contains("reboot is required")));
+        let text = render(&items);
+        assert!(text.contains("Summary:"));
+    }
+
+    #[test]
+    fn firewall_state_is_reported_honestly() {
+        let mut scan = HostScan::default();
+        let msg = |s: &HostScan| {
+            audit(s, &SystemFacts::default())
+                .into_iter()
+                .find(|i| i.area == "firewall")
+                .unwrap()
+        };
+        assert_eq!(msg(&scan).severity, Severity::Warn);
+        scan.firewall = Some("Status: inactive".into());
+        assert!(msg(&scan).text.contains("off"));
+        scan.firewall = Some("Status: active".into());
+        assert_eq!(msg(&scan).severity, Severity::Ok);
+    }
 }

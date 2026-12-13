@@ -11,6 +11,7 @@ pub mod report;
 pub mod rollback;
 pub mod scan;
 pub mod tui;
+pub mod tui_theme;
 pub mod tune;
 pub mod wizard;
 

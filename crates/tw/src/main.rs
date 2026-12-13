@@ -167,14 +167,8 @@ fn main() -> anyhow::Result<()> {
         }
         Command::Audit => {
             let s = scan_host();
-            let f = audit::findings(&s);
-            if f.is_empty() {
-                println!("No obvious problems were found by the available checks.");
-            } else {
-                for x in f {
-                    println!("• {x}");
-                }
-            }
+            let facts = audit::gather(std::path::Path::new("/"));
+            print!("{}", audit::render(&audit::audit(&s, &facts)));
         }
         Command::Bench {
             after,

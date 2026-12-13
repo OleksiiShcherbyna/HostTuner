@@ -9,14 +9,14 @@ use ratatui::{
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
-    widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
+    widgets::{List, ListItem, Paragraph, Wrap},
 };
 use std::{
     io::{self, stdout},
     path::Path,
 };
 
-use crate::wizard::{PURPOSES, glossary_for, progress};
+use crate::wizard::{PURPOSES, glossary_for};
 
 struct TerminalGuard;
 impl TerminalGuard {
@@ -75,49 +75,95 @@ pub fn run() -> anyhow::Result<()> {
             1
         };
         terminal.draw(|frame| {
+            use crate::tui_theme::{ACCENT, DIM, GOOD, WARN, alert, header, highlight, hints, panel, purpose_info};
+            use ratatui::text::{Line, Span};
             let areas = Layout::default().direction(Direction::Vertical)
-                .constraints([Constraint::Length(3), Constraint::Min(5), Constraint::Length(3)])
+                .constraints([Constraint::Length(4), Constraint::Min(5), Constraint::Length(1)])
                 .split(frame.area());
-            frame.render_widget(Paragraph::new(progress(step_now).replace('\n', "  ·  "))
-                .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
-                .block(Block::default().borders(Borders::ALL).title("Tunewright · server tuning wizard")), areas[0]);
+            frame.render_widget(Paragraph::new(header(step_now, areas[0].width))
+                .block(panel("Tunewright · server tuning wizard")), areas[0]);
+            let footer = |pairs: &[(&str, &str)]| Paragraph::new(hints(pairs));
             if pending_measure.is_some() {
-                frame.render_widget(Paragraph::new("Measuring. The server is under load now; the program just waits. Do not press keys.").wrap(Wrap{trim:true}).block(Block::default().borders(Borders::ALL).title("Measurement")), areas[1]);
+                let text = vec![
+                    Line::from(""),
+                    Line::from(Span::styled("  ⏳ Measuring…", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
+                    Line::from(""),
+                    Line::from("  The server is under test load now and the program just waits."),
+                    Line::from("  Five runs per test; this can take several minutes. Do not press keys."),
+                ];
+                frame.render_widget(Paragraph::new(text).block(alert("Measurement", WARN)), areas[1]);
+                frame.render_widget(footer(&[("wait", "measurement in progress")]), areas[2]);
             } else if confirm_measure {
-                frame.render_widget(Paragraph::new(format!("{warning}\nPress M to start or any other key to cancel.")).wrap(Wrap{trim:true}),areas[1]);
+                frame.render_widget(Paragraph::new(format!("{warning}\n\nThe test creates real load. Do this only when the server can take it."))
+                    .wrap(Wrap{trim:true}).block(alert("Start the measurement?", WARN)), areas[1]);
+                frame.render_widget(footer(&[("M", "start"), ("any other key", "cancel")]), areas[2]);
             } else if confirm_reboot {
-                frame.render_widget(Paragraph::new("The plan needs a manual reboot. The program will not reboot the server itself. Press R to give separate consent or any other key to cancel.").wrap(Wrap{trim:true}), areas[1]);
+                frame.render_widget(Paragraph::new("The plan needs a manual reboot. The program will not reboot the server itself.\n\nGive separate consent to apply these settings?")
+                    .wrap(Wrap{trim:true}).block(alert("Reboot settings", WARN)), areas[1]);
+                frame.render_widget(footer(&[("R", "consent"), ("any other key", "cancel")]), areas[2]);
             } else if confirm_apply {
-                frame.render_widget(Paragraph::new(format!("{}\n\nChanges can be undone with `tw rollback ID`. Network changes get an auto-rollback timer.\nPress ! to continue. Esc cancels the apply.", plan_preview))
-                    .wrap(Wrap { trim: true }).scroll((scroll,0)).block(Block::default().borders(Borders::ALL).title("Confirm apply")), areas[1]);
-                frame.render_widget(Paragraph::new("↑/↓ scroll · ! apply · Esc cancel"), areas[2]);
+                let mut lines = highlight(&plan_preview);
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled("Changes can be undone with `tw rollback ID`. Network changes get an auto-rollback timer.", Style::default().fg(GOOD))));
+                frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((scroll,0))
+                    .block(alert("Review and confirm", WARN)), areas[1]);
+                frame.render_widget(footer(&[("!", "apply"), ("↑/↓", "scroll"), ("Esc", "cancel")]), areas[2]);
             } else if let Some(text) = &result {
                 let chart_view = charts.as_ref().filter(|(_, shown_for, _)| !charts_hidden && shown_for == text);
                 if let Some((data, _, analysis)) = chart_view {
                     let panes = Layout::default().direction(Direction::Horizontal)
                         .constraints([Constraint::Percentage(62), Constraint::Percentage(38)]).split(areas[1]);
-                    frame.render_widget(Paragraph::new(crate::chart_view::lines(data, panes[0].width))
-                        .scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title("Charts")), panes[0]);
-                    frame.render_widget(Paragraph::new(analysis.as_str()).wrap(Wrap { trim: false })
-                        .scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title("Analysis")), panes[1]);
+                    frame.render_widget(Paragraph::new(crate::chart_view::lines(data, panes[0].width.saturating_sub(2)))
+                        .scroll((scroll, 0)).block(panel("Before / after")), panes[0]);
+                    frame.render_widget(Paragraph::new(highlight(analysis)).wrap(Wrap { trim: false })
+                        .scroll((scroll, 0)).block(panel("Analysis")), panes[1]);
                 } else {
-                    frame.render_widget(Paragraph::new(text.as_str()).wrap(Wrap { trim: false })
-                        .scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title("Check and plan")), areas[1]);
+                    frame.render_widget(Paragraph::new(highlight(text)).wrap(Wrap { trim: false })
+                        .scroll((scroll, 0)).block(panel("Check and plan")), areas[1]);
                 }
-                let hint = if applied_id.is_some() {
-                    if needs_ssh_confirm { "m measure after · c confirm SSH · r roll back · p other task · ↑/↓ scroll · q quit" }
-                    else { "m measure after · k keep · r roll back · v charts/text · p other task · ↑/↓ scroll · q quit" }
+                let bar = if applied_id.is_some() {
+                    if needs_ssh_confirm {
+                        footer(&[("m", "measure after"), ("c", "confirm SSH"), ("r", "roll back"), ("↑/↓", "scroll"), ("q", "quit")])
+                    } else {
+                        footer(&[("m", "measure after"), ("k", "keep"), ("r", "roll back"), ("v", "charts/text"), ("↑/↓", "scroll"), ("q", "quit")])
+                    }
                 } else {
-                    "m baseline measurement · a review and confirm · v charts/text · p back · ↑/↓ scroll · q quit"
+                    footer(&[("m", "measure baseline"), ("a", "review & apply"), ("v", "charts/text"), ("p", "back"), ("↑/↓", "scroll"), ("q", "quit")])
                 };
-                frame.render_widget(Paragraph::new(hint).style(Style::default().fg(Color::Gray)), areas[2]);
+                frame.render_widget(bar, areas[2]);
             } else {
-                let items: Vec<_> = PURPOSES.iter().map(|(title, _)| ListItem::new(*title)).collect();
-                let list = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD))
-                    .highlight_symbol("› ").block(Block::default().borders(Borders::ALL).title("What is the server for?"));
+                let panes = Layout::default().direction(Direction::Horizontal)
+                    .constraints([Constraint::Percentage(38), Constraint::Percentage(62)]).split(areas[1]);
+                let items: Vec<_> = PURPOSES.iter().map(|(title, id)| {
+                    let icon = match *id { "web" => "◈", "database" => "▤", "blockchain" => "⬡", "low-latency" => "⚡", "files" => "▣", _ => "◌" };
+                    ListItem::new(Line::from(vec![Span::styled(format!("{icon} "), Style::default().fg(ACCENT)), Span::raw(*title)]))
+                }).collect();
+                let list = List::new(items)
+                    .highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))
+                    .highlight_symbol(" ▶ ").block(panel("What is the server for?"));
                 let mut state = ratatui::widgets::ListState::default(); state.select(Some(selected));
-                frame.render_stateful_widget(list, areas[1], &mut state);
-                frame.render_widget(Paragraph::new("↑/↓ choose · Enter check the server · q quit"), areas[2]);
+                frame.render_stateful_widget(list, panes[0], &mut state);
+                let (id_title, id) = PURPOSES[selected];
+                let (about, changes) = purpose_info(id);
+                let mut info = vec![
+                    Line::from(Span::styled(id_title, Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
+                    Line::from(about),
+                    Line::from(""),
+                    Line::from(Span::styled("What Tunewright looks at", Style::default().add_modifier(Modifier::BOLD))),
+                ];
+                for c in changes { info.push(Line::from(vec![Span::styled("  • ", Style::default().fg(DIM)), Span::raw(*c)])); }
+                info.push(Line::from(""));
+                info.push(Line::from(Span::styled("How it works", Style::default().add_modifier(Modifier::BOLD))));
+                for step in ["Check the server (read-only)", "Measure before", "Show a plan with risks", "Apply only after you confirm", "Measure after, then keep or roll back"] {
+                    info.push(Line::from(vec![Span::styled("  › ", Style::default().fg(DIM)), Span::raw(step)]));
+                }
+                info.push(Line::from(""));
+                info.push(Line::from(Span::styled("Every change can be rolled back. Nothing is applied without your confirmation.", Style::default().fg(GOOD))));
+                if matches!(id, "blockchain") {
+                    info.push(Line::from(Span::styled("Never reads validator keys. Never restarts clients.", Style::default().fg(WARN))));
+                }
+                frame.render_widget(Paragraph::new(info).wrap(Wrap { trim: true }).block(panel("About this choice")), panes[1]);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "check the server"), ("q", "quit")]), areas[2]);
             }
         })?;
         if let Some(after) = pending_measure.take() {

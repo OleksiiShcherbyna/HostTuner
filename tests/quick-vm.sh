@@ -42,7 +42,7 @@ DATA
   rm -f "$dir/known_hosts"
 else
   boot=(-loadvm clean)
-  if [[ ${2:-} == bench ]] && qemu-img snapshot -l "$dir/disk.qcow2" | awk '$2=="bench"{found=1} END{exit !found}'; then
+  if [[ ${2:-} == bench || ${2:-} == show ]] && qemu-img snapshot -l "$dir/disk.qcow2" | awk '$2=="bench"{found=1} END{exit !found}'; then
     boot=(-loadvm bench)
   fi
 fi
@@ -104,6 +104,10 @@ if [[ ${2:-} == bench ]]; then
 fi
 if [[ ${2:-} == profiles ]]; then
   source tests/profile-vm.sh
+  exit 0
+fi
+if [[ ${2:-} == show ]]; then
+  source tests/show-vm.sh
   exit 0
 fi
 if [[ ${2:-} == node ]]; then
