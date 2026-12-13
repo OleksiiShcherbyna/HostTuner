@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
-# Builds the static release binary and its checksum into dist/. Publishes nothing.
+# Builds static release binaries into dist/ with one SHA256SUMS file. Publishes nothing.
+#   x86_64-unknown-linux-musl   -> Ubuntu/Debian on Intel/AMD, and Multipass on an Intel Mac
+#   aarch64-unknown-linux-musl  -> Ubuntu/Debian on ARM, and Multipass on an Apple Silicon Mac
+# The binaries run INSIDE Linux; there is no macOS binary because Tunewright tunes Linux servers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(cargo pkgid -p tw | sed 's/.*[#@]//')
-cargo build --release --locked -p tw --target x86_64-unknown-linux-musl
 mkdir -p dist
-name=tw-$version-x86_64-linux-musl
-install -m 0755 target/x86_64-unknown-linux-musl/release/tw "dist/$name"
-file "dist/$name" | grep -q 'static-pie linked\|statically linked'
-! ldd "dist/$name" >/dev/null 2>&1
-(cd dist && sha256sum "$name" >SHA256SUMS && sha256sum -c SHA256SUMS)
-echo "dist/$name"
+rm -f dist/SHA256SUMS
+for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+  arch=${target%%-*}
+  rustup target add "$target" >/dev/null 2>&1 || true
+  RUSTFLAGS="${RUSTFLAGS:-} -C linker=rust-lld" cargo build --release --locked -p tw --target "$target"
+  name=tw-$version-$arch-linux-musl
+  install -m 0755 "target/$target/release/tw" "dist/$name"
+  file "dist/$name" | grep -q 'static' || { echo "not static: $name"; exit 1; }
+  echo "dist/$name"
+done
+(cd dist && sha256sum tw-"$version"-*-linux-musl >SHA256SUMS && sha256sum -c SHA256SUMS)

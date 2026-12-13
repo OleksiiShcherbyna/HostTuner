@@ -228,7 +228,7 @@ pub fn run(
     }
     anyhow::ensure!(
         host.supported_platform,
-        "This system is outside the tested list (Ubuntu 24.04 and Debian 13, x86-64). Changing nothing"
+        "This system is outside the tested list (Ubuntu 24.04 and Debian 13 on x86-64 or aarch64). Changing nothing"
     );
     // 2. What the server is for
     writeln!(out, "\n{}", progress(1))?;

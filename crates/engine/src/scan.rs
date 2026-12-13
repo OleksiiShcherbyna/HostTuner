@@ -205,7 +205,7 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
         .lines()
         .find(|l| l.starts_with("VERSION_ID="))
         .map(|l| unquote(&l[11..]));
-    s.supported_platform = s.architecture == "x86_64"
+    s.supported_platform = matches!(s.architecture.as_str(), "x86_64" | "aarch64")
         && ((os_id.as_deref() == Some("ubuntu")
             && version.as_deref().is_some_and(|v| v.starts_with("24.04")))
             || (os_id.as_deref() == Some("debian") && version.as_deref() == Some("13")));

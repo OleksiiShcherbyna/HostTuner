@@ -1,14 +1,14 @@
 # Tunewright (`tw`)
 
-One Rust binary for checking and carefully tuning Ubuntu 24.04 and Debian 13 x86-64 servers. It checks, measures, tunes, proves the effect with before/after charts, and rolls back. It covers diagnostics, profiles (web, low-latency, database, file server, Ethereum node), a security audit with one-at-a-time fixes, repeated benchmarks with reports, a guided wizard, and a careful custom-kernel workflow. Later stages are described in [ROADMAP.md](ROADMAP.md).
+One Rust binary for checking and carefully tuning Ubuntu 24.04 and Debian 13 servers (x86-64, and aarch64 for Multipass on Apple Silicon). It checks, measures, tunes, proves the effect with before/after charts, and rolls back. It covers diagnostics, profiles (web, low-latency, database, file server, Ethereum node), a security audit with one-at-a-time fixes, repeated benchmarks with reports, a guided wizard, and a careful custom-kernel workflow. Later stages are described in [ROADMAP.md](ROADMAP.md).
 
 ## Install (released binary)
 
 Download the static binary and `SHA256SUMS` from the release page, then:
 
 ```sh
-sha256sum -c SHA256SUMS            # must print: OK
-sudo install -m 0755 tw-*-x86_64-linux-musl /usr/local/bin/tw
+sha256sum -c --ignore-missing SHA256SUMS   # must print: OK
+sudo install -m 0755 tw-*-$(uname -m)-linux-musl /usr/local/bin/tw
 tw --version
 ```
 
@@ -24,6 +24,10 @@ sudo tw                 # the guided wizard; it asks before every step
 ```
 
 Nothing is changed until you type the word `APPLY` (or press `!` in the wizard). **Roll back** at any time with `sudo tw rollback latest`, or with the ID printed at apply time. Security fixes have their own undo: `sudo tw fix rollback ID`.
+
+## Trying it on a Mac with Multipass
+
+Tunewright tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there is no macOS binary. On a Linux machine run `tests/release.sh` (it builds `x86_64` and `aarch64` static files and one `SHA256SUMS`). Copy `dist/` to the Mac and run `tests/multipass.sh` (read-only checks) or `tests/multipass.sh apply` (also measures, applies and rolls back inside the VM). The script deletes its VM when it ends and never touches the Mac.
 
 ## Security audit and fixes
 
@@ -66,7 +70,7 @@ Tunewright never compiles a kernel and never reboots. The build script downloads
 
 ## Limits
 
-- Ubuntu 24.04 and Debian 13 on x86-64 only. Other systems get diagnostics, not changes.
+- Ubuntu 24.04 and Debian 13 only. x86-64 is tested in QEMU guests. aarch64 builds exist for Multipass on Apple Silicon but have not been verified by the author yet. Other systems get diagnostics, not changes.
 - Tunewright is tested in QEMU virtual machines. A virtual machine does not show real CPU governor, IRQ, disk controller or network behaviour. Charts from a VM prove the program works, not that your hardware gets faster. The program says so when it detects a hypervisor.
 - A measurement error, a timeout or a different target means "unconfirmed"; the program then recommends a rollback.
 - Settings that need evidence (swap pressure, NVMe, a running database or file service, bare metal) stay off without it.

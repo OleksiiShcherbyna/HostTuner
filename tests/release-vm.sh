@@ -20,9 +20,9 @@ fail() { echo "FAIL: $*"; exit 1; }
 cd ~/rel
 ! command -v cargo >/dev/null && ! command -v rustc >/dev/null || fail "a Rust toolchain is installed in the guest"
 echo "guest: $(. /etc/os-release; echo $PRETTY_NAME), kernel $(uname -r), no Rust toolchain"
-sha256sum -c SHA256SUMS || fail "checksum"
+grep " $NAME\$" SHA256SUMS | sha256sum -c - || fail "checksum"
 cp "$NAME" tampered && printf 'x' >>tampered
-sed "s/$NAME/tampered/" SHA256SUMS >bad.sums
+grep " $NAME\$" SHA256SUMS | sed "s/$NAME/tampered/" >bad.sums
 if sha256sum -c bad.sums >/dev/null 2>&1; then fail "a modified file passed the checksum"; fi
 echo "PASS checksum accepts the release and rejects a modified copy"
 file "$NAME" 2>/dev/null | grep -q static || ldd "$NAME" 2>&1 | grep 'not a dynamic' >/dev/null || fail "binary is not static"
