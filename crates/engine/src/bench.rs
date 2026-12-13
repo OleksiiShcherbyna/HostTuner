@@ -172,6 +172,23 @@ fn safe_peer(peer: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'_'))
 }
 
+fn iperf_summary(stdout: &[u8]) -> String {
+    let Ok(data) = serde_json::from_slice::<serde_json::Value>(stdout) else {
+        return "ошибка: iperf3 не вернул полный JSON".into();
+    };
+    // An interrupted client can return partial counters along with an error.
+    if data.get("error").is_some() {
+        return "ошибка: iperf3 сообщил о сбое замера".into();
+    }
+    match data
+        .pointer("/end/sum_received/bits_per_second")
+        .and_then(|v| v.as_f64())
+    {
+        Some(bps) if bps >= 0.0 => format!("получено {:.2} Mbit/s за 5 секунд", bps / 1_000_000.0),
+        _ => "ошибка: iperf3 не вернул скорость приёма".into(),
+    }
+}
+
 fn run_fixed(name: &str, executable: &str, args: &[&str], limit_secs: u64) -> ToolSample {
     let Some(path) = find_executable(executable) else {
         return ToolSample {
@@ -183,13 +200,7 @@ fn run_fixed(name: &str, executable: &str, args: &[&str], limit_secs: u64) -> To
         Ok((status, output)) if status.success() => {
             let text = String::from_utf8_lossy(&output.stdout);
             let summary = match name {
-                "iperf3" => serde_json::from_slice::<serde_json::Value>(&output.stdout)
-                    .ok()
-                    .and_then(|v| {
-                        v.pointer("/end/sum_received/bits_per_second")
-                            .and_then(|n| n.as_f64())
-                    })
-                    .map(|bps| format!("получено {:.2} Mbit/s за 5 секунд", bps / 1_000_000.0)),
+                "iperf3" => Some(iperf_summary(&output.stdout)),
                 "fio" => serde_json::from_slice::<serde_json::Value>(&output.stdout)
                     .ok()
                     .and_then(|v| v.pointer("/jobs/0/read/bw_bytes").and_then(|n| n.as_f64()))
@@ -456,11 +467,15 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
     } else {
         (after.operations_per_second as f64 / before.operations_per_second as f64 - 1.0) * 100.0
     };
-    let failed_tools: Vec<_> = after
-        .tools
-        .iter()
-        .filter(|tool| benchmark_failed(tool))
-        .map(|tool| format!("{}: {}", tool.tool, tool.result))
+    let failed_tools: Vec<_> = [("до", before), ("после", after)]
+        .into_iter()
+        .flat_map(|(phase, measurement)| {
+            measurement
+                .tools
+                .iter()
+                .filter(|tool| benchmark_failed(tool))
+                .map(move |tool| format!("{phase}, {}: {}", tool.tool, tool.result))
+        })
         .collect();
     let verdict = if failed_tools.is_empty() {
         match compare(before, after) {
@@ -479,7 +494,7 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
     };
     let mut output = String::new();
     if !failed_tools.is_empty() {
-        output.push_str("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН: один или несколько замеров после применения завершились ошибкой. Не считайте изменение успешным. Проверьте причину; для возврата выполните `sudo tw rollback latest`.\n");
+        output.push_str("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН: один или несколько замеров завершились ошибкой. Не считайте изменение успешным. Проверьте причину; для возврата выполните `sudo tw rollback latest`.\n");
         for failure in &failed_tools {
             output.push_str(&format!("Ошибка замера — {failure}\n"));
         }
@@ -683,19 +698,40 @@ mod tests {
     }
 
     #[test]
-    fn bounded_command_still_times_out() {
-        let error = run_bounded(Path::new("/bin/sleep"), &["5"], 1).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    fn iperf_rejects_incomplete_and_interrupted_results() {
+        for json in [
+            r#"{"error":"interrupt","end":{"sum_received":{"bits_per_second":123}}}"#,
+            r#"{"end":{}}"#,
+            r#"{"end":{"sum_received":{"bits_per_second":-1}}}"#,
+            "{",
+        ] {
+            assert!(iperf_summary(json.as_bytes()).starts_with("ошибка"));
+        }
+        assert_eq!(
+            iperf_summary(br#"{"end":{"sum_received":{"bits_per_second":1250000}}}"#),
+            "получено 1.25 Mbit/s за 5 секунд"
+        );
+    }
+
+    #[test]
+    fn interrupted_baseline_cannot_confirm_an_improvement() {
+        let mut before = sample(100);
+        before.tools.push(ToolSample {
+            tool: "iperf3".into(),
+            result: iperf_summary(b"{}"),
+        });
+        let report = render_comparison(&before, &sample(120));
+        assert!(report.contains("до, iperf3"));
+        assert!(report.contains("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН"));
     }
 
     #[test]
     fn failed_post_apply_iperf_is_unconfirmed_and_offers_rollback() {
         let before = sample(100);
         let mut after = sample(110);
-        after.tools.push(ToolSample {
-            tool: "iperf3".into(),
-            result: "ошибка запуска/таймаут: превышен лимит времени".into(),
-        });
+        let timeout = run_fixed("iperf3", "sleep", &["5"], 1);
+        assert!(timeout.result.contains("превышен лимит времени"));
+        after.tools.push(timeout);
         let report = render_comparison(&before, &after);
         assert!(report.contains("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН"));
         assert!(report.contains("sudo tw rollback latest"));
