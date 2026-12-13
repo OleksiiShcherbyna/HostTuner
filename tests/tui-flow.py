@@ -40,7 +40,7 @@ def until(cond, what, limit=420):
     raise SystemExit('did not happen: ' + what)
 def sw(): return open('/proc/sys/vm/swappiness').read().strip()
 BASE = '/var/lib/tunewright/benchmarks/baseline.json'
-wait('Step 2 of 9'); wait('Website')
+wait('listening ports', 900)  # the start screen appears when the background check ends
 for _ in range(3): key('\x1b[B')
 key('\r')
 time.sleep(5); pump(2)
