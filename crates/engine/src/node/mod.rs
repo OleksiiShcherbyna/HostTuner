@@ -94,19 +94,29 @@ pub fn block_name(device: &str) -> Option<String> {
     let name = device.strip_prefix("/dev/")?;
     if name.starts_with("nvme") || name.starts_with("mmcblk") {
         let base = match name.rfind('p') {
-            Some(i) if name[i + 1..].chars().all(|c| c.is_ascii_digit()) && i + 1 < name.len() => &name[..i],
+            Some(i) if name[i + 1..].chars().all(|c| c.is_ascii_digit()) && i + 1 < name.len() => {
+                &name[..i]
+            }
             _ => name,
         };
         return Some(base.to_owned());
     }
-    if ["sd", "vd", "xvd", "hd"].iter().any(|p| name.starts_with(p)) {
-        return Some(name.trim_end_matches(|c: char| c.is_ascii_digit()).to_owned());
+    if ["sd", "vd", "xvd", "hd"]
+        .iter()
+        .any(|p| name.starts_with(p))
+    {
+        return Some(
+            name.trim_end_matches(|c: char| c.is_ascii_digit())
+                .to_owned(),
+        );
     }
     None
 }
 
 fn disk_kind(block: Option<&str>, sys_root: &Path) -> DiskKind {
-    let Some(block) = block else { return DiskKind::Unknown };
+    let Some(block) = block else {
+        return DiskKind::Unknown;
+    };
     if block.starts_with("nvme") {
         return DiskKind::Nvme;
     }
@@ -137,6 +147,11 @@ fn space(_: &Path) -> Option<(u64, u64)> {
     None
 }
 
+/// (total, available) bytes of the file system holding `path`.
+pub fn free_space(path: &Path) -> Option<(u64, u64)> {
+    space(&nearest_existing(path))
+}
+
 fn nearest_existing(path: &Path) -> PathBuf {
     let mut p = path.to_path_buf();
     while !p.exists() && p.pop() {}
@@ -148,7 +163,7 @@ pub fn data_disk(path: &Path, mounts: &str, sys_root: &Path) -> Option<DataDisk>
     let existing = nearest_existing(path);
     let best = parse_mounts(mounts)
         .into_iter()
-        .filter(|(_, mp, _, _)| existing.starts_with(mp))
+        .filter(|(_, mp, _, _)| path.starts_with(mp))
         .max_by_key(|(_, mp, _, _)| mp.len())?;
     let block = block_name(&best.0);
     let (total, free) = space(&existing).unwrap_or((0, 0));
@@ -169,7 +184,15 @@ pub fn parse_limits(text: &str) -> (Option<u64>, Option<u64>) {
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("Max open files") {
             let mut it = rest.split_whitespace();
-            let parse = |s: Option<&str>| s.and_then(|v| if v == "unlimited" { Some(u64::MAX) } else { v.parse().ok() });
+            let parse = |s: Option<&str>| {
+                s.and_then(|v| {
+                    if v == "unlimited" {
+                        Some(u64::MAX)
+                    } else {
+                        v.parse().ok()
+                    }
+                })
+            };
             return (parse(it.next()), parse(it.next()));
         }
     }
@@ -187,9 +210,13 @@ pub fn parse_chrony(text: &str) -> TimeSync {
     let mut synchronized = None;
     let mut offset = None;
     for line in text.lines() {
-        let Some((key, value)) = line.split_once(':') else { continue };
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
         match key.trim() {
-            "Leap status" => synchronized = Some(!value.to_lowercase().contains("not synchronised")),
+            "Leap status" => {
+                synchronized = Some(!value.to_lowercase().contains("not synchronised"))
+            }
             "System time" => {
                 let mut parts = value.split_whitespace();
                 let magnitude: Option<f64> = parts.next().and_then(|v| v.parse().ok());
@@ -198,15 +225,28 @@ pub fn parse_chrony(text: &str) -> TimeSync {
             _ => {}
         }
     }
-    TimeSync { service: "chrony", synchronized, offset_seconds: offset }
+    TimeSync {
+        service: "chrony",
+        synchronized,
+        offset_seconds: offset,
+    }
 }
 
 fn fd_limits(pid: u32, proc_root: &Path) -> FdLimits {
     let base = proc_root.join(pid.to_string());
-    let (soft, hard) = read_text(&base.join("limits")).map(|t| parse_limits(&t)).unwrap_or((None, None));
+    let (soft, hard) = read_text(&base.join("limits"))
+        .map(|t| parse_limits(&t))
+        .unwrap_or((None, None));
     // Only the number of entries is counted. Link targets are never read.
-    let open = std::fs::read_dir(base.join("fd")).ok().map(|d| d.count() as u64);
-    FdLimits { pid, soft, hard, open }
+    let open = std::fs::read_dir(base.join("fd"))
+        .ok()
+        .map(|d| d.count() as u64);
+    FdLimits {
+        pid,
+        soft,
+        hard,
+        open,
+    }
 }
 
 /// Builds the scan from already collected text, so tests can use fixtures.
@@ -224,13 +264,20 @@ pub fn scan_from(
     for client in &clients {
         let listening: Vec<u16> = listeners
             .iter()
-            .filter(|l| l.pid == Some(client.pid) && (l.address == "127.0.0.1" || l.address == "::1"))
+            .filter(|l| {
+                l.pid == Some(client.pid) && (l.address == "127.0.0.1" || l.address == "::1")
+            })
             .map(|l| l.port)
             .collect();
         let port = client
             .api_port
             .filter(|p| listening.contains(p))
-            .or_else(|| detect::default_api_ports(client).iter().copied().find(|p| listening.contains(p)));
+            .or_else(|| {
+                detect::default_api_ports(client)
+                    .iter()
+                    .copied()
+                    .find(|p| listening.contains(p))
+            });
         if let Some(port) = port {
             api_ports.push((client.pid, port));
         }
@@ -244,8 +291,13 @@ pub fn scan_from(
         }
     }
     NodeScan {
-        limits: clients.iter().map(|c| fd_limits(c.pid, proc_root)).collect(),
-        thp: read_text(&sys_root.join("kernel/mm/transparent_hugepage/enabled")).ok().and_then(|t| parse_thp(&t)),
+        limits: clients
+            .iter()
+            .map(|c| fd_limits(c.pid, proc_root))
+            .collect(),
+        thp: read_text(&sys_root.join("kernel/mm/transparent_hugepage/enabled"))
+            .ok()
+            .and_then(|t| parse_thp(&t)),
         clients,
         api_ports,
         disks,
@@ -257,22 +309,40 @@ pub fn scan_from(
 
 /// Real host scan with the fixed commands that are allowed.
 pub fn scan_node() -> NodeScan {
-    let ps = crate::scan::fixed_command("/usr/bin/ps", &["-eo", "pid=,comm=,args="]).unwrap_or_default();
+    let ps =
+        crate::scan::fixed_command("/usr/bin/ps", &["-eo", "pid=,comm=,args="]).unwrap_or_default();
     let ss = crate::scan::fixed_command("/usr/bin/ss", &["-H", "-lntp"]).unwrap_or_default();
     let mounts = read_text(Path::new("/proc/mounts")).unwrap_or_default();
     let host = crate::scan::scan_host();
-    let mut scan = scan_from(&ps, &ss, &mounts, Path::new("/proc"), Path::new("/sys"), host.virtualization.is_none());
+    let mut scan = scan_from(
+        &ps,
+        &ss,
+        &mounts,
+        Path::new("/proc"),
+        Path::new("/sys"),
+        host.virtualization.is_none(),
+    );
     scan.time_sync = crate::scan::fixed_command("/usr/bin/chronyc", &["tracking"])
         .map(|t| parse_chrony(&t))
         .or_else(|| {
-            crate::scan::fixed_command("/usr/bin/timedatectl", &["show", "-p", "NTPSynchronized", "--value"]).map(|v| {
-                TimeSync { service: "timedatectl", synchronized: Some(v.trim() == "yes"), offset_seconds: None }
+            crate::scan::fixed_command(
+                "/usr/bin/timedatectl",
+                &["show", "-p", "NTPSynchronized", "--value"],
+            )
+            .map(|v| TimeSync {
+                service: "timedatectl",
+                synchronized: Some(v.trim() == "yes"),
+                offset_seconds: None,
             })
         });
     let udp = |t: &str| crate::scan::parse_named_counter(t, "Udp:", "RcvbufErrors");
-    let first = read_text(Path::new("/proc/net/snmp")).ok().and_then(|t| udp(&t));
+    let first = read_text(Path::new("/proc/net/snmp"))
+        .ok()
+        .and_then(|t| udp(&t));
     std::thread::sleep(std::time::Duration::from_millis(500));
-    let later = read_text(Path::new("/proc/net/snmp")).ok().and_then(|t| udp(&t));
+    let later = read_text(Path::new("/proc/net/snmp"))
+        .ok()
+        .and_then(|t| udp(&t));
     scan.udp_rcvbuf_errors_delta = first.zip(later).map(|(a, b)| b.saturating_sub(a));
     scan
 }
@@ -284,7 +354,14 @@ fn gib(bytes: u64) -> String {
 /// Turns the scan into findings. Every item is information or advice; nothing is applied from here.
 pub fn findings(scan: &NodeScan, declared_mainnet: bool) -> Vec<Finding> {
     let mut out = Vec::new();
-    let mut add = |level, area, text: String, advice: Option<String>| out.push(Finding { level, area, text, advice });
+    let mut add = |level, area, text: String, advice: Option<String>| {
+        out.push(Finding {
+            level,
+            area,
+            text,
+            advice,
+        })
+    };
     if scan.clients.is_empty() {
         add(Level::Warn, "clients", "No Ethereum execution, consensus or validator client was detected from the process list.".into(),
             Some("Tell Tunewright which clients you run, or start them and scan again. Tunewright never starts or stops clients.".into()));
@@ -295,47 +372,117 @@ pub fn findings(scan: &NodeScan, declared_mainnet: bool) -> Vec<Finding> {
             Layer::Consensus => "consensus",
             Layer::Validator => "validator",
         };
-        add(Level::Info, "clients", format!("{} ({layer}) pid {}, network: {}.", c.name, c.pid,
-            c.network_name.as_deref().unwrap_or("not stated on the command line")), None);
+        add(
+            Level::Info,
+            "clients",
+            format!(
+                "{} ({layer}) pid {}, network: {}.",
+                c.name,
+                c.pid,
+                c.network_name
+                    .as_deref()
+                    .unwrap_or("not stated on the command line")
+            ),
+            None,
+        );
         if c.network != NetworkClass::Testnet && !declared_mainnet {
             add(Level::Problem, "network", format!("{} is not clearly on a testnet, but you did not declare mainnet.", c.name),
                 Some("Tunewright treats an unknown network like mainnet. Re-run with --network mainnet and read the strong warning, or fix the client flags.".into()));
         }
     }
-    if scan.clients.iter().filter(|c| c.layer == Layer::Validator).count() > 1 {
+    if scan
+        .clients
+        .iter()
+        .filter(|c| c.layer == Layer::Validator)
+        .count()
+        > 1
+    {
         add(Level::Problem, "validator", "More than one validator client process is running on this host.".into(),
             Some("Two validator clients using the same keys can cause slashing. Check this by hand before anything else.".into()));
     }
     for d in &scan.disks {
-        let pct = if d.total_bytes > 0 { d.free_bytes as f64 * 100.0 / d.total_bytes as f64 } else { 0.0 };
-        let level = if pct < 10.0 { Level::Problem } else if pct < 20.0 { Level::Warn } else { Level::Info };
+        let pct = if d.total_bytes > 0 {
+            d.free_bytes as f64 * 100.0 / d.total_bytes as f64
+        } else {
+            0.0
+        };
+        let level = if pct < 10.0 {
+            Level::Problem
+        } else if pct < 20.0 {
+            Level::Warn
+        } else {
+            Level::Info
+        };
         add(level, "disk", format!("Data directory {} is on {} ({}, {:?}), {} free of {} ({pct:.0}%). No growth history yet.",
             d.path.display(), d.device, d.fs_type, d.kind, gib(d.free_bytes), gib(d.total_bytes)),
             (level != Level::Info).then(|| "Free space is getting low for a growing chain database. Plan more space before the disk fills.".into()));
         if d.kind == DiskKind::Unknown {
-            add(Level::Info, "disk", format!("The type of {} could not be determined (virtual or LVM device).", d.device), None);
+            add(
+                Level::Info,
+                "disk",
+                format!(
+                    "The type of {} could not be determined (virtual or LVM device).",
+                    d.device
+                ),
+                None,
+            );
         }
         let atime = !d.options.iter().any(|o| o == "noatime");
         if atime && matches!(d.kind, DiskKind::Nvme | DiskKind::Ssd) {
-            add(Level::Info, "mount", format!("{} is mounted without noatime.", d.mount_point),
-                Some(format!("Optional: add noatime to the options of {} in /etc/fstab and remount. Tunewright never edits /etc/fstab.", d.mount_point)));
+            add(
+                Level::Info,
+                "mount",
+                format!("{} is mounted without noatime.", d.mount_point),
+                Some(format!(
+                    "Optional: add noatime to the options of {} in /etc/fstab and remount. Tunewright never edits /etc/fstab.",
+                    d.mount_point
+                )),
+            );
         }
     }
     match &scan.time_sync {
-        None => add(Level::Warn, "time", "No time synchronisation service answered (chronyc or timedatectl).".into(),
-            Some("Validators need accurate time. Install and enable chrony.".into())),
-        Some(t) if t.synchronized == Some(false) => add(Level::Problem, "time", format!("{} reports the clock is not synchronised.", t.service),
-            Some("Fix time synchronisation before running a validator.".into())),
-        Some(t) => add(Level::Info, "time", format!("{} reports the clock is synchronised{}.", t.service,
-            t.offset_seconds.map(|o| format!(", offset {o:.6} s")).unwrap_or_default()), None),
+        None => add(
+            Level::Warn,
+            "time",
+            "No time synchronisation service answered (chronyc or timedatectl).".into(),
+            Some("Validators need accurate time. Install and enable chrony.".into()),
+        ),
+        Some(t) if t.synchronized == Some(false) => add(
+            Level::Problem,
+            "time",
+            format!("{} reports the clock is not synchronised.", t.service),
+            Some("Fix time synchronisation before running a validator.".into()),
+        ),
+        Some(t) => add(
+            Level::Info,
+            "time",
+            format!(
+                "{} reports the clock is synchronised{}.",
+                t.service,
+                t.offset_seconds
+                    .map(|o| format!(", offset {o:.6} s"))
+                    .unwrap_or_default()
+            ),
+            None,
+        ),
     }
     for l in &scan.limits {
         if let (Some(soft), Some(open)) = (l.soft, l.open)
-            && soft != u64::MAX && open * 10 >= soft * 8
+            && soft != u64::MAX
+            && open * 10 >= soft * 8
         {
             let suggest = (soft.max(open) * 2).next_power_of_two();
-            add(Level::Warn, "limits", format!("Process {} uses {open} of {soft} allowed open files.", l.pid),
-                Some(format!("Suggested LimitNOFILE={suggest} in a systemd drop-in for that service, then restart it yourself. Tunewright does not restart services.")));
+            add(
+                Level::Warn,
+                "limits",
+                format!(
+                    "Process {} uses {open} of {soft} allowed open files.",
+                    l.pid
+                ),
+                Some(format!(
+                    "Suggested LimitNOFILE={suggest} in a systemd drop-in for that service, then restart it yourself. Tunewright does not restart services."
+                )),
+            );
         }
     }
     if scan.thp.as_deref() == Some("always") {
@@ -350,6 +497,45 @@ pub fn findings(scan: &NodeScan, declared_mainnet: bool) -> Vec<Finding> {
         add(Level::Info, "platform", "This host is virtual. CPU governor changes are skipped, and real IRQ and latency behaviour cannot be verified here.".into(), None);
     }
     out
+}
+
+/// Read-only calls to the clients' own local APIs. Failures are reported as "unknown", never as success.
+pub fn live_report(scan: &NodeScan) -> String {
+    let mut text = String::new();
+    for (pid, port) in &scan.api_ports {
+        let Some(client) = scan.clients.iter().find(|c| c.pid == *pid) else {
+            continue;
+        };
+        match client.layer {
+            Layer::Execution => match rpc::execution_state(*port) {
+                Ok(s) => text.push_str(&format!(
+                    "[live] {} on 127.0.0.1:{port}: {}, block {}, peers {}, lag {}.\n",
+                    client.name,
+                    if s.syncing { "syncing" } else { "not syncing (caught up)" },
+                    s.current_block.map_or("unknown".into(), |b| b.to_string()),
+                    s.peers.map_or("unknown".into(), |p| p.to_string()),
+                    s.lag_blocks().map_or("none reported".into(), |l| format!("{l} blocks")),
+                )),
+                Err(e) => text.push_str(&format!("[live] {} on 127.0.0.1:{port}: no answer ({e:#}). Status unknown.\n", client.name)),
+            },
+            Layer::Consensus => match rpc::consensus_state(*port) {
+                Ok(s) => text.push_str(&format!(
+                    "[live] {} on 127.0.0.1:{port}: {}, head slot {}, sync distance {}, peers {}.\n",
+                    client.name,
+                    if s.syncing { "syncing" } else { "synced" },
+                    s.head_slot.map_or("unknown".into(), |v| v.to_string()),
+                    s.sync_distance.map_or("unknown".into(), |v| v.to_string()),
+                    s.peers.map_or("unknown".into(), |p| p.to_string()),
+                )),
+                Err(e) => text.push_str(&format!("[live] {} on 127.0.0.1:{port}: no answer ({e:#}). Status unknown.\n", client.name)),
+            },
+            Layer::Validator => {}
+        }
+    }
+    if text.is_empty() {
+        text.push_str("[live] No local client API was found listening on 127.0.0.1, so sync state and peers are unknown.\n");
+    }
+    text
 }
 
 pub fn render(scan: &NodeScan, declared_mainnet: bool) -> String {
@@ -398,11 +584,19 @@ mod tests {
     fn parses_limits_thp_and_chrony() {
         let limits = "Limit Soft Limit Hard Limit Units\nMax open files            1024                 524288               files\n";
         assert_eq!(parse_limits(limits), (Some(1024), Some(524288)));
-        assert_eq!(parse_thp("always [madvise] never\n").as_deref(), Some("madvise"));
-        let t = parse_chrony("Leap status     : Normal\nSystem time     : 0.000012345 seconds fast of NTP time\n");
+        assert_eq!(
+            parse_thp("always [madvise] never\n").as_deref(),
+            Some("madvise")
+        );
+        let t = parse_chrony(
+            "Leap status     : Normal\nSystem time     : 0.000012345 seconds fast of NTP time\n",
+        );
         assert_eq!(t.synchronized, Some(true));
         assert!(t.offset_seconds.unwrap() < 0.001);
-        assert_eq!(parse_chrony("Leap status     : Not synchronised\n").synchronized, Some(false));
+        assert_eq!(
+            parse_chrony("Leap status     : Not synchronised\n").synchronized,
+            Some(false)
+        );
     }
 
     fn fixture_scan(ps: &str, ss: &str, dir: &Path) -> NodeScan {
@@ -414,7 +608,10 @@ mod tests {
         let ps = " 10 geth geth --sepolia --datadir /data/geth --http.port 8546\n";
         let dir = tempfile::tempdir().unwrap();
         let on_lo = "LISTEN 0 4096 127.0.0.1:8546 0.0.0.0:* users:((\"geth\",pid=10,fd=3))\n";
-        assert_eq!(fixture_scan(ps, on_lo, dir.path()).api_ports, vec![(10, 8546)]);
+        assert_eq!(
+            fixture_scan(ps, on_lo, dir.path()).api_ports,
+            vec![(10, 8546)]
+        );
         let public = "LISTEN 0 4096 0.0.0.0:8546 0.0.0.0:* users:((\"geth\",pid=10,fd=3))\n";
         assert!(fixture_scan(ps, public, dir.path()).api_ports.is_empty());
         let other = "LISTEN 0 4096 127.0.0.1:8546 0.0.0.0:* users:((\"x\",pid=99,fd=3))\n";
@@ -427,8 +624,14 @@ mod tests {
         let ps = " 1 geth geth --datadir /data/geth\n 2 lighthouse lighthouse vc\n 3 validator validator --sepolia\n";
         let scan = fixture_scan(ps, "", dir.path());
         let f = findings(&scan, false);
-        assert!(f.iter().any(|x| x.area == "network" && x.level == Level::Problem));
-        assert!(f.iter().any(|x| x.area == "validator" && x.level == Level::Problem));
+        assert!(
+            f.iter()
+                .any(|x| x.area == "network" && x.level == Level::Problem)
+        );
+        assert!(
+            f.iter()
+                .any(|x| x.area == "validator" && x.level == Level::Problem)
+        );
         let declared = findings(&scan, true);
         assert!(!declared.iter().any(|x| x.area == "network"));
     }
@@ -436,16 +639,29 @@ mod tests {
     #[test]
     fn nofile_advice_is_computed_from_measured_use() {
         let mut scan = NodeScan::default();
-        scan.limits.push(FdLimits { pid: 5, soft: Some(1024), hard: Some(4096), open: Some(900) });
+        scan.limits.push(FdLimits {
+            pid: 5,
+            soft: Some(1024),
+            hard: Some(4096),
+            open: Some(900),
+        });
         let f = findings(&scan, true);
         let item = f.iter().find(|x| x.area == "limits").unwrap();
         assert!(item.advice.as_ref().unwrap().contains("LimitNOFILE=2048"));
-        assert!(item.advice.as_ref().unwrap().contains("restart it yourself"));
+        assert!(
+            item.advice
+                .as_ref()
+                .unwrap()
+                .contains("restart it yourself")
+        );
     }
 
     #[test]
     fn missing_time_sync_and_always_thp_are_reported_as_advice_only() {
-        let scan = NodeScan { thp: Some("always".into()), ..NodeScan::default() };
+        let scan = NodeScan {
+            thp: Some("always".into()),
+            ..NodeScan::default()
+        };
         let f = findings(&scan, true);
         assert!(f.iter().any(|x| x.area == "time" && x.level == Level::Warn));
         assert!(f.iter().any(|x| x.area == "thp" && x.advice.is_some()));
@@ -458,19 +674,32 @@ mod tests {
         let data = dir.path().join("geth");
         std::fs::create_dir_all(data.join("keystore")).unwrap();
         std::fs::write(data.join("keystore/UTC--canary"), "CANARY-PRIVATE-KEY").unwrap();
-        let ps = format!(" 10 geth geth --sepolia --datadir {} --password=hunter2\n", data.display());
+        let ps = format!(
+            " 10 geth geth --sepolia --datadir {} --password=hunter2\n",
+            data.display()
+        );
         let scan = scan_from(&ps, "", MOUNTS, dir.path(), dir.path(), true);
         let report = render(&scan, false);
-        assert!(!report.contains("CANARY") && !report.contains("hunter2") && !report.contains("keystore"));
+        assert!(
+            !report.contains("CANARY")
+                && !report.contains("hunter2")
+                && !report.contains("keystore")
+        );
         let attempts = secrets::ATTEMPTS.with(|a| a.borrow().clone());
         assert!(!attempts.is_empty());
-        assert!(attempts.iter().all(|p| !p.to_lowercase().contains("keystore")), "{attempts:?}");
+        assert!(
+            attempts
+                .iter()
+                .all(|p| !p.to_lowercase().contains("keystore")),
+            "{attempts:?}"
+        );
     }
 
     #[test]
     fn report_has_no_raw_command_lines() {
         let dir = tempfile::tempdir().unwrap();
-        let ps = " 1 lighthouse lighthouse vc --validators-dir /secret/validators --password=hunter2\n";
+        let ps =
+            " 1 lighthouse lighthouse vc --validators-dir /secret/validators --password=hunter2\n";
         let text = render(&fixture_scan(ps, "", dir.path()), false);
         assert!(!text.contains("hunter2") && !text.contains("/secret"));
     }

@@ -37,6 +37,15 @@ enum Command {
         /// Address of a test page for GET requests.
         #[arg(long)]
         wrk_url: Option<String>,
+        /// Local execution-client JSON-RPC port (127.0.0.1 only).
+        #[arg(long)]
+        node_rpc_port: Option<u16>,
+        /// Local consensus-client beacon API port (127.0.0.1 only).
+        #[arg(long)]
+        node_beacon_port: Option<u16>,
+        /// Directory on the node's data mount for a temporary fio write test.
+        #[arg(long)]
+        node_scratch_dir: Option<std::path::PathBuf>,
     },
     /// Full path: check, measure, plan, consent, apply, measure again, outcome.
     Run {
@@ -48,6 +57,23 @@ enum Command {
         /// Built-in CPU test only.
         #[arg(long)]
         cpu_only: bool,
+        /// Network the node runs on: testnet (default) or mainnet. Mainnet needs extra consent.
+        #[arg(long, value_enum, default_value = "testnet")]
+        network: Network,
+        /// Local execution-client JSON-RPC port, for node profiles.
+        #[arg(long)]
+        node_rpc_port: Option<u16>,
+        /// Local consensus-client beacon API port, for node profiles.
+        #[arg(long)]
+        node_beacon_port: Option<u16>,
+        /// Directory on the node's data mount for a temporary fio write test.
+        #[arg(long)]
+        node_scratch_dir: Option<std::path::PathBuf>,
+    },
+    /// Read-only check of an Ethereum node host (clients, data disk, time, limits).
+    Node {
+        #[arg(long, value_enum, default_value = "testnet")]
+        network: Network,
     },
     Report {
         #[arg(long, value_enum, default_value = "text")]
@@ -67,6 +93,11 @@ enum Command {
     RollbackGuard {
         transaction: String,
     },
+}
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Network {
+    Testnet,
+    Mainnet,
 }
 #[derive(Clone, clap::ValueEnum)]
 enum Format {
@@ -152,6 +183,9 @@ fn main() -> anyhow::Result<()> {
             cpu_only,
             pgbench_db,
             wrk_url,
+            node_rpc_port,
+            node_beacon_port,
+            node_scratch_dir,
         } => {
             require_root()?;
             let options = tw_engine::bench::Options {
@@ -160,6 +194,9 @@ fn main() -> anyhow::Result<()> {
                 cpu_only,
                 pgbench_db,
                 wrk_url,
+                node_rpc_port,
+                node_beacon_port,
+                node_scratch_dir,
             };
             eprintln!(
                 "{}\nTo start, type MEASURE. Any other answer cancels the test.",
@@ -180,16 +217,24 @@ fn main() -> anyhow::Result<()> {
             profile,
             iperf_peer,
             cpu_only,
+            network,
+            node_rpc_port,
+            node_beacon_port,
+            node_scratch_dir,
         } => {
             let options = tw_engine::bench::Options {
                 iperf_peer,
                 cpu_only,
+                node_rpc_port,
+                node_beacon_port,
+                node_scratch_dir,
                 ..Default::default()
             };
             let settings = tw_engine::wizard::Settings {
                 root: "/".into(),
                 options,
                 require_root: true,
+                mainnet: network == Network::Mainnet,
             };
             tw_engine::wizard::run(
                 &profile,
@@ -197,6 +242,14 @@ fn main() -> anyhow::Result<()> {
                 &mut std::io::stdin().lock(),
                 &mut std::io::stdout(),
             )?;
+        }
+        Command::Node { network } => {
+            let scan = tw_engine::node::scan_node();
+            print!(
+                "{}",
+                tw_engine::node::render(&scan, network == Network::Mainnet)
+            );
+            print!("{}", tw_engine::node::live_report(&scan));
         }
         Command::Report { format } => {
             let root = std::path::Path::new("/");

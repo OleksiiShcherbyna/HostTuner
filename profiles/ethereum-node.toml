@@ -1,0 +1,9 @@
+version = 2
+id = "ethereum-node"
+title = "Ethereum node (execution, consensus or validator host)"
+extends = "validator-base"
+sources = [
+  "https://ethereum.org/en/developers/docs/nodes-and-clients/ — client roles and APIs",
+  "https://ethereum.github.io/beacon-APIs/ — beacon node API",
+  "https://ethereum.org/en/developers/docs/apis/json-rpc/ — execution JSON-RPC",
+]

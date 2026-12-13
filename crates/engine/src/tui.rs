@@ -312,6 +312,14 @@ fn current_plan(id: &str) -> anyhow::Result<(Vec<crate::Recommendation>, String)
     let profile = wizard_profile(id)?;
     let plan = build_plan(&profile, &host);
     let mut preview = report::render_profile(&profile, &host, &plan);
+    if crate::wizard::is_node_profile(&profile.id) {
+        let node = crate::node::scan_node();
+        preview.push_str(&format!(
+            "\n{}{}",
+            crate::node::render(&node, false),
+            crate::node::live_report(&node)
+        ));
+    }
     preview.push_str(&glossary_for(&preview));
     Ok((plan, preview))
 }
@@ -329,6 +337,15 @@ fn apply_profile(
         "First press m for a baseline measurement on this server"
     );
     let profile = wizard_profile(id)?;
+    if crate::wizard::is_node_profile(&profile.id) {
+        let node = crate::node::scan_node();
+        anyhow::ensure!(
+            node.clients
+                .iter()
+                .all(|c| c.network == crate::node::detect::NetworkClass::Testnet),
+            "A detected client is on mainnet or its network is not stated. The wizard only changes testnet hosts. Use `sudo tw run --profile ethereum-node --network mainnet` for the extra warnings"
+        );
+    }
     let plan = build_plan(&profile, &host);
     anyhow::ensure!(
         plan == expected_plan,

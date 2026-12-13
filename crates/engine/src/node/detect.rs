@@ -30,8 +30,15 @@ pub struct NodeClient {
     pub network_name: Option<String>,
 }
 
-const TESTNETS: [&str; 6] = ["holesky", "sepolia", "hoodi", "goerli", "ephemery", "devnet"];
-const DATA_FLAGS: [&str; 4] = ["--datadir", "--data-dir", "--data-path", "--datadir.ancient"];
+const TESTNETS: [&str; 6] = [
+    "holesky", "sepolia", "hoodi", "goerli", "ephemery", "devnet",
+];
+const DATA_FLAGS: [&str; 4] = [
+    "--datadir",
+    "--data-dir",
+    "--data-path",
+    "--datadir.ancient",
+];
 const PORT_FLAGS: [&str; 8] = [
     "--http.port",
     "--http-port",
@@ -69,7 +76,8 @@ fn flag_value<'a>(tokens: &[&'a str], names: &[&str]) -> Option<&'a str> {
 }
 
 fn classify_network(tokens: &[&str]) -> (NetworkClass, Option<String>) {
-    let mut named = flag_value(tokens, &["--network", "--chain", "--networkid"]).map(str::to_lowercase);
+    let mut named =
+        flag_value(tokens, &["--network", "--chain", "--networkid"]).map(str::to_lowercase);
     for t in tokens {
         let bare = t.trim_start_matches('-').to_lowercase();
         if t.starts_with("--") && (bare == "mainnet" || TESTNETS.contains(&bare.as_str())) {
@@ -91,12 +99,18 @@ fn identify(comm: &str, tokens: &[&str]) -> Option<(&'static str, Layer)> {
             words.extend(t.rsplit('/').next().map(str::to_lowercase));
         }
     }
-    let has = |n: &str| words.iter().any(|w| w == n || w.starts_with(&format!("{n}.")) || w.starts_with(&format!("{n}-")));
+    let has = |n: &str| {
+        words
+            .iter()
+            .any(|w| w == n || w.starts_with(&format!("{n}.")) || w.starts_with(&format!("{n}-")))
+    };
     let any = |names: &[&str]| names.iter().any(|n| has(n));
     if has("geth") {
         return Some(("geth", Layer::Execution));
     }
-    if any(&["nethermind", "nethermind.runner"]) || words.iter().any(|w| w.starts_with("nethermind")) {
+    if any(&["nethermind", "nethermind.runner"])
+        || words.iter().any(|w| w.starts_with("nethermind"))
+    {
         return Some(("nethermind", Layer::Execution));
     }
     if has("besu") || tokens.iter().any(|t| t.contains("org.hyperledger.besu")) {
@@ -109,7 +123,16 @@ fn identify(comm: &str, tokens: &[&str]) -> Option<(&'static str, Layer)> {
         return Some(("reth", Layer::Execution));
     }
     if has("lighthouse") {
-        let sub = tokens.iter().find(|t| !t.starts_with('-') && !t.contains('/')).copied().unwrap_or("");
+        let after = tokens
+            .iter()
+            .position(|t| t.rsplit('/').next() == Some("lighthouse"))
+            .map_or(0, |i| i + 1);
+        let sub = tokens
+            .iter()
+            .skip(after)
+            .find(|t| !t.starts_with('-'))
+            .copied()
+            .unwrap_or("");
         let layer = if matches!(sub, "vc" | "validator_client" | "validator-client") {
             Layer::Validator
         } else {
@@ -124,8 +147,15 @@ fn identify(comm: &str, tokens: &[&str]) -> Option<(&'static str, Layer)> {
         return Some(("prysm", Layer::Validator));
     }
     if has("teku") || tokens.iter().any(|t| t.contains("tech.pegasys.teku")) {
-        let validator = tokens.iter().any(|t| *t == "validator-client");
-        return Some(("teku", if validator { Layer::Validator } else { Layer::Consensus }));
+        let validator = tokens.contains(&"validator-client");
+        return Some((
+            "teku",
+            if validator {
+                Layer::Validator
+            } else {
+                Layer::Consensus
+            },
+        ));
     }
     if any(&["nimbus_beacon_node", "nimbus-beacon-node"]) {
         return Some(("nimbus", Layer::Consensus));
@@ -134,8 +164,15 @@ fn identify(comm: &str, tokens: &[&str]) -> Option<(&'static str, Layer)> {
         return Some(("nimbus", Layer::Validator));
     }
     if has("lodestar") {
-        let validator = tokens.iter().any(|t| *t == "validator");
-        return Some(("lodestar", if validator { Layer::Validator } else { Layer::Consensus }));
+        let validator = tokens.contains(&"validator");
+        return Some((
+            "lodestar",
+            if validator {
+                Layer::Validator
+            } else {
+                Layer::Consensus
+            },
+        ));
     }
     None
 }
@@ -154,7 +191,15 @@ pub fn parse_ps(text: &str) -> Vec<NodeClient> {
                 .filter(|p| !is_secret_path(p));
             let api_port = flag_value(&tokens, &PORT_FLAGS).and_then(|v| v.parse().ok());
             let (network, network_name) = classify_network(&tokens);
-            Some(NodeClient { name, layer, pid, data_dir, api_port, network, network_name })
+            Some(NodeClient {
+                name,
+                layer,
+                pid,
+                data_dir,
+                api_port,
+                network,
+                network_name,
+            })
         })
         .collect()
 }
@@ -182,7 +227,10 @@ mod tests {
         assert_eq!((by(1201).name, by(1201).layer), ("geth", Layer::Execution));
         assert_eq!(by(1201).network, NetworkClass::Testnet);
         assert_eq!(by(1201).api_port, Some(8546));
-        assert_eq!(by(1201).data_dir.as_deref(), Some(std::path::Path::new("/data/geth")));
+        assert_eq!(
+            by(1201).data_dir.as_deref(),
+            Some(std::path::Path::new("/data/geth"))
+        );
         assert_eq!(by(1202).layer, Layer::Consensus);
         assert_eq!(by(1202).api_port, Some(5053));
         assert_eq!(by(1203).layer, Layer::Validator);
@@ -202,7 +250,14 @@ mod tests {
     fn secrets_never_survive_parsing() {
         let found = parse_ps(PS);
         let dump = format!("{found:?}");
-        for needle in ["hunter2", "jwt", "wallet", "validators", "pw.txt", "password"] {
+        for needle in [
+            "hunter2",
+            "jwt",
+            "wallet",
+            "validators",
+            "pw.txt",
+            "password",
+        ] {
             assert!(!dump.contains(needle), "{needle} leaked: {dump}");
         }
     }

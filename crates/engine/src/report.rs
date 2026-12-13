@@ -190,31 +190,38 @@ fn render_plan_with_sources(
 
 fn categories(profile: &crate::Profile, scan: &HostScan, items: &[Recommendation]) -> String {
     let mut groups: [Vec<String>; 4] = Default::default();
-    let mut classify =
-        |key: &str, current: Option<&str>, target: &str, supported: bool, details: [&str; 3]| {
-            let (group, reason) = if !scan.supported_platform || current.is_none() || !supported {
-                (2, "The interface or the needed value is unavailable")
-            } else if current == Some(target) && !scan.conflicts.tuned {
-                (1, "The value is already set")
-            } else if let Some(reason) = scan.conflicts.reason(key) {
-                (3, reason)
-            } else if items.iter().any(|r| r.key == key) {
-                (0, "Conditions are met")
-            } else {
-                (
-                    3,
-                    "No grounds for a change. Check the load and the application's queue limit",
-                )
-            };
-            let mut line = format!("  • {key} ({target}) — {reason}");
-            let [source, support, avoid] = details;
-            if !source.is_empty() {
-                line.push_str(&format!(
+    let mut classify = |key: &str,
+                        current: Option<&str>,
+                        target: &str,
+                        supported: bool,
+                        details: [&str; 3],
+                        unmet: &[String]| {
+        let unmet_reason = format!("Required evidence is missing: {}", unmet.join(", "));
+        let (group, reason) = if !unmet.is_empty() {
+            (3, unmet_reason.as_str())
+        } else if !scan.supported_platform || current.is_none() || !supported {
+            (2, "The interface or the needed value is unavailable")
+        } else if current == Some(target) && !scan.conflicts.tuned {
+            (1, "The value is already set")
+        } else if let Some(reason) = scan.conflicts.reason(key) {
+            (3, reason)
+        } else if items.iter().any(|r| r.key == key) {
+            (0, "Conditions are met")
+        } else {
+            (
+                3,
+                "No grounds for a change. Check the load and the application's queue limit",
+            )
+        };
+        let mut line = format!("  • {key} ({target}) — {reason}");
+        let [source, support, avoid] = details;
+        if !source.is_empty() {
+            line.push_str(&format!(
                 "\n    Conditions: {support}\n    Do not apply when: {avoid}\n    Source: {source}"
             ));
-            }
-            groups[group].push(line);
-        };
+        }
+        groups[group].push(line);
+    };
     for rule in &profile.rules {
         let current = scan.sysctls.get(&rule.key).map(String::as_str);
         classify(
@@ -223,6 +230,7 @@ fn categories(profile: &crate::Profile, scan: &HostScan, items: &[Recommendation
             &rule.value,
             current.is_some_and(|v| v.parse::<u32>().is_ok()),
             [&rule.source, &rule.support, &rule.avoid_when],
+            &scan.unmet_evidence(&rule.requires),
         );
     }
     for check in &profile.checks {
@@ -231,10 +239,12 @@ fn categories(profile: &crate::Profile, scan: &HostScan, items: &[Recommendation
             check.support.as_str(),
             check.avoid_when.as_str(),
         ];
+        let unmet = scan.unmet_evidence(&check.requires);
+        let nvme_only = check.requires.iter().any(|r| r == "nvme");
         match check.interface.as_str() {
             "cpu-governor" => {
                 if scan.cpu_governors.is_empty() {
-                    classify("cpu-governor", None, &check.target, false, details);
+                    classify("cpu-governor", None, &check.target, false, details, &unmet);
                 }
                 for (cpu, current) in &scan.cpu_governors {
                     let supported = scan
@@ -247,14 +257,18 @@ fn categories(profile: &crate::Profile, scan: &HostScan, items: &[Recommendation
                         &check.target,
                         supported,
                         details,
+                        &unmet,
                     );
                 }
             }
             "io-scheduler" => {
                 if scan.io_scheduler_options.is_empty() {
-                    classify("io-scheduler", None, "auto", false, details);
+                    classify("io-scheduler", None, "auto", false, details, &unmet);
                 }
                 for (dev, opts) in &scan.io_scheduler_options {
+                    if nvme_only && !dev.starts_with("nvme") {
+                        continue;
+                    }
                     let target = match scan.disk_rotational.get(dev) {
                         Some(true) => "mq-deadline",
                         Some(false) => "none",
@@ -266,6 +280,7 @@ fn categories(profile: &crate::Profile, scan: &HostScan, items: &[Recommendation
                         target,
                         opts.iter().any(|v| v == target),
                         details,
+                        &unmet,
                     );
                 }
             }

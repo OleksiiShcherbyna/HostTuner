@@ -109,6 +109,7 @@ pub fn glossary_for(text: &str) -> String {
 pub fn canonical_profile(name: &str) -> &str {
     match name {
         "file-server" | "files" => "files",
+        "blockchain" | "ethereum" => "ethereum-node",
         other => other,
     }
 }
@@ -126,6 +127,8 @@ pub struct Settings {
     pub options: bench::Options,
     /// Tests do not need root; real runs always set this to true.
     pub require_root: bool,
+    /// Declared network. Testnet is the default; mainnet needs an extra typed confirmation.
+    pub mainnet: bool,
 }
 
 fn ask(input: &mut dyn BufRead) -> anyhow::Result<String> {
@@ -143,6 +146,40 @@ fn is_root() -> bool {
     {
         false
     }
+}
+
+pub fn is_node_profile(id: &str) -> bool {
+    matches!(id, "validator-base" | "ethereum-node")
+}
+
+/// Safety gate for node hosts. Testnet by default; mainnet needs a strong warning and a typed phrase.
+fn node_gate(
+    node: &crate::node::NodeScan,
+    mainnet: bool,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    use crate::node::detect::NetworkClass;
+    let looks_like_mainnet = node
+        .clients
+        .iter()
+        .any(|c| c.network != NetworkClass::Testnet);
+    if !mainnet {
+        anyhow::ensure!(
+            !looks_like_mainnet,
+            "A detected client is on mainnet or its network is not stated, but you declared testnet. Nothing was changed. Re-run with --network mainnet if this is really mainnet"
+        );
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "\nWARNING: MAINNET. This host may hold real funds and a live validator. A bad change can cause missed duties, penalties or slashing. Tunewright never starts, stops or restarts clients and never reads keys, but the changes it applies still affect a live node. Test on a testnet first.\nTo continue, type MAINNET:"
+    )?;
+    anyhow::ensure!(
+        ask(input)? == "MAINNET",
+        "Mainnet was not confirmed. Nothing was changed"
+    );
+    Ok(())
 }
 
 fn needs_ssh_check(plan: &[Recommendation]) -> bool {
@@ -188,6 +225,16 @@ pub fn run(
             "Diagnostics-only mode: no changes will be made. The check above is the whole result."
         )?;
         return Ok(());
+    }
+    if is_node_profile(&profile.id) {
+        let node = crate::node::scan_node();
+        write!(
+            out,
+            "\n{}{}",
+            crate::node::render(&node, settings.mainnet),
+            crate::node::live_report(&node)
+        )?;
+        node_gate(&node, settings.mainnet, input, out)?;
     }
     // 3. Measure before
     writeln!(out, "\n{}", progress(2))?;
@@ -386,6 +433,7 @@ mod tests {
             root: dir.path().into(),
             options: bench::Options::default(),
             require_root: false,
+            mainnet: false,
         };
         let mut out = Vec::new();
         let result = run("low-latency", &settings, &mut "no\n".as_bytes(), &mut out);
@@ -403,6 +451,7 @@ mod tests {
             root: "/nonexistent".into(),
             options: bench::Options::default(),
             require_root: true,
+            mainnet: false,
         };
         let mut out = Vec::new();
         assert!(run("web", &settings, &mut "".as_bytes(), &mut out).is_err());

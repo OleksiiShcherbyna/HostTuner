@@ -390,7 +390,11 @@ fn metric_verdicts(
         if let (Some(a), Some(b)) = (old.and_then(|t| t.stats.as_ref()), current.stats.as_ref()) {
             verdicts.insert(
                 current.tool.clone(),
-                result(a.median, b.median, current.tool == "cyclictest"),
+                if confirmed {
+                    judge_tool(&current.tool, a.median, b.median)
+                } else {
+                    "unconfirmed"
+                },
             );
             if let (Some(a95), Some(b95), Some(a99), Some(b99)) = (
                 a.median_p95_us,
@@ -539,7 +543,7 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
         }
         if let (Some(a), Some(b)) = (prior, new.stats.as_ref()) {
             let verdict = if failed_tools.is_empty() {
-                judge(a.median, b.median, new.tool == "cyclictest")
+                judge_tool(&new.tool, a.median, b.median)
             } else {
                 "unconfirmed"
             };
@@ -562,6 +566,19 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
         }
     }
     output
+}
+
+/// Tools whose smaller numbers are better (latency and lag).
+pub(crate) fn lower_is_better(tool: &str) -> bool {
+    matches!(tool, "cyclictest" | "node RPC latency" | "node sync lag")
+}
+
+/// Like `judge`, but a sync lag of exactly zero (fully caught up) is a valid baseline.
+fn judge_tool(tool: &str, old: f64, new: f64) -> &'static str {
+    if tool == "node sync lag" && old == 0.0 {
+        return if new <= 0.0 { "no difference" } else { "worse" };
+    }
+    judge(old, new, lower_is_better(tool))
 }
 
 fn judge(old: f64, new: f64, lower: bool) -> &'static str {
@@ -798,6 +815,14 @@ mod tests {
         assert_eq!(judge(100., 110., false), "better");
         assert_eq!(judge(100., 103., true), "no difference");
         assert_eq!(judge(0., 50., true), "unconfirmed");
+    }
+    #[test]
+    fn zero_sync_lag_is_a_valid_baseline_but_zero_throughput_is_not() {
+        assert_eq!(judge_tool("node sync lag", 0., 0.), "no difference");
+        assert_eq!(judge_tool("node sync lag", 0., 5.), "worse");
+        assert_eq!(judge_tool("node sync lag", 10., 5.), "better");
+        assert_eq!(judge_tool("sysbench CPU", 0., 5.), "unconfirmed");
+        assert!(lower_is_better("node RPC latency") && !lower_is_better("fio write"));
     }
     #[test]
     fn changed_target_invalidates_comparison() {

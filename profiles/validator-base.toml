@@ -1,0 +1,19 @@
+version = 2
+id = "validator-base"
+title = "Validator and node base"
+sources = [
+  "https://docs.kernel.org/admin-guide/sysctl/vm.html — vm.swappiness",
+  "https://docs.kernel.org/admin-guide/pm/cpufreq.html — CPU governors",
+  "https://docs.kernel.org/block/switching-sched.html — I/O schedulers",
+  "https://docs.kernel.org/networking/ip-sysctl.html — listen backlog",
+]
+rules = [
+  { id = "low-latency.swappiness", source = "https://docs.kernel.org/admin-guide/sysctl/vm.html", support = "Swap is in use and pages were swapped in during the sample", avoid_when = "No swap is in use, or the host is short of RAM", key = "vm.swappiness", value = "10", requires = ["swap-pressure"], summary = "Make the kernel less willing to swap out memory that a node client is using.", expected_effect = "Fewer swap-ins for client processes; the effect depends on load and RAM size.", risk = "Under memory pressure processes may be killed sooner; watch free memory.", reboot_required = false },
+  { id = "web.listen-backlog", source = "https://docs.kernel.org/networking/ip-sysctl.html", support = "New listen-queue overflows were seen and a known process has a full queue at the kernel limit", avoid_when = "The application limits its own backlog below the system limit", key = "net.core.somaxconn", value = "4096", requires_listen_overflow = true, summary = "Raise the limit of the queue of pending network connections.", expected_effect = "May reduce dropped connections from peers during bursts.", risk = "Uses more memory for queues; the client's own backlog setting must also allow it.", reboot_required = false, service_restart = "the node service, to reopen its listening socket (restart it yourself)" },
+]
+checks = [
+  { id = "cpu-governor", area = "CPU", interface = "cpu-governor", target = "performance", requires = ["bare-metal"], source = "https://docs.kernel.org/admin-guide/pm/cpufreq.html", support = "Bare metal, and the driver offers the governor", avoid_when = "Power or cooling is limited; never on a VPS", summary = "Temporarily select the performance governor so the CPU does not slow down between attestations.", expected_effect = "Steadier response time under changing load.", risk = "Higher power use and heat. Lasts until reboot.", vm_note = "A virtual machine cannot confirm real CPU frequency or latency; this is skipped there." },
+  { id = "io-scheduler", area = "Disks", interface = "io-scheduler", target = "auto", requires = ["nvme"], source = "https://docs.kernel.org/block/switching-sched.html", support = "The device is NVMe and the scheduler is available", avoid_when = "The device sits behind a controller that manages its own queues", summary = "Use the none scheduler on NVMe devices, which have their own deep queues.", expected_effect = "Possibly lower I/O wait on the chain database disk.", risk = "The best scheduler depends on the workload. Lasts until reboot.", vm_note = "A virtual disk does not show real NVMe behaviour." },
+  { id = "irq", area = "Interrupts", interface = "irq", target = "observe", summary = "Read IRQ counters and check whether irqbalance is present.", risk = "Pinning IRQs without measurements can make latency worse.", vm_note = "Virtual IRQs do not describe physical devices; affinity is never changed automatically." },
+  { id = "hugepages", area = "Huge pages", interface = "hugepages", target = "observe", summary = "Show huge page support and the current reservation.", risk = "Reserving memory can leave other processes without RAM.", vm_note = "Never changed automatically." },
+]

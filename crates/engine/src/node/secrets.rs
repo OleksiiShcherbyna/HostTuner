@@ -68,7 +68,11 @@ mod tests {
 
     #[test]
     fn ordinary_paths_are_not_secret() {
-        for p in ["/proc/meminfo", "/sys/block/nvme0n1/queue/rotational", "/data/geth/chaindata"] {
+        for p in [
+            "/proc/meminfo",
+            "/sys/block/nvme0n1/queue/rotational",
+            "/data/geth/chaindata",
+        ] {
             assert!(!is_secret_path(Path::new(p)), "{p}");
         }
     }

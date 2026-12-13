@@ -56,7 +56,7 @@ pub fn baseline_data(before: &Measurement) -> ChartData {
             data.rows.push(ChartRow {
                 name: tool.tool.clone(),
                 unit: stats.unit.clone(),
-                lower_is_better: tool.tool == "cyclictest",
+                lower_is_better: super::lower_is_better(&tool.tool),
                 before_median: stats.median,
                 after_median: None,
                 before_runs: tool_runs(tool, None),
@@ -108,7 +108,7 @@ pub fn chart_data(before: &Measurement, after: &Measurement) -> ChartData {
         let Some(old_stats) = prior.stats.as_ref() else {
             continue;
         };
-        let lower = current.tool == "cyclictest";
+        let lower = super::lower_is_better(&current.tool);
         data.rows.push(ChartRow {
             name: current.tool.clone(),
             unit: new_stats.unit.clone(),

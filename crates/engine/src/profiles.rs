@@ -6,6 +6,9 @@ pub struct Profile {
     pub version: u32,
     pub id: String,
     pub title: String,
+    /// Built-in profile whose rules and checks come first. Only built-ins can be extended.
+    #[serde(default)]
+    pub extends: Option<String>,
     #[serde(default)]
     pub sources: Vec<String>,
     #[serde(default)]
@@ -34,6 +37,9 @@ pub struct ProfileCheck {
     pub expected_effect: String,
     #[serde(default)]
     pub reboot_required: bool,
+    /// Evidence names that must all hold on this host. See `HostScan::evidence`.
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +62,9 @@ pub struct Rule {
     pub service_restart: Option<String>,
     #[serde(default)]
     pub requires_listen_overflow: bool,
+    /// Evidence names that must all hold on this host. See `HostScan::evidence`.
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 pub fn builtin(id: &str) -> anyhow::Result<Profile> {
     let raw = match id {
@@ -64,6 +73,8 @@ pub fn builtin(id: &str) -> anyhow::Result<Profile> {
         "blockchain" => include_str!("../../../profiles/blockchain.toml"),
         "low-latency" => include_str!("../../../profiles/low-latency.toml"),
         "files" => include_str!("../../../profiles/files.toml"),
+        "validator-base" => include_str!("../../../profiles/validator-base.toml"),
+        "ethereum-node" => include_str!("../../../profiles/ethereum-node.toml"),
         "unknown" | "common" => include_str!("../../../profiles/common.toml"),
         _ => anyhow::bail!("Unknown profile: {id}"),
     };
@@ -95,11 +106,39 @@ pub fn load(id: &str, directories: &[std::path::PathBuf]) -> anyhow::Result<Prof
 }
 
 fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
-    let p: Profile = toml::from_str(raw)?;
+    let mut p: Profile = toml::from_str(raw)?;
+    if let Some(base) = p.extends.clone() {
+        anyhow::ensure!(base != p.id, "A profile cannot extend itself");
+        let base = builtin(&base)?;
+        anyhow::ensure!(
+            base.extends.is_none(),
+            "Profiles can be extended only one level deep"
+        );
+        let mut rules = base.rules;
+        rules.append(&mut p.rules);
+        p.rules = rules;
+        let mut checks = base.checks;
+        checks.append(&mut p.checks);
+        p.checks = checks;
+        let mut sources = base.sources;
+        sources.append(&mut p.sources);
+        p.sources = sources;
+    }
     if !matches!(p.version, 1 | 2) {
         anyhow::bail!("Unsupported profile version");
     }
     let mut ids = std::collections::HashSet::new();
+    for name in p
+        .rules
+        .iter()
+        .flat_map(|r| &r.requires)
+        .chain(p.checks.iter().flat_map(|c| &c.requires))
+    {
+        anyhow::ensure!(
+            crate::scan::KNOWN_EVIDENCE.contains(&name.as_str()),
+            "Unknown evidence requirement: {name}"
+        );
+    }
     for r in &p.rules {
         anyhow::ensure!(ids.insert(&r.id), "Duplicate setting {}", r.id);
         if p.version == 2 {
@@ -192,6 +231,8 @@ mod tests {
             "blockchain",
             "low-latency",
             "files",
+            "validator-base",
+            "ethereum-node",
         ] {
             builtin(id).unwrap();
         }

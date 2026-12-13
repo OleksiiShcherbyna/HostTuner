@@ -20,16 +20,27 @@ fn http(port: u16, request: &str) -> Result<String> {
     stream.set_write_timeout(Some(TIMEOUT))?;
     stream.write_all(request.as_bytes())?;
     let mut raw = Vec::new();
-    stream.take(MAX_BODY as u64).read_to_end(&mut raw).context("read local API reply")?;
+    stream
+        .take(MAX_BODY as u64)
+        .read_to_end(&mut raw)
+        .context("read local API reply")?;
     let text = String::from_utf8_lossy(&raw).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").context("malformed HTTP reply")?;
-    ensure!(head.starts_with("HTTP/1.") && head.contains(" 200"), "local API did not answer 200");
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .context("malformed HTTP reply")?;
+    ensure!(
+        head.starts_with("HTTP/1.") && head.contains(" 200"),
+        "local API did not answer 200"
+    );
     Ok(body.to_owned())
 }
 
 /// JSON-RPC over HTTP to the execution client.
 pub fn json_rpc(port: u16, method: &str) -> Result<Value> {
-    ensure!(JSON_RPC_ALLOWED.contains(&method), "method {method} is not allowed");
+    ensure!(
+        JSON_RPC_ALLOWED.contains(&method),
+        "method {method} is not allowed"
+    );
     let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":[]}).to_string();
     let request = format!(
         "POST / HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
@@ -39,13 +50,17 @@ pub fn json_rpc(port: u16, method: &str) -> Result<Value> {
     if let Some(error) = value.get("error") {
         bail!("RPC error: {error}");
     }
-    value.get("result").cloned().context("RPC reply has no result")
+    value
+        .get("result")
+        .cloned()
+        .context("RPC reply has no result")
 }
 
 /// GET against the consensus client's beacon API.
 pub fn beacon_get(port: u16, path: &str) -> Result<Value> {
     ensure!(BEACON_ALLOWED.contains(&path), "path {path} is not allowed");
-    let request = format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nAccept: application/json\r\n\r\n");
+    let request =
+        format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nAccept: application/json\r\n\r\n");
     Ok(serde_json::from_str(&http(port, &request)?)?)
 }
 
@@ -64,7 +79,9 @@ pub struct ExecutionState {
 impl ExecutionState {
     /// Blocks behind the highest block the node knows about. `None` if not syncing or unknown.
     pub fn lag_blocks(&self) -> Option<u64> {
-        self.highest_block.zip(self.current_block).map(|(h, c)| h.saturating_sub(c))
+        self.highest_block
+            .zip(self.current_block)
+            .map(|(h, c)| h.saturating_sub(c))
     }
 }
 
@@ -79,9 +96,22 @@ pub fn execution_state(port: u16) -> Result<ExecutionState> {
         ),
         _ => bail!("unexpected eth_syncing reply"),
     };
-    let current = current.or_else(|| json_rpc(port, "eth_blockNumber").ok().as_ref().and_then(parse_hex));
-    let peers = json_rpc(port, "net_peerCount").ok().as_ref().and_then(parse_hex);
-    Ok(ExecutionState { syncing, current_block: current, highest_block: highest, peers })
+    let current = current.or_else(|| {
+        json_rpc(port, "eth_blockNumber")
+            .ok()
+            .as_ref()
+            .and_then(parse_hex)
+    });
+    let peers = json_rpc(port, "net_peerCount")
+        .ok()
+        .as_ref()
+        .and_then(parse_hex);
+    Ok(ExecutionState {
+        syncing,
+        current_block: current,
+        highest_block: highest,
+        peers,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,9 +135,16 @@ pub fn consensus_state(port: u16) -> Result<ConsensusState> {
     let data = sync.get("data").context("beacon reply has no data")?;
     let peers = beacon_get(port, "/eth/v1/node/peer_count")
         .ok()
-        .and_then(|v| v.get("data").and_then(|d| d.get("connected")).and_then(number));
+        .and_then(|v| {
+            v.get("data")
+                .and_then(|d| d.get("connected"))
+                .and_then(number)
+        });
     Ok(ConsensusState {
-        syncing: data.get("is_syncing").and_then(Value::as_bool).unwrap_or(false),
+        syncing: data
+            .get("is_syncing")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         sync_distance: data.get("sync_distance").and_then(number),
         head_slot: data.get("head_slot").and_then(number),
         peers,
@@ -166,7 +203,10 @@ mod tests {
                 let body = String::from_utf8(body).unwrap();
                 let payload = reply(&format!("{first}{body}"));
                 let mut stream = stream;
-                let _ = write!(stream, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{payload}");
+                let _ = write!(
+                    stream,
+                    "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{payload}"
+                );
             }
         });
         port
@@ -195,7 +235,11 @@ mod tests {
     #[test]
     fn synced_execution_node_reports_no_lag() {
         let port = serve(|r| {
-            let result = if r.contains("eth_syncing") { "false" } else { r#""0x10""# };
+            let result = if r.contains("eth_syncing") {
+                "false"
+            } else {
+                r#""0x10""#
+            };
             format!(r#"{{"jsonrpc":"2.0","id":1,"result":{result}}}"#)
         });
         let state = execution_state(port).unwrap();

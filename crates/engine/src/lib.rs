@@ -5,6 +5,7 @@ pub mod chart_view;
 pub mod conflicts;
 pub mod kernel_builder;
 pub mod network_guard;
+pub mod node;
 pub mod profiles;
 pub mod report;
 pub mod rollback;
@@ -29,6 +30,9 @@ fn candidates(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
     }
     let mut plan = Vec::new();
     for rule in &profile.rules {
+        if !scan.unmet_evidence(&rule.requires).is_empty() {
+            continue;
+        }
         let Some(observed) = scan.sysctls.get(&rule.key) else {
             continue;
         };
@@ -77,6 +81,10 @@ fn candidates(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
         }
     }
     for check in &profile.checks {
+        if !scan.unmet_evidence(&check.requires).is_empty() {
+            continue;
+        }
+        let nvme_only = check.requires.iter().any(|r| r == "nvme");
         match check.interface.as_str() {
             "cpu-governor" => {
                 for (cpu, current) in &scan.cpu_governors {
@@ -98,6 +106,9 @@ fn candidates(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
             }
             "io-scheduler" => {
                 for (device, options) in &scan.io_scheduler_options {
+                    if nvme_only && !device.starts_with("nvme") {
+                        continue;
+                    }
                     let Some(rotational) = scan.disk_rotational.get(device) else {
                         continue;
                     };
@@ -237,5 +248,79 @@ mod tests {
         assert!(plan.iter().any(|r| r.key == "cpu:cpu0"));
         assert!(plan.iter().any(|r| r.key == "block:vda"));
         assert!(!plan.iter().any(|r| r.key.contains("irq")));
+    }
+
+    fn node_host() -> HostScan {
+        let mut scan = HostScan {
+            supported_platform: true,
+            ..HostScan::default()
+        };
+        scan.sysctls.insert("vm.swappiness".into(), "60".into());
+        scan.cpu_governors.insert("cpu0".into(), "powersave".into());
+        scan.cpu_governor_options.insert(
+            "cpu0".into(),
+            vec!["powersave".into(), "performance".into()],
+        );
+        for dev in ["nvme0n1", "sda"] {
+            scan.io_schedulers.insert(dev.into(), "mq-deadline".into());
+            scan.io_scheduler_options
+                .insert(dev.into(), vec!["none".into(), "mq-deadline".into()]);
+            scan.disk_rotational.insert(dev.into(), dev == "sda");
+        }
+        scan
+    }
+
+    #[test]
+    fn validator_base_applies_nothing_without_evidence() {
+        let profile = profiles::builtin("validator-base").unwrap();
+        let mut scan = node_host();
+        scan.virtualization = Some("kvm".into());
+        let plan = build_plan(&profile, &scan);
+        assert!(
+            !plan.iter().any(|r| r.key == "vm.swappiness"),
+            "no swap pressure"
+        );
+        assert!(
+            !plan.iter().any(|r| r.key.starts_with("cpu:")),
+            "virtual host"
+        );
+        let preview = report::render_profile(&profile, &scan, &plan);
+        assert!(preview.contains("Required evidence is missing: swap-pressure"));
+        assert!(preview.contains("Required evidence is missing: bare-metal"));
+    }
+
+    #[test]
+    fn validator_base_uses_evidence_when_it_exists() {
+        let profile = profiles::builtin("validator-base").unwrap();
+        let mut scan = node_host();
+        scan.swap_total_kib = Some(1000);
+        scan.swap_free_kib = Some(400);
+        scan.pswpin_delta = Some(12);
+        let plan = build_plan(&profile, &scan);
+        assert!(plan.iter().any(|r| r.key == "vm.swappiness"));
+        assert!(
+            plan.iter().any(|r| r.key == "cpu:cpu0"),
+            "bare metal governor"
+        );
+        assert!(plan.iter().any(|r| r.key == "block:nvme0n1"));
+        assert!(
+            !plan.iter().any(|r| r.key == "block:sda"),
+            "only NVMe devices are touched by this profile"
+        );
+        scan.pswpin_delta = Some(0);
+        assert!(
+            !build_plan(&profile, &scan)
+                .iter()
+                .any(|r| r.key == "vm.swappiness")
+        );
+    }
+
+    #[test]
+    fn ethereum_node_extends_validator_base_and_unknown_evidence_fails_closed() {
+        let base = profiles::builtin("validator-base").unwrap();
+        let node = profiles::builtin("ethereum-node").unwrap();
+        assert_eq!(node.rules.len(), base.rules.len());
+        assert_eq!(node.checks.len(), base.checks.len());
+        assert!(!HostScan::default().evidence("made-up"));
     }
 }

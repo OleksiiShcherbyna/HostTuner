@@ -13,6 +13,12 @@ pub struct Options {
     pub fio_scratch: bool,
     pub pgbench_db: Option<String>,
     pub wrk_url: Option<String>,
+    /// Local execution-client JSON-RPC port (loopback only).
+    pub node_rpc_port: Option<u16>,
+    /// Local consensus-client beacon API port (loopback only).
+    pub node_beacon_port: Option<u16>,
+    /// Directory on the node's data mount for a temporary write test. Never the data directory.
+    pub node_scratch_dir: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,7 +108,10 @@ impl Options {
                 || !(self.fio_scratch
                     || self.iperf_peer.is_some()
                     || self.pgbench_db.is_some()
-                    || self.wrk_url.is_some()),
+                    || self.wrk_url.is_some()
+                    || self.node_rpc_port.is_some()
+                    || self.node_beacon_port.is_some()
+                    || self.node_scratch_dir.is_some()),
             "The --cpu-only mode cannot be combined with other loads"
         );
         let mut msg = String::from(
@@ -152,6 +161,28 @@ impl Options {
                 "An HTTP(S) URL without credentials, query parameters or fragments is required"
             );
             msg.push_str(&format!(" wrk: GET {url}, one connection, 5 × 2 seconds. Use only an approved test page without side effects."));
+        }
+        if let Some(port) = self.node_rpc_port {
+            ensure!(port > 0, "Invalid node RPC port");
+            msg.push_str(&format!(
+                " Node RPC: 5 × 40 read-only eth_blockNumber calls to 127.0.0.1:{port}, plus 5 sync-lag samples one second apart."
+            ));
+        }
+        if let Some(port) = self.node_beacon_port {
+            ensure!(port > 0, "Invalid beacon API port");
+            msg.push_str(&format!(
+                " Beacon API: 5 read-only sync-status samples from 127.0.0.1:{port}, one second apart."
+            ));
+        }
+        if let Some(dir) = &self.node_scratch_dir {
+            ensure!(
+                dir.is_absolute() && !crate::node::secrets::is_secret_path(dir),
+                "The scratch directory must be an absolute path that does not look like key storage"
+            );
+            msg.push_str(&format!(
+                " fio write test: five temporary 16 MiB files with fsync, one at a time, in a temporary directory under {} (removed afterwards). The data directory itself is never written to.",
+                dir.display()
+            ));
         }
         Ok(msg)
     }
@@ -243,7 +274,180 @@ pub(super) fn collect(options: &Options) -> Vec<ToolSample> {
     if let Some(url) = &options.wrk_url {
         add("wrk", "wrk", url, "requests/s", true, &|p| wrk(p, url));
     }
+    node_samples(options, &mut out);
     out
+}
+
+fn sample_from_runs(
+    name: &str,
+    target: &str,
+    unit: &str,
+    runs: Vec<Reading>,
+    errors: Vec<String>,
+) -> ToolSample {
+    let mut sample = ToolSample {
+        tool: name.into(),
+        target: target.into(),
+        runs,
+        errors,
+        ..Default::default()
+    };
+    if sample.errors.is_empty() {
+        sample.stats = Stats::from_readings(&sample.runs, unit);
+    }
+    sample.result = match &sample.stats {
+        Some(s) => s.summary(),
+        None => format!(
+            "error, completed {}/{} — {}",
+            sample.runs.len(),
+            RUNS,
+            sample.errors.join(", ")
+        ),
+    };
+    sample
+}
+
+/// Node metrics: RPC round-trip latency, sync lag and write latency on the data mount.
+fn node_samples(options: &Options, out: &mut Vec<ToolSample>) {
+    use crate::node::rpc;
+    if let Some(port) = options.node_rpc_port {
+        let (mut runs, mut errors) = (Vec::new(), Vec::new());
+        for n in 1..=RUNS {
+            match rpc::latency_series(port, 40) {
+                Ok(v) => match (
+                    rpc::percentile(&v, 50.0),
+                    rpc::percentile(&v, 95.0),
+                    rpc::percentile(&v, 99.0),
+                ) {
+                    (Some(a), Some(b), Some(c)) => runs.push(Reading::tails(a, b, c)),
+                    _ => errors.push(format!("run {n}: invalid metric")),
+                },
+                Err(e) => errors.push(format!("run {n}: {e:#}")),
+            }
+        }
+        let target = format!("127.0.0.1:{port}");
+        out.push(sample_from_runs(
+            "node RPC latency",
+            &target,
+            "µs (p50)",
+            runs,
+            errors,
+        ));
+        let (mut runs, mut errors) = (Vec::new(), Vec::new());
+        for n in 1..=RUNS {
+            match rpc::execution_state(port) {
+                Ok(state) => runs.push(Reading::new(state.lag_blocks().unwrap_or(0) as f64)),
+                Err(e) => errors.push(format!("run {n}: {e:#}")),
+            }
+            if n < RUNS {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+        out.push(sample_from_runs(
+            "node sync lag",
+            &format!("execution {target}"),
+            "blocks behind",
+            runs,
+            errors,
+        ));
+    }
+    if let Some(port) = options.node_beacon_port {
+        let (mut runs, mut errors) = (Vec::new(), Vec::new());
+        for n in 1..=RUNS {
+            match rpc::consensus_state(port) {
+                Ok(state) => match state.sync_distance {
+                    Some(d) => runs.push(Reading::new(d as f64)),
+                    None => errors.push(format!("run {n}: no sync distance")),
+                },
+                Err(e) => errors.push(format!("run {n}: {e:#}")),
+            }
+            if n < RUNS {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+        out.push(sample_from_runs(
+            "node sync lag",
+            &format!("beacon 127.0.0.1:{port}"),
+            "slots behind",
+            runs,
+            errors,
+        ));
+    }
+    if let Some(dir) = &options.node_scratch_dir {
+        let mut sample = ToolSample {
+            tool: "fio write".into(),
+            target: dir.display().to_string(),
+            ..Default::default()
+        };
+        match find_executable("fio") {
+            None => {
+                sample.result = "error: fio is missing".into();
+                sample.errors.push(sample.result.clone());
+            }
+            Some(exe) => {
+                for n in 1..=RUNS {
+                    match fio_write(&exe, dir) {
+                        Ok(r) if r.valid() => sample.runs.push(r),
+                        Ok(_) => sample.errors.push(format!("run {n}: invalid metric")),
+                        Err(e) => sample.errors.push(format!("run {n}: {e:#}")),
+                    }
+                }
+                sample = sample_from_runs(
+                    "fio write",
+                    &sample.target,
+                    "MiB/s",
+                    sample.runs,
+                    sample.errors,
+                );
+            }
+        }
+        out.push(sample);
+    }
+}
+
+/// Writes only inside a fresh temporary directory under `dir`, after a free-space check.
+fn fio_write(path: &Path, dir: &Path) -> Result<Reading> {
+    ensure!(dir.is_dir(), "scratch directory does not exist");
+    let (total, free) = crate::node::free_space(dir).context("could not read free space")?;
+    ensure!(
+        total > 0 && free >= 2 << 30 && free * 5 >= total,
+        "not enough free space for a safe write test (needs 2 GiB and 20% free)"
+    );
+    let scratch = tempfile::Builder::new()
+        .prefix(".tw-scratch-")
+        .tempdir_in(dir)?;
+    let file = scratch.path().join("write-test");
+    let name = file.to_str().context("invalid path")?;
+    let text = execute(
+        path,
+        &[
+            "--name=tw-write",
+            "--rw=write",
+            "--bs=4k",
+            "--ioengine=sync",
+            "--direct=1",
+            "--fsync=1",
+            "--runtime=3",
+            "--time_based",
+            "--output-format=json",
+            "--percentile_list=95:99",
+            "--filename",
+            name,
+            "--size=16m",
+        ],
+        8,
+    )?;
+    let data: serde_json::Value = serde_json::from_str(&text)?;
+    ensure!(
+        number(&data, "/jobs/0/error")? == 0.,
+        "fio reported an error"
+    );
+    let write = &data["jobs"][0]["write"];
+    Ok(Reading::tails(
+        number(write, "/bw_bytes")? / 1048576.,
+        number(write, "/clat_ns/percentile/95.000000")? / 1000.,
+        number(write, "/clat_ns/percentile/99.000000")? / 1000.,
+    ))
 }
 
 fn execute(path: &Path, args: &[&str], seconds: u64) -> Result<String> {
@@ -559,5 +763,111 @@ mod tests {
             .warning()
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod node_tests {
+    use super::*;
+    use std::{
+        io::{BufRead, Read, Write},
+        net::TcpListener,
+    };
+
+    fn mock_node() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut len = 0usize;
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                loop {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; len];
+                reader.read_exact(&mut body).unwrap();
+                let body = String::from_utf8(body).unwrap();
+                let result = if body.contains("eth_syncing") {
+                    r#"{"currentBlock":"0x10","highestBlock":"0x12"}"#
+                } else if body.contains("net_peerCount") {
+                    r#""0x8""#
+                } else {
+                    r#""0x10""#
+                };
+                let mut stream = stream;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.0 200 OK\r\n\r\n{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{result}}}"
+                );
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn node_rpc_series_has_five_runs_percentiles_and_lag() {
+        let port = mock_node();
+        let options = Options {
+            node_rpc_port: Some(port),
+            ..Options::default()
+        };
+        let mut out = Vec::new();
+        node_samples(&options, &mut out);
+        let latency = out.iter().find(|t| t.tool == "node RPC latency").unwrap();
+        assert_eq!(latency.runs.len(), RUNS, "{:?}", latency.errors);
+        let stats = latency.stats.as_ref().unwrap();
+        assert!(stats.median_p95_us.unwrap() <= stats.median_p99_us.unwrap());
+        let lag = out.iter().find(|t| t.tool == "node sync lag").unwrap();
+        assert_eq!(lag.stats.as_ref().unwrap().median, 2.0);
+    }
+
+    #[test]
+    fn closed_node_port_is_an_error_never_a_result() {
+        let port = {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let options = Options {
+            node_rpc_port: Some(port),
+            ..Options::default()
+        };
+        let mut out = Vec::new();
+        node_samples(&options, &mut out);
+        for sample in &out {
+            assert!(sample.stats.is_none(), "{}", sample.tool);
+            assert!(!sample.errors.is_empty());
+        }
+    }
+
+    #[test]
+    fn scratch_dir_must_not_look_like_key_storage() {
+        let mut options = Options {
+            node_scratch_dir: Some("/data/validators".into()),
+            ..Options::default()
+        };
+        assert!(options.warning().is_err());
+        options.node_scratch_dir = Some("relative".into());
+        assert!(options.warning().is_err());
+        options.node_scratch_dir = Some("/data".into());
+        assert!(options.warning().unwrap().contains("never written to"));
+    }
+
+    #[test]
+    fn node_options_cannot_mix_with_cpu_only() {
+        let options = Options {
+            cpu_only: true,
+            node_rpc_port: Some(8545),
+            ..Options::default()
+        };
+        assert!(options.warning().is_err());
     }
 }

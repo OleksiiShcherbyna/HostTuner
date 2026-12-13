@@ -31,6 +31,43 @@ pub struct HostScan {
     pub listen_overflows: Option<u64>,
     pub listen_overflow_delta: Option<u64>,
     pub passive_opens_delta: Option<u64>,
+    pub swap_total_kib: Option<u64>,
+    pub swap_free_kib: Option<u64>,
+    /// Pages swapped in during a short sample. Cumulative counters are not evidence.
+    pub pswpin_delta: Option<u64>,
+    pub pswpin_total: Option<u64>,
+}
+
+/// Evidence names a profile rule may require.
+pub const KNOWN_EVIDENCE: [&str; 3] = ["bare-metal", "swap-pressure", "nvme"];
+
+impl HostScan {
+    /// Unknown names fail closed: a rule that asks for evidence we cannot judge is not applied.
+    pub fn evidence(&self, name: &str) -> bool {
+        match name {
+            "bare-metal" => self.supported_platform && self.virtualization.is_none(),
+            "swap-pressure" => {
+                let used = self
+                    .swap_total_kib
+                    .zip(self.swap_free_kib)
+                    .is_some_and(|(total, free)| total > free);
+                used && self.pswpin_delta.unwrap_or(0) > 0
+            }
+            "nvme" => self
+                .io_scheduler_options
+                .keys()
+                .any(|d| d.starts_with("nvme")),
+            _ => false,
+        }
+    }
+
+    pub fn unmet_evidence(&self, requires: &[String]) -> Vec<String> {
+        requires
+            .iter()
+            .filter(|r| !self.evidence(r))
+            .cloned()
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -73,6 +110,13 @@ pub fn scan_host() -> HostScan {
         .and_then(|data| parse_named_counter(&data, "Tcp:", "PassiveOpens"));
     scan.passive_opens_delta = initial_passive
         .zip(later_passive)
+        .map(|(a, b)| b.saturating_sub(a));
+    scan.pswpin_delta = scan
+        .pswpin_total
+        .zip(read(Path::new("/proc/vmstat")).and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("pswpin ")?.trim().parse::<u64>().ok())
+        }))
         .map(|(a, b)| b.saturating_sub(a));
     scan.listener_queues = fixed_command("/usr/bin/ss", &["-H", "-lntp"])
         .map(|out| parse_ss_listeners(&out))
@@ -153,6 +197,18 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
     )
     .filter(|n| *n > 0);
     let meminfo = read(proc_root.join("meminfo")).unwrap_or_default();
+    let meminfo_value = |key: &str| -> Option<u64> {
+        meminfo
+            .lines()
+            .find(|l| l.starts_with(key))
+            .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
+    };
+    s.swap_total_kib = meminfo_value("SwapTotal:");
+    s.swap_free_kib = meminfo_value("SwapFree:");
+    s.pswpin_total = read(proc_root.join("vmstat")).and_then(|t| {
+        t.lines()
+            .find_map(|l| l.strip_prefix("pswpin ")?.trim().parse().ok())
+    });
     s.memory_total_kib = meminfo
         .lines()
         .find(|l| l.starts_with("MemTotal:"))
