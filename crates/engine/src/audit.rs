@@ -259,7 +259,7 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
         None => add("firewall", Warn, "The firewall state could not be determined; check it by hand.".into(), None),
         Some(s) if s.to_lowercase().contains("inactive") || s.contains("no rules found") => add(
             "firewall", Warn,
-            "The firewall is off or has no active rules. Tunewright does not change firewall rules in this version; enable one yourself and keep SSH allowed.".into(), None),
+            "The firewall is off or has no active rules. `tw fix preview firewall-ufw` shows a plan that keeps SSH and every port that listens now open.".into(), Some("firewall-ufw")),
         Some(_) => add("firewall", Ok, "A firewall with rules is active.".into(), None),
     }
     // Updates
@@ -274,7 +274,7 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
             "updates",
             Warn,
             "Automatic security updates are not enabled (unattended-upgrades).".into(),
-            None,
+            Some("auto-updates-on"),
         ),
     }
     match facts.security_updates {
@@ -475,6 +475,7 @@ mod tests {
         );
         assert!(
             good.iter()
+                .filter(|i| i.area == "ssh")
                 .all(|i| i.fix.is_none() && i.severity <= Severity::Warn)
         );
     }

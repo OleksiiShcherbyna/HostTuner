@@ -566,10 +566,14 @@ fn main() -> anyhow::Result<()> {
                         )?;
                     }
                     let tx = fixes::apply(root, &id, true, &fixes::RealSsh, &SystemdFixGuard)?;
-                    println!(
-                        "Applied. Do NOT close this session yet.\nOpen a NEW terminal and log in to this server.\nIf that works, run there within {} minutes: sudo tw fix confirm {tx}\nIf you do nothing, the change is undone automatically. Undo now: sudo tw fix rollback {tx}",
-                        fixes::CONFIRM_WINDOW / 60
-                    );
+                    if fixes::info(&id)?.kind == fixes::FixKind::AutoUpdates {
+                        println!("Applied. Undo: sudo tw fix rollback {tx}");
+                    } else {
+                        println!(
+                            "Applied. Do NOT close this session yet.\nOpen a NEW terminal and log in to this server.\nIf that works, run there within {} minutes: sudo tw fix confirm {tx}\nIf you do nothing, the change is undone automatically. Undo now: sudo tw fix rollback {tx}",
+                            fixes::CONFIRM_WINDOW / 60
+                        );
+                    }
                 }
                 FixAction::Confirm { id } => {
                     require_root()?;
@@ -585,7 +589,7 @@ fn main() -> anyhow::Result<()> {
                 FixAction::Rollback { id } => {
                     require_root()?;
                     let fix = fixes::rollback(root, &id, &fixes::RealSsh, &SystemdFixGuard)?;
-                    println!("Undone: {fix}. The previous sshd settings are active again.");
+                    println!("Undone: {fix}. The previous settings are active again.");
                 }
             }
         }
