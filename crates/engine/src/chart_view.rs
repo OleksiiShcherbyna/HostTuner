@@ -132,6 +132,87 @@ pub fn lines(data: &ChartData, width: u16) -> Vec<Line<'static>> {
     out
 }
 
+fn short(name: &str, width: usize) -> String {
+    let n: Vec<char> = name.chars().collect();
+    if n.len() <= width {
+        format!("{name:<width$}")
+    } else {
+        format!("{}…", n[..width - 1].iter().collect::<String>())
+    }
+}
+
+/// One stacked bar: how many metrics got better, stayed the same, got worse or are unconfirmed.
+pub fn summary_line(data: &ChartData, width: u16) -> Line<'static> {
+    let count = |v: &str| data.rows.iter().filter(|r| r.verdict == v).count();
+    let parts = [
+        (count("better"), Color::Green, "better"),
+        (count("no difference"), Color::Gray, "same"),
+        (count("worse"), Color::Red, "worse"),
+        (
+            data.rows.len() - count("better") - count("no difference") - count("worse"),
+            Color::Yellow,
+            "unconfirmed",
+        ),
+    ];
+    let total = data.rows.len().max(1);
+    let room = (width as usize).saturating_sub(2).clamp(10, 60);
+    let mut spans = Vec::new();
+    let mut used = 0;
+    for (i, (n, color, _)) in parts.iter().enumerate() {
+        let w = if i == parts.len() - 1 {
+            room - used
+        } else {
+            (n * room + total / 2) / total
+        };
+        let w = w.min(room - used);
+        used += w;
+        spans.push(Span::styled("█".repeat(w), Style::default().fg(*color)));
+    }
+    spans.push(Span::raw("  "));
+    for (n, color, label) in parts.iter().filter(|p| p.0 > 0) {
+        spans.push(Span::styled(
+            format!("{n} {label}  "),
+            Style::default().fg(*color).add_modifier(Modifier::BOLD),
+        ));
+    }
+    Line::from(spans)
+}
+
+/// Diverging bars: each metric's change in percent, to the left when it fell and to the right when it rose.
+/// The color says whether that change is good, bad or inside the "no difference" band.
+pub fn change_lines(data: &ChartData, width: u16) -> Vec<Line<'static>> {
+    const SCALE: f64 = 40.0; // percent that fills one half
+    let name_w = 18usize;
+    let half = ((width as usize).saturating_sub(name_w + 12) / 2).clamp(5, 20);
+    let mut out = vec![summary_line(data, width), Line::raw("")];
+    for row in &data.rows {
+        let Some(d) = row.delta_pct else { continue };
+        let cells = ((d.abs() / SCALE).clamp(0.0, 1.0) * half as f64)
+            .round()
+            .max(if d.abs() > 0.05 { 1.0 } else { 0.0 }) as usize;
+        let color = verdict_color(row.verdict);
+        let (left, right) = if d < 0.0 { (cells, 0) } else { (0, cells) };
+        out.push(Line::from(vec![
+            Span::raw(short(&row.name, name_w)),
+            Span::raw(" "),
+            Span::styled(" ".repeat(half - left), Style::default()),
+            Span::styled("█".repeat(left), Style::default().fg(color)),
+            Span::styled("│", Style::default().fg(Color::DarkGray)),
+            Span::styled("█".repeat(right), Style::default().fg(color)),
+            Span::styled(" ".repeat(half - right), Style::default()),
+            Span::styled(
+                format!(" {d:+6.1}%"),
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            ),
+        ]));
+    }
+    out.push(Line::styled(
+        format!("scale: full half = ±{SCALE:.0}%; ±3% counts as no difference"),
+        Style::default().fg(Color::DarkGray),
+    ));
+    out
+}
+
 /// Same charts without colors, for `tw run` and logs.
 pub fn plain(data: &ChartData) -> String {
     lines(data, 80)
@@ -193,6 +274,33 @@ mod tests {
         assert!(text.contains("before ") && text.contains("after  "));
         assert!(text.contains("+20.0%  better"));
         assert!(text.contains("higher is better"));
+    }
+
+    #[test]
+    fn change_diagram_points_left_for_a_fall_and_right_for_a_rise() {
+        let data = ChartData {
+            rows: vec![
+                row(100.0, Some(80.0), "worse"),
+                row(100.0, Some(130.0), "better"),
+                row(100.0, Some(100.5), "no difference"),
+            ],
+            issues: vec![],
+            has_after: true,
+        };
+        let text: Vec<String> = change_lines(&data, 70)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let fall = text.iter().find(|l| l.contains("-20.0%")).unwrap();
+        let rise = text.iter().find(|l| l.contains("+30.0%")).unwrap();
+        let (fall_bar, rise_bar) = (fall.find('█').unwrap(), rise.find('█').unwrap());
+        assert!(fall_bar < fall.find('│').unwrap() && rise_bar > rise.find('│').unwrap());
+        assert!(
+            text[0].contains("1 better")
+                && text[0].contains("1 worse")
+                && text[0].contains("1 same")
+        );
+        assert!(text.last().unwrap().contains("±3%"));
     }
 
     #[test]

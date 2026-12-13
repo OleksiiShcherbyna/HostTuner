@@ -14,7 +14,18 @@ use ratatui::{
 use std::{
     io::{self, stdout},
     path::Path,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
 };
+
+struct Job {
+    rx: mpsc::Receiver<anyhow::Result<String>>,
+    after: bool,
+    started: Instant,
+}
+
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 use crate::wizard::{PURPOSES, glossary_for};
 
@@ -46,16 +57,18 @@ pub fn run() -> anyhow::Result<()> {
     let mut confirm_apply = false;
     let mut confirm_reboot = false;
     let mut confirm_measure = false;
-    let mut pending_measure: Option<bool> = None;
+    let mut measuring: Option<Job> = None;
+    let mut tick = 0usize;
+    let mut view = 0usize;
+    let mut help = false;
     let mut measured_after = false;
     let mut finished = false;
     let mut charts: Option<(crate::bench::ChartData, String, String)> = None;
-    let mut charts_hidden = false;
     let options = crate::bench::Options::default();
     let warning = options.warning()?;
     let mut scroll = 0u16;
     loop {
-        let step_now = if pending_measure.is_some() {
+        let step_now = if measuring.is_some() {
             if applied_id.is_some() { 7 } else { 2 }
         } else if finished {
             8
@@ -80,16 +93,28 @@ pub fn run() -> anyhow::Result<()> {
             let areas = Layout::default().direction(Direction::Vertical)
                 .constraints([Constraint::Length(4), Constraint::Min(5), Constraint::Length(1)])
                 .split(frame.area());
-            frame.render_widget(Paragraph::new(header(step_now, areas[0].width))
+            frame.render_widget(Paragraph::new(header(step_now, areas[0].width, tick))
                 .block(panel("Tunewright · server tuning wizard")), areas[0]);
             let footer = |pairs: &[(&str, &str)]| Paragraph::new(hints(pairs));
-            if pending_measure.is_some() {
+            if let Some(job) = &measuring {
+                let secs = job.started.elapsed().as_secs();
+                let width = areas[1].width.saturating_sub(8) as usize;
+                let comet = width.clamp(10, 60);
+                let pos = tick % (comet * 2 - 2);
+                let pos = if pos < comet { pos } else { comet * 2 - 2 - pos };
+                let track: String = (0..comet).map(|i| if i == pos { '█' } else if i.abs_diff(pos) == 1 { '▓' } else if i.abs_diff(pos) == 2 { '▒' } else { '░' }).collect();
                 let text = vec![
                     Line::from(""),
-                    Line::from(Span::styled("  ⏳ Measuring…", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
+                    Line::from(vec![
+                        Span::styled(format!("  {} ", SPINNER[tick % SPINNER.len()]), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+                        Span::styled(if job.after { "Measuring after the change" } else { "Measuring the baseline" }, Style::default().add_modifier(Modifier::BOLD)),
+                        Span::styled(format!("   {:02}:{:02}", secs / 60, secs % 60), Style::default().fg(WARN)),
+                    ]),
                     Line::from(""),
-                    Line::from("  The server is under test load now and the program just waits."),
-                    Line::from("  Five runs per test; this can take several minutes. Do not press keys."),
+                    Line::from(Span::styled(format!("  {track}"), Style::default().fg(ACCENT))),
+                    Line::from(""),
+                    Line::from("  The server is under test load. Five runs per test; this can take several minutes."),
+                    Line::from(Span::styled("  Keys are ignored until it finishes. Nothing is changed by a measurement.", Style::default().fg(DIM))),
                 ];
                 frame.render_widget(Paragraph::new(text).block(alert("Measurement", WARN)), areas[1]);
                 frame.render_widget(footer(&[("wait", "measurement in progress")]), areas[2]);
@@ -109,14 +134,33 @@ pub fn run() -> anyhow::Result<()> {
                     .block(alert("Review and confirm", WARN)), areas[1]);
                 frame.render_widget(footer(&[("!", "apply"), ("↑/↓", "scroll"), ("Esc", "cancel")]), areas[2]);
             } else if let Some(text) = &result {
-                let chart_view = charts.as_ref().filter(|(_, shown_for, _)| !charts_hidden && shown_for == text);
+                let chart_view = charts.as_ref().filter(|(_, shown_for, _)| view != 3 && shown_for == text);
                 if let Some((data, _, analysis)) = chart_view {
-                    let panes = Layout::default().direction(Direction::Horizontal)
-                        .constraints([Constraint::Percentage(62), Constraint::Percentage(38)]).split(areas[1]);
-                    frame.render_widget(Paragraph::new(crate::chart_view::lines(data, panes[0].width.saturating_sub(2)))
-                        .scroll((scroll, 0)).block(panel("Before / after")), panes[0]);
-                    frame.render_widget(Paragraph::new(highlight(analysis)).wrap(Wrap { trim: false })
-                        .scroll((scroll, 0)).block(panel("Analysis")), panes[1]);
+                    let title = ["Before / after", "Before / after", "Analysis", ""][view.min(3)];
+                    let side = |frame: &mut ratatui::Frame, area: ratatui::layout::Rect| {
+                        let show_change = data.has_after && !data.rows.is_empty();
+                        let change_h = if show_change { (data.rows.len() as u16 + 5).min(area.height / 2) } else { 0 };
+                        let parts = Layout::default().direction(Direction::Vertical)
+                            .constraints([Constraint::Length(change_h), Constraint::Min(3)]).split(area);
+                        if show_change {
+                            frame.render_widget(Paragraph::new(crate::chart_view::change_lines(data, parts[0].width.saturating_sub(2)))
+                                .block(panel("Change by metric")), parts[0]);
+                        }
+                        frame.render_widget(Paragraph::new(highlight(analysis)).wrap(Wrap { trim: false })
+                            .scroll((scroll, 0)).block(panel("Analysis")), parts[1]);
+                    };
+                    let charts_widget = |width: u16| Paragraph::new(crate::chart_view::lines(data, width.saturating_sub(2)))
+                        .scroll((scroll, 0)).block(panel(title));
+                    match view {
+                        1 => frame.render_widget(charts_widget(areas[1].width), areas[1]),
+                        2 => side(frame, areas[1]),
+                        _ => {
+                            let panes = Layout::default().direction(Direction::Horizontal)
+                                .constraints([Constraint::Percentage(58), Constraint::Percentage(42)]).split(areas[1]);
+                            frame.render_widget(charts_widget(panes[0].width), panes[0]);
+                            side(frame, panes[1]);
+                        }
+                    }
                 } else {
                     frame.render_widget(Paragraph::new(highlight(text)).wrap(Wrap { trim: false })
                         .scroll((scroll, 0)).block(panel("Check and plan")), areas[1]);
@@ -125,18 +169,19 @@ pub fn run() -> anyhow::Result<()> {
                     if needs_ssh_confirm {
                         footer(&[("m", "measure after"), ("c", "confirm SSH"), ("r", "roll back"), ("↑/↓", "scroll"), ("q", "quit")])
                     } else {
-                        footer(&[("m", "measure after"), ("k", "keep"), ("r", "roll back"), ("v", "charts/text"), ("↑/↓", "scroll"), ("q", "quit")])
+                        footer(&[("m", "measure after"), ("k", "keep"), ("r", "roll back"), ("Tab", "view"), ("↑/↓", "scroll"), ("?", "help"), ("q", "quit")])
                     }
                 } else {
-                    footer(&[("m", "measure baseline"), ("a", "review & apply"), ("v", "charts/text"), ("p", "back"), ("↑/↓", "scroll"), ("q", "quit")])
+                    footer(&[("m", "measure baseline"), ("a", "review & apply"), ("Tab", "view"), ("p", "back"), ("↑/↓", "scroll"), ("?", "help"), ("q", "quit")])
                 };
                 frame.render_widget(bar, areas[2]);
             } else {
                 let panes = Layout::default().direction(Direction::Horizontal)
                     .constraints([Constraint::Percentage(38), Constraint::Percentage(62)]).split(areas[1]);
-                let items: Vec<_> = PURPOSES.iter().map(|(title, id)| {
-                    let icon = match *id { "web" => "◈", "database" => "▤", "blockchain" => "⬡", "low-latency" => "⚡", "files" => "▣", _ => "◌" };
-                    ListItem::new(Line::from(vec![Span::styled(format!("{icon} "), Style::default().fg(ACCENT)), Span::raw(*title)]))
+                let items: Vec<_> = PURPOSES.iter().enumerate().map(|(i, (title, id))| {
+                    let icon = match *id { "web" => "◆", "database" => "■", "blockchain" => "◇", "low-latency" => "▲", "files" => "●", _ => "○" };
+                    let mark = if i == selected && tick % 8 < 4 { icon } else if i == selected { "◈" } else { icon };
+                    ListItem::new(Line::from(vec![Span::styled(format!("{mark}  "), Style::default().fg(ACCENT)), Span::raw(*title)]))
                 }).collect();
                 let list = List::new(items)
                     .highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))
@@ -163,32 +208,96 @@ pub fn run() -> anyhow::Result<()> {
                     info.push(Line::from(Span::styled("Never reads validator keys. Never restarts clients.", Style::default().fg(WARN))));
                 }
                 frame.render_widget(Paragraph::new(info).wrap(Wrap { trim: true }).block(panel("About this choice")), panes[1]);
-                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "check the server"), ("q", "quit")]), areas[2]);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "check the server"), ("?", "help"), ("q", "quit")]), areas[2]);
+            }
+            if help {
+                use ratatui::widgets::Clear;
+                let area = frame.area();
+                let w = area.width.min(64);
+                let h = area.height.min(17);
+                let rect = ratatui::layout::Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
+                let rows = [
+                    ("↑ / ↓", "choose or scroll"),
+                    ("Enter", "check the server for the chosen task"),
+                    ("m, then M", "measure (needs capital M to start)"),
+                    ("a, then !", "review the plan and apply"),
+                    ("Tab", "cycle: charts + analysis / charts / analysis / report"),
+                    ("c", "confirm SSH access after network changes"),
+                    ("k", "keep the changes"),
+                    ("r", "roll back to the original values"),
+                    ("p", "pick another task"),
+                    ("q", "quit; nothing is applied by quitting"),
+                ];
+                let mut lines: Vec<Line> = rows.iter().map(|(k, v)| Line::from(vec![
+                    Span::styled(format!(" {k:<10}"), Style::default().fg(Color::Black).bg(Color::Gray).add_modifier(Modifier::BOLD)),
+                    Span::raw(format!("  {v}")),
+                ])).collect();
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled("Press any key to close.", Style::default().fg(DIM))));
+                frame.render_widget(Clear, rect);
+                frame.render_widget(Paragraph::new(lines).block(alert("Keys", ACCENT)), rect);
             }
         })?;
-        if let Some(after) = pending_measure.take() {
-            let outcome = ensure_root()
-                .and_then(|_| crate::bench::run_approved(Path::new("/"), &options, after));
-            match outcome {
-                Ok(text) => {
-                    if after {
-                        measured_after = true;
-                    }
-                    let shown = format!("{text}\nPress r to roll back or k to keep the changes.");
-                    charts = chart_screen(after, &shown);
-                    charts_hidden = false;
-                    result = Some(shown);
+        if let Some(job) = &measuring {
+            let after = job.after;
+            let outcome = match job.rx.try_recv() {
+                Ok(outcome) => Some(outcome),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err(anyhow::anyhow!("the measurement stopped unexpectedly")))
                 }
-                Err(error) => result = Some(format!("Measurement failed: {error:#}")),
+            };
+            if let Some(outcome) = outcome {
+                measuring = None;
+                match outcome {
+                    Ok(text) => {
+                        if after {
+                            measured_after = true;
+                        }
+                        let shown =
+                            format!("{text}\nPress r to roll back or k to keep the changes.");
+                        charts = chart_screen(after, &shown);
+                        view = 0;
+                        result = Some(shown);
+                    }
+                    Err(error) => result = Some(format!("Measurement failed: {error:#}")),
+                }
+                scroll = 0;
+                continue;
             }
-            scroll = 0;
+        }
+        if !event::poll(Duration::from_millis(100))? {
+            tick = tick.wrapping_add(1);
             continue;
         }
         if let Event::Key(key) = event::read()? {
+            if measuring.is_some() {
+                continue;
+            }
+            if help {
+                help = false;
+                continue;
+            }
+            if key.code == KeyCode::Char('?') {
+                help = true;
+                continue;
+            }
             if confirm_measure {
                 confirm_measure = false;
                 if key.code == KeyCode::Char('M') {
-                    pending_measure = Some(applied_id.is_some());
+                    let after = applied_id.is_some();
+                    let (tx, rx) = mpsc::channel();
+                    let job_options = options.clone();
+                    thread::spawn(move || {
+                        let _ = tx.send(ensure_root().and_then(|_| {
+                            crate::bench::run_approved(Path::new("/"), &job_options, after)
+                        }));
+                    });
+                    measuring = Some(Job {
+                        rx,
+                        after,
+                        started: Instant::now(),
+                    });
                 }
                 continue;
             }
@@ -318,7 +427,8 @@ pub fn run() -> anyhow::Result<()> {
                         }
                     }
                 }
-                KeyCode::Char('v') if charts.is_some() => charts_hidden = !charts_hidden,
+                KeyCode::Tab if charts.is_some() => view = (view + 1) % 4,
+                KeyCode::Char('v') if charts.is_some() => view = if view == 3 { 0 } else { 3 },
                 KeyCode::Char('k') if applied_id.is_some() && !needs_ssh_confirm => {
                     if let Some(id) = applied_id.as_deref() {
                         finished = true;

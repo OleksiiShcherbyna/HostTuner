@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path};
 pub const RUNS: usize = 5;
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct Options {
     pub cpu_only: bool,
     pub iperf_peer: Option<String>,

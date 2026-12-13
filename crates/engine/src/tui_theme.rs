@@ -36,18 +36,15 @@ pub fn alert(title: &str, color: Color) -> Block<'static> {
 }
 
 /// Two lines: "Step N of 9 · name" with a progress bar, and the colored stepper.
-pub fn header(step: usize, width: u16) -> Vec<Line<'static>> {
+pub fn header(step: usize, width: u16, tick: usize) -> Vec<Line<'static>> {
     let total = STEPS.len();
-    let filled = step + 1;
-    let bar: String = (0..total)
-        .map(|i| if i < filled { '━' } else { '─' })
-        .collect();
+    let pulse = tick % 8 < 4;
     let mut stepper = Vec::new();
     for (i, name) in STEPS.iter().enumerate() {
         let (mark, style) = match i.cmp(&step) {
             std::cmp::Ordering::Less => ("✓", Style::default().fg(GOOD)),
             std::cmp::Ordering::Equal => (
-                "●",
+                if pulse { "●" } else { "◉" },
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             ),
             std::cmp::Ordering::Greater => ("○", Style::default().fg(DIM)),
@@ -82,20 +79,30 @@ pub fn header(step: usize, width: u16) -> Vec<Line<'static>> {
             stepper.push(Span::styled(text, style));
         }
     }
-    vec![
-        Line::from(vec![
-            Span::styled(
-                format!("Step {} of {total}  ", step + 1),
+    let mut gauge = vec![Span::styled(
+        format!("Step {} of {total}  ", step + 1),
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+    )];
+    for i in 0..total {
+        let (glyph, style) = match i.cmp(&step) {
+            std::cmp::Ordering::Less => ("▰", Style::default().fg(GOOD)),
+            std::cmp::Ordering::Equal => (
+                if pulse { "▰" } else { "▱" },
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(bar, Style::default().fg(ACCENT)),
-            Span::styled(
-                format!("  {}", STEPS[step]),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::from(stepper),
-    ]
+            std::cmp::Ordering::Greater => ("▱", Style::default().fg(DIM)),
+        };
+        gauge.push(Span::styled(glyph, style));
+    }
+    gauge.push(Span::styled(
+        format!("  {}%  ", step * 100 / total),
+        Style::default().fg(GOOD).add_modifier(Modifier::BOLD),
+    ));
+    gauge.push(Span::styled(
+        STEPS[step],
+        Style::default().add_modifier(Modifier::BOLD),
+    ));
+    vec![Line::from(gauge), Line::from(stepper)]
 }
 
 /// "key action" pairs rendered as keycaps.
