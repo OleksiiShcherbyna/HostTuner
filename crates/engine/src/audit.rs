@@ -93,7 +93,15 @@ pub fn read_sshd_files(root: &Path) -> Option<BTreeMap<String, String>> {
 }
 
 pub fn gather(root: &Path) -> SystemFacts {
+    gather_with(root, &mut |_| {})
+}
+
+/// Phases reported to `phase`, in order: ssh, updates, auto-updates, permissions.
+pub const GATHER_PHASES: [&str; 4] = ["ssh", "updates", "auto-updates", "permissions"];
+
+pub fn gather_with(root: &Path, phase: &mut dyn FnMut(&'static str)) -> SystemFacts {
     use std::os::unix::fs::MetadataExt;
+    phase("ssh");
     let mut facts = SystemFacts {
         sshd: read_sshd_files(root),
         reboot_required: root.join("var/run/reboot-required").exists(),
@@ -113,6 +121,7 @@ pub fn gather(root: &Path) -> SystemFacts {
                 facts.sshd = Some(map);
             }
         }
+        phase("updates");
         facts.security_updates = crate::scan::fixed_command(
             "/usr/bin/apt-get",
             &["-s", "-o", "Debug::NoLocking=1", "dist-upgrade"],
@@ -123,6 +132,7 @@ pub fn gather(root: &Path) -> SystemFacts {
                 .count()
         });
     }
+    phase("auto-updates");
     facts.unattended_upgrades =
         std::fs::read_to_string(root.join("etc/apt/apt.conf.d/20auto-upgrades"))
             .ok()
@@ -133,6 +143,7 @@ pub fn gather(root: &Path) -> SystemFacts {
                         && !l.trim_start().starts_with("//")
                 })
             });
+    phase("permissions");
     for path in [
         "etc/shadow",
         "etc/passwd",

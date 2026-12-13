@@ -1,4 +1,4 @@
-use crate::{build_plan, report, scan_host};
+use crate::scan_host;
 use crossterm::{
     event::{self, Event, KeyCode},
     execute,
@@ -15,19 +15,12 @@ use std::{
     io::{self, stdout},
     path::Path,
     sync::mpsc,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-struct Job {
-    rx: mpsc::Receiver<anyhow::Result<String>>,
-    after: bool,
-    started: Instant,
-}
+use crate::tui_jobs::{self, CheckData, Job, Kind, Output};
 
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-
-use crate::wizard::{PURPOSES, glossary_for};
+use crate::wizard::PURPOSES;
 
 struct TerminalGuard;
 impl TerminalGuard {
@@ -59,7 +52,10 @@ pub fn run() -> anyhow::Result<()> {
     let mut confirm_apply = false;
     let mut confirm_reboot = false;
     let mut confirm_measure = false;
-    let mut measuring: Option<Job> = None;
+    let mut busy: Option<Job> = Some(tui_jobs::spawn_check());
+    let mut check: Option<CheckData> = None;
+    let mut plan_ctx: Option<[usize; 4]> = None;
+    let mut has_baseline = false;
     let mut tick = 0usize;
     let mut view = 0usize;
     let mut help = false;
@@ -70,8 +66,18 @@ pub fn run() -> anyhow::Result<()> {
     let warning = options.warning()?;
     let mut scroll = 0u16;
     loop {
-        let step_now = if measuring.is_some() {
-            if applied_id.is_some() { 7 } else { 2 }
+        let step_now = if let Some(job) = &busy {
+            match job.kind {
+                Kind::Check => 0,
+                Kind::Plan => 1,
+                Kind::Measure { after } => {
+                    if after {
+                        7
+                    } else {
+                        2
+                    }
+                }
+            }
         } else if finished {
             8
         } else if confirm_apply || confirm_reboot {
@@ -85,7 +91,7 @@ pub fn run() -> anyhow::Result<()> {
         } else if applied_id.is_some() {
             7
         } else if result.is_some() {
-            3
+            if has_baseline { 3 } else { 2 }
         } else {
             1
         };
@@ -99,28 +105,9 @@ pub fn run() -> anyhow::Result<()> {
             frame.render_widget(Paragraph::new(header(step_now, areas[0].width, tick))
                 .block(crate::tui_theme::untitled().title(title_left).title_top(title_right)), areas[0]);
             let footer = |pairs: &[(&str, &str)]| Paragraph::new(hints(pairs));
-            if let Some(job) = &measuring {
-                let secs = job.started.elapsed().as_secs();
-                let width = areas[1].width.saturating_sub(8) as usize;
-                let comet = width.clamp(10, 60);
-                let pos = tick % (comet * 2 - 2);
-                let pos = if pos < comet { pos } else { comet * 2 - 2 - pos };
-                let track: String = (0..comet).map(|i| if i == pos { '█' } else if i.abs_diff(pos) == 1 { '▓' } else if i.abs_diff(pos) == 2 { '▒' } else { '░' }).collect();
-                let text = vec![
-                    Line::from(""),
-                    Line::from(vec![
-                        Span::styled(format!("  {} ", SPINNER[tick % SPINNER.len()]), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
-                        Span::styled(if job.after { "Measuring after the change" } else { "Measuring the baseline" }, Style::default().add_modifier(Modifier::BOLD)),
-                        Span::styled(format!("   {:02}:{:02}", secs / 60, secs % 60), Style::default().fg(WARN)),
-                    ]),
-                    Line::from(""),
-                    Line::from(Span::styled(format!("  {track}"), Style::default().fg(ACCENT))),
-                    Line::from(""),
-                    Line::from("  The server is under test load. Five runs per test; this can take several minutes."),
-                    Line::from(Span::styled("  Keys are ignored until it finishes. Nothing is changed by a measurement.", Style::default().fg(DIM))),
-                ];
-                frame.render_widget(Paragraph::new(text).block(alert("Measurement", WARN)), areas[1]);
-                frame.render_widget(footer(&[("wait", "measurement in progress")]), areas[2]);
+            if let Some(job) = &busy {
+                tui_jobs::render_job(frame, areas[1], job, tick);
+                frame.render_widget(footer(&[("wait", "working; keys are ignored until it ends")]), areas[2]);
             } else if confirm_measure {
                 frame.render_widget(Paragraph::new(format!("{warning}\n\nThe test creates real load. Do this only when the server can take it."))
                     .wrap(Wrap{trim:true}).block(alert("Start the measurement?", WARN)), areas[1]);
@@ -164,9 +151,27 @@ pub fn run() -> anyhow::Result<()> {
                             side(frame, panes[1]);
                         }
                     }
+                } else if let (Some(counts), Some(chk), true) = (plan_ctx, check.as_ref(), text == &plan_preview) {
+                    let rows = Layout::default().direction(Direction::Vertical)
+                        .constraints([Constraint::Length(3), Constraint::Min(5)]).split(areas[1]);
+                    let (next, color) = if has_baseline {
+                        ("Baseline saved. Review the plan, then press a to apply. You confirm once more before anything changes.", GOOD)
+                    } else {
+                        ("Step 3: press m, then M, to measure the baseline. The plan below is only a preview; nothing is applied.", WARN)
+                    };
+                    frame.render_widget(Paragraph::new(Line::from(vec![Span::styled(format!(" {} ", crate::tui_theme::glyph::info()), Style::default().fg(color)), Span::raw(next)]))
+                        .wrap(Wrap { trim: true }).block(alert("Next", color)), rows[0]);
+                    let cols = Layout::default().direction(Direction::Horizontal)
+                        .constraints([Constraint::Percentage(58), Constraint::Percentage(42)]).split(rows[1]);
+                    frame.render_widget(Paragraph::new(highlight(text)).wrap(Wrap { trim: false })
+                        .scroll((scroll, 0)).block(panel("Plan details")), cols[0]);
+                    let side = Layout::default().direction(Direction::Vertical)
+                        .constraints([Constraint::Length(8), Constraint::Min(5)]).split(cols[1]);
+                    frame.render_widget(tui_jobs::card("Verdict", tui_jobs::verdict_lines(counts, has_baseline, chk.host.virtualization.is_some())), side[0]);
+                    frame.render_widget(tui_jobs::card("Security audit", tui_jobs::security_lines(&chk.audit)).scroll((scroll, 0)), side[1]);
                 } else {
                     frame.render_widget(Paragraph::new(highlight(text)).wrap(Wrap { trim: false })
-                        .scroll((scroll, 0)).block(panel("Check and plan")), areas[1]);
+                        .scroll((scroll, 0)).block(panel("Result")), areas[1]);
                 }
                 let bar = if applied_id.is_some() {
                     if needs_ssh_confirm {
@@ -191,7 +196,12 @@ pub fn run() -> anyhow::Result<()> {
                     .highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))
                     .highlight_symbol(" ▶ ").block(panel("What is the server for?"));
                 let mut state = ratatui::widgets::ListState::default(); state.select(Some(selected));
-                frame.render_stateful_widget(list, panes[0], &mut state);
+                let left = Layout::default().direction(Direction::Vertical)
+                    .constraints([Constraint::Length(PURPOSES.len() as u16 + 2), Constraint::Min(6)]).split(panes[0]);
+                frame.render_stateful_widget(list, left[0], &mut state);
+                if let Some(chk) = &check {
+                    frame.render_widget(tui_jobs::card("This server", tui_jobs::server_card(chk)), left[1]);
+                }
                 let (id_title, id) = PURPOSES[selected];
                 let (about, changes) = purpose_info(id);
                 let mut info = vec![
@@ -212,7 +222,7 @@ pub fn run() -> anyhow::Result<()> {
                     info.push(Line::from(Span::styled("Never reads validator keys. Never restarts clients.", Style::default().fg(WARN))));
                 }
                 frame.render_widget(Paragraph::new(info).wrap(Wrap { trim: true }).block(panel("About this choice")), panes[1]);
-                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "check the server"), ("i", "icons"), ("?", "help"), ("q", "quit")]), areas[2]);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "prepare the plan"), ("i", "icons"), ("?", "help"), ("q", "quit")]), areas[2]);
             }
             if help {
                 use ratatui::widgets::Clear;
@@ -222,7 +232,7 @@ pub fn run() -> anyhow::Result<()> {
                 let rect = ratatui::layout::Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
                 let rows = [
                     ("↑ / ↓", "choose or scroll"),
-                    ("Enter", "check the server for the chosen task"),
+                    ("Enter", "prepare the plan for the chosen task"),
                     ("m, then M", "measure (needs capital M to start)"),
                     ("a, then !", "review the plan and apply"),
                     ("Tab", "cycle: charts + analysis / charts / analysis / report"),
@@ -243,21 +253,50 @@ pub fn run() -> anyhow::Result<()> {
                 frame.render_widget(Paragraph::new(lines).block(alert("Keys", ACCENT)), rect);
             }
         })?;
-        if let Some(job) = &measuring {
-            let after = job.after;
+        if let Some(job) = &busy {
+            let kind = job.kind;
             let outcome = match job.rx.try_recv() {
                 Ok(outcome) => Some(outcome),
                 Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Some(Err(anyhow::anyhow!("the measurement stopped unexpectedly")))
-                }
+                Err(mpsc::TryRecvError::Disconnected) => Some(match kind {
+                    Kind::Measure { .. } => Output::Measure(Err(anyhow::anyhow!(
+                        "the measurement stopped unexpectedly"
+                    ))),
+                    Kind::Plan => Output::Plan(Box::new(Err(anyhow::anyhow!(
+                        "preparing the plan stopped unexpectedly"
+                    )))),
+                    Kind::Check => Output::Check(Box::new(CheckData {
+                        host: scan_host(),
+                        audit: Vec::new(),
+                    })),
+                }),
             };
             if let Some(outcome) = outcome {
-                measuring = None;
+                busy = None;
                 match outcome {
-                    Ok(text) => {
+                    Output::Check(data) => check = Some(*data),
+                    Output::Plan(res) => match *res {
+                        Ok(d) => {
+                            planned = d.plan;
+                            plan_preview = d.preview.clone();
+                            result = Some(d.preview);
+                            plan_ctx = Some(d.counts);
+                            has_baseline = d.baseline_ready;
+                        }
+                        Err(error) => {
+                            profile_id = None;
+                            result = Some(format!(
+                                "Could not prepare the plan: {error:#}\nPress p to go back."
+                            ));
+                            plan_ctx = None;
+                        }
+                    },
+                    Output::Measure(Ok(text)) => {
+                        let after = matches!(kind, Kind::Measure { after: true });
                         if after {
                             measured_after = true;
+                        } else {
+                            has_baseline = true;
                         }
                         let shown =
                             format!("{text}\nPress r to roll back or k to keep the changes.");
@@ -265,7 +304,9 @@ pub fn run() -> anyhow::Result<()> {
                         view = 0;
                         result = Some(shown);
                     }
-                    Err(error) => result = Some(format!("Measurement failed: {error:#}")),
+                    Output::Measure(Err(error)) => {
+                        result = Some(format!("Measurement failed: {error:#}"))
+                    }
                 }
                 scroll = 0;
                 continue;
@@ -276,7 +317,7 @@ pub fn run() -> anyhow::Result<()> {
             continue;
         }
         if let Event::Key(key) = event::read()? {
-            if measuring.is_some() {
+            if busy.is_some() {
                 continue;
             }
             if help {
@@ -290,19 +331,10 @@ pub fn run() -> anyhow::Result<()> {
             if confirm_measure {
                 confirm_measure = false;
                 if key.code == KeyCode::Char('M') {
-                    let after = applied_id.is_some();
-                    let (tx, rx) = mpsc::channel();
-                    let job_options = options.clone();
-                    thread::spawn(move || {
-                        let _ = tx.send(ensure_root().and_then(|_| {
-                            crate::bench::run_approved(Path::new("/"), &job_options, after)
-                        }));
-                    });
-                    measuring = Some(Job {
-                        rx,
-                        after,
-                        started: Instant::now(),
-                    });
+                    busy = Some(tui_jobs::spawn_measure(
+                        applied_id.is_some(),
+                        options.clone(),
+                    ));
                 }
                 continue;
             }
@@ -374,6 +406,7 @@ pub fn run() -> anyhow::Result<()> {
                 KeyCode::Down => selected = (selected + 1).min(PURPOSES.len() - 1),
                 KeyCode::Char('p') if result.is_some() && applied_id.is_none() => {
                     result = None;
+                    plan_ctx = None;
                     profile_id = None;
                     planned.clear();
                     plan_preview.clear();
@@ -384,15 +417,14 @@ pub fn run() -> anyhow::Result<()> {
                     scroll = 0;
                 }
                 KeyCode::Enter if result.is_none() => {
-                    let id = PURPOSES[selected].1;
-                    profile_id = Some(id.into());
-                    applied_id = None;
-                    needs_ssh_confirm = false;
-                    let (plan, preview) = current_plan(id)?;
-                    planned = plan;
-                    plan_preview = preview.clone();
-                    result = Some(preview);
-                    scroll = 0;
+                    if let Some(chk) = &check {
+                        let id = PURPOSES[selected].1;
+                        profile_id = Some(id.into());
+                        applied_id = None;
+                        needs_ssh_confirm = false;
+                        busy = Some(tui_jobs::spawn_plan(id.into(), chk.host.clone()));
+                        scroll = 0;
+                    }
                 }
                 KeyCode::Char('m') if result.is_some() => {
                     if needs_ssh_confirm {
@@ -481,38 +513,13 @@ fn wizard_profile(id: &str) -> anyhow::Result<crate::Profile> {
     crate::wizard::load_profile(id)
 }
 
+/// Plan and preview text for a profile, used to re-check the plan right before applying.
 fn current_plan(id: &str) -> anyhow::Result<(Vec<crate::Recommendation>, String)> {
     let host = scan_host();
     let profile = wizard_profile(id)?;
-    let plan = build_plan(&profile, &host);
-    let mut preview = report::render_profile(&profile, &host, &plan);
-    if crate::wizard::is_node_profile(&profile.id) {
-        let node = crate::node::scan_node();
-        preview.push_str(&format!(
-            "\n{}{}",
-            crate::node::render(&node, false),
-            crate::node::live_report(&node)
-        ));
-    }
-    let items = crate::audit::audit(&host, &crate::audit::gather(Path::new("/")));
-    let notable: Vec<_> = items
-        .iter()
-        .filter(|i| i.severity >= crate::audit::Severity::Warn)
-        .collect();
-    if !notable.is_empty() {
-        preview.push_str(
-            "\nSECURITY AUDIT (read-only; fixes are made with `tw fix`, outside this wizard)\n",
-        );
-        for item in notable.iter().take(10) {
-            let tag = if item.severity == crate::audit::Severity::Problem {
-                "PROBLEM"
-            } else {
-                "WARNING"
-            };
-            preview.push_str(&format!("  [{tag}] {}: {}\n", item.area, item.text));
-        }
-    }
-    preview.push_str(&glossary_for(&preview));
+    let plan = crate::build_plan(&profile, &host);
+    let mut preview = crate::report::render_profile(&profile, &host, &plan);
+    preview.push_str(&crate::wizard::glossary_for(&preview));
     Ok((plan, preview))
 }
 
@@ -538,7 +545,7 @@ fn apply_profile(
             "A detected client is on mainnet or its network is not stated. The wizard only changes testnet hosts. Use `sudo tw run --profile ethereum-node --network mainnet` for the extra warnings"
         );
     }
-    let plan = build_plan(&profile, &host);
+    let plan = crate::build_plan(&profile, &host);
     anyhow::ensure!(
         plan == expected_plan,
         "the server state changed after the plan was shown"
@@ -558,7 +565,7 @@ fn apply_profile(
     Ok((tx, ssh))
 }
 
-fn ensure_root() -> anyhow::Result<()> {
+pub(crate) fn ensure_root() -> anyhow::Result<()> {
     #[cfg(unix)]
     anyhow::ensure!(
         unsafe { libc::geteuid() } == 0,
