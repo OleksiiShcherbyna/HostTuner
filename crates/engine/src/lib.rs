@@ -323,4 +323,60 @@ mod tests {
         assert_eq!(node.checks.len(), base.checks.len());
         assert!(!HostScan::default().evidence("made-up"));
     }
+
+    #[test]
+    fn database_and_file_profiles_need_a_running_service() {
+        for (profile_id, process, port) in [("database", "postgres", 5432), ("files", "smbd", 445)]
+        {
+            let profile = profiles::builtin(profile_id).unwrap();
+            let mut scan = node_host();
+            let idle = build_plan(&profile, &scan);
+            assert!(
+                !idle.iter().any(|r| r.key.starts_with("block:")),
+                "{profile_id}: no service"
+            );
+            let preview = report::render_profile(&profile, &scan, &idle);
+            assert!(preview.contains("Required evidence is missing"));
+            scan.listener_queues.push(crate::scan::ListenerQueue {
+                address: "0.0.0.0".into(),
+                port,
+                queued: 0,
+                backlog_limit: 128,
+                process: Some(process.into()),
+                pid: Some(77),
+            });
+            let busy = build_plan(&profile, &scan);
+            assert!(
+                busy.iter().any(|r| r.key == "block:nvme0n1"),
+                "{profile_id}: service running"
+            );
+        }
+    }
+
+    #[test]
+    fn database_swappiness_needs_both_a_database_and_swap_pressure() {
+        let profile = profiles::builtin("database").unwrap();
+        let mut scan = node_host();
+        scan.swap_total_kib = Some(1000);
+        scan.swap_free_kib = Some(100);
+        scan.pswpin_delta = Some(5);
+        assert!(
+            !build_plan(&profile, &scan)
+                .iter()
+                .any(|r| r.key == "vm.swappiness")
+        );
+        scan.listener_queues.push(crate::scan::ListenerQueue {
+            address: "127.0.0.1".into(),
+            port: 5432,
+            queued: 0,
+            backlog_limit: 128,
+            process: Some("postgres".into()),
+            pid: Some(5),
+        });
+        assert!(
+            build_plan(&profile, &scan)
+                .iter()
+                .any(|r| r.key == "vm.swappiness")
+        );
+    }
 }

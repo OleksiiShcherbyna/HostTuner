@@ -36,10 +36,18 @@ pub struct HostScan {
     /// Pages swapped in during a short sample. Cumulative counters are not evidence.
     pub pswpin_delta: Option<u64>,
     pub pswpin_total: Option<u64>,
+    /// Transparent Huge Pages mode, for example `madvise`.
+    pub thp: Option<String>,
 }
 
 /// Evidence names a profile rule may require.
-pub const KNOWN_EVIDENCE: [&str; 3] = ["bare-metal", "swap-pressure", "nvme"];
+pub const KNOWN_EVIDENCE: [&str; 5] = [
+    "bare-metal",
+    "swap-pressure",
+    "nvme",
+    "database",
+    "file-server",
+];
 
 impl HostScan {
     /// Unknown names fail closed: a rule that asks for evidence we cannot judge is not applied.
@@ -57,6 +65,25 @@ impl HostScan {
                 .io_scheduler_options
                 .keys()
                 .any(|d| d.starts_with("nvme")),
+            "database" => self.listener_queues.iter().any(|l| {
+                l.process.as_deref().is_some_and(|p| {
+                    [
+                        "postgres",
+                        "postmaster",
+                        "mysqld",
+                        "mariadbd",
+                        "mongod",
+                        "redis-server",
+                    ]
+                    .contains(&p)
+                })
+            }),
+            "file-server" => self.listener_queues.iter().any(|l| {
+                [445, 2049, 21].contains(&l.port)
+                    || l.process
+                        .as_deref()
+                        .is_some_and(|p| ["smbd", "vsftpd", "proftpd", "nfsd"].contains(&p))
+            }),
             _ => false,
         }
     }
@@ -203,6 +230,11 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
             .find(|l| l.starts_with(key))
             .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
     };
+    s.thp = read(sys_root.join("kernel/mm/transparent_hugepage/enabled")).and_then(|t| {
+        let start = t.find('[')?;
+        let end = t[start..].find(']')? + start;
+        Some(t[start + 1..end].to_owned())
+    });
     s.swap_total_kib = meminfo_value("SwapTotal:");
     s.swap_free_kib = meminfo_value("SwapFree:");
     s.pswpin_total = read(proc_root.join("vmstat")).and_then(|t| {

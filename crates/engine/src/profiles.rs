@@ -203,7 +203,13 @@ fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
         }
         if !matches!(
             check.interface.as_str(),
-            "cpu-governor" | "irq" | "hugepages" | "io-scheduler" | "network" | "swappiness"
+            "cpu-governor"
+                | "irq"
+                | "hugepages"
+                | "io-scheduler"
+                | "network"
+                | "swappiness"
+                | "thp"
         ) {
             anyhow::bail!("Invalid profile check: {}", check.interface);
         }

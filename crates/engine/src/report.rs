@@ -65,6 +65,13 @@ pub fn render_profile(
                     }
                 ),
             ),
+            "thp" => (
+                "observation only",
+                format!(
+                    "Transparent Huge Pages mode: {}",
+                    scan.thp.as_deref().unwrap_or("unknown")
+                ),
+            ),
             "hugepages" => (
                 if scan.sysctls.contains_key("vm.nr_hugepages") {
                     "supported, no automatic change"
