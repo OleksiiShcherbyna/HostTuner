@@ -45,6 +45,8 @@ impl Drop for TerminalGuard {
 }
 
 pub fn run() -> anyhow::Result<()> {
+    crate::tui_theme::init_icons();
+    let os = os_name();
     let _guard = TerminalGuard::enter()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
     let mut selected = 0usize;
@@ -88,13 +90,14 @@ pub fn run() -> anyhow::Result<()> {
             1
         };
         terminal.draw(|frame| {
-            use crate::tui_theme::{ACCENT, DIM, GOOD, WARN, alert, header, highlight, hints, panel, purpose_icon, purpose_info};
+            use crate::tui_theme::{ACCENT, DIM, GOOD, WARN, alert, header, highlight, hints, panel, purpose_color, purpose_icon, purpose_info};
             use ratatui::text::{Line, Span};
             let areas = Layout::default().direction(Direction::Vertical)
                 .constraints([Constraint::Length(4), Constraint::Min(5), Constraint::Length(1)])
                 .split(frame.area());
+            let (title_left, title_right) = crate::tui_theme::title_parts(&os);
             frame.render_widget(Paragraph::new(header(step_now, areas[0].width, tick))
-                .block(panel("Tunewright · server tuning wizard")), areas[0]);
+                .block(crate::tui_theme::untitled().title(title_left).title_top(title_right)), areas[0]);
             let footer = |pairs: &[(&str, &str)]| Paragraph::new(hints(pairs));
             if let Some(job) = &measuring {
                 let secs = job.started.elapsed().as_secs();
@@ -149,7 +152,7 @@ pub fn run() -> anyhow::Result<()> {
                         frame.render_widget(Paragraph::new(highlight(analysis)).wrap(Wrap { trim: false })
                             .scroll((scroll, 0)).block(panel("Analysis")), parts[1]);
                     };
-                    let charts_widget = |width: u16| Paragraph::new(crate::chart_view::lines(data, width.saturating_sub(2)))
+                    let charts_widget = |width: u16| Paragraph::new(crate::chart_view::lines_with(data, width.saturating_sub(2), true))
                         .scroll((scroll, 0)).block(panel(title));
                     match view {
                         1 => frame.render_widget(charts_widget(areas[1].width), areas[1]),
@@ -179,7 +182,10 @@ pub fn run() -> anyhow::Result<()> {
                 let panes = Layout::default().direction(Direction::Horizontal)
                     .constraints([Constraint::Percentage(38), Constraint::Percentage(62)]).split(areas[1]);
                 let items: Vec<_> = PURPOSES.iter().map(|(title, id)| {
-                    ListItem::new(Line::from(vec![Span::raw(format!("{} ", crate::tui_theme::purpose_icon(id))), Span::raw(*title)]))
+                    ListItem::new(Line::from(vec![
+                        Span::styled(format!("{}  ", purpose_icon(id)), Style::default().fg(purpose_color(id))),
+                        Span::raw(*title),
+                    ]))
                 }).collect();
                 let list = List::new(items)
                     .highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))
@@ -189,7 +195,7 @@ pub fn run() -> anyhow::Result<()> {
                 let (id_title, id) = PURPOSES[selected];
                 let (about, changes) = purpose_info(id);
                 let mut info = vec![
-                    Line::from(Span::styled(format!("{} {id_title}", purpose_icon(id)), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
+                    Line::from(vec![Span::styled(format!("{}  ", purpose_icon(id)), Style::default().fg(purpose_color(id))), Span::styled(id_title, Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))]),
                     Line::from(about),
                     Line::from(""),
                     Line::from(Span::styled("What Tunewright looks at", Style::default().add_modifier(Modifier::BOLD))),
@@ -206,7 +212,7 @@ pub fn run() -> anyhow::Result<()> {
                     info.push(Line::from(Span::styled("Never reads validator keys. Never restarts clients.", Style::default().fg(WARN))));
                 }
                 frame.render_widget(Paragraph::new(info).wrap(Wrap { trim: true }).block(panel("About this choice")), panes[1]);
-                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "check the server"), ("?", "help"), ("q", "quit")]), areas[2]);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "check the server"), ("i", "icons"), ("?", "help"), ("q", "quit")]), areas[2]);
             }
             if help {
                 use ratatui::widgets::Clear;
@@ -223,6 +229,7 @@ pub fn run() -> anyhow::Result<()> {
                     ("c", "confirm SSH access after network changes"),
                     ("k", "keep the changes"),
                     ("r", "roll back to the original values"),
+                    ("i", "switch icons (Nerd Font / plain)"),
                     ("p", "pick another task"),
                     ("q", "quit; nothing is applied by quitting"),
                 ];
@@ -360,6 +367,7 @@ pub fn run() -> anyhow::Result<()> {
             }
             match key.code {
                 KeyCode::Char('q') | KeyCode::Esc => break,
+                KeyCode::Char('i') => crate::tui_theme::toggle_icons(),
                 KeyCode::Up if result.is_some() => scroll = scroll.saturating_sub(1),
                 KeyCode::Down if result.is_some() => scroll = scroll.saturating_add(1),
                 KeyCode::Up => selected = selected.saturating_sub(1),
@@ -455,6 +463,18 @@ pub fn run() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+fn os_name() -> String {
+    std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|t| {
+            t.lines().find_map(|l| {
+                l.strip_prefix("PRETTY_NAME=")
+                    .map(|v| v.trim_matches('"').to_owned())
+            })
+        })
+        .unwrap_or_else(|| "Linux".into())
 }
 
 fn wizard_profile(id: &str) -> anyhow::Result<crate::Profile> {

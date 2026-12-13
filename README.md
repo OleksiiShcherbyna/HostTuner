@@ -108,6 +108,10 @@ Profiles live in `/etc/tunewright/profiles/*.toml`; the built-in profiles are a 
 
 Consent is given by typing exact words: `MEASURE` before any load, `APPLY` for changes, `WITH REBOOT` for settings that need a reboot, `ACCESS OK` after the SSH check, and finally `KEEP` or `ROLLBACK`. Any other answer, including end of input, means "no". Dangerous actions are never selected by default. `tw run` needs root. In the wizard, press `m` then capital `M` to measure, `!` to apply, `k` to keep and `r` to roll back.
 
+### Look of the wizard
+
+The wizard shows a gradient step gauge, icons, colored charts and a diagram of the change per metric. Press `Tab` to cycle the views, `?` for the key list and `i` to switch icons. The icons are Font Awesome glyphs from a [Nerd Font](https://www.nerdfonts.com/); set that font in your terminal. Without such a font press `i` or start with `TW_ICONS=plain` to get plain characters.
+
 ## Plan and transactional apply
 
 The built-in `web` and `low-latency` profiles use TOML version 2. Each changeable setting needs an `id`, a `key` and a `value`, or an `interface` and a `target` for CPUs and disks. The fields `summary`, `expected_effect`, `risk`, `source`, `support` and `avoid_when` explain the purpose, expected effect, risk, source, conditions and limits. See [web.toml](profiles/web.toml) and [low-latency.toml](profiles/low-latency.toml). The old version 1 format is still supported.

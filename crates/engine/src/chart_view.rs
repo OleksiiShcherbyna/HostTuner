@@ -58,7 +58,7 @@ fn bar_width(width: u16) -> usize {
     (width as usize).saturating_sub(46).clamp(10, 40)
 }
 
-fn row_lines(row: &ChartRow, bar_w: usize) -> Vec<Line<'static>> {
+fn row_lines(row: &ChartRow, bar_w: usize, icons: bool) -> Vec<Line<'static>> {
     let max = row.before_median.max(row.after_median.unwrap_or(0.0));
     let verdict_style = Style::default()
         .fg(verdict_color(row.verdict))
@@ -81,7 +81,18 @@ fn row_lines(row: &ChartRow, bar_w: usize) -> Vec<Line<'static>> {
             format!("({}, {direction})  ", row.unit),
             Style::default().fg(Color::DarkGray),
         ),
-        Span::styled(format!("{delta}{}", row.verdict), verdict_style),
+        Span::styled(
+            format!(
+                "{}{delta}{}",
+                if icons {
+                    verdict_icon(row.verdict)
+                } else {
+                    String::new()
+                },
+                row.verdict
+            ),
+            verdict_style,
+        ),
     ])];
     let after_color = match row.verdict {
         "better" => Color::Green,
@@ -113,7 +124,23 @@ fn row_lines(row: &ChartRow, bar_w: usize) -> Vec<Line<'static>> {
     lines
 }
 
+fn verdict_icon(verdict: &str) -> String {
+    use crate::tui_theme::glyph;
+    let g = match verdict {
+        "better" => glyph::ok(),
+        "worse" => glyph::bad(),
+        "no difference" => glyph::flat(),
+        _ => glyph::warn(),
+    };
+    format!("{g} ")
+}
+
 pub fn lines(data: &ChartData, width: u16) -> Vec<Line<'static>> {
+    lines_with(data, width, false)
+}
+
+/// `icons` adds a status glyph before each verdict; the plain text variant keeps it off.
+pub fn lines_with(data: &ChartData, width: u16, icons: bool) -> Vec<Line<'static>> {
     let bar_w = bar_width(width);
     let mut out = vec![
         Line::styled(
@@ -127,7 +154,7 @@ pub fn lines(data: &ChartData, width: u16) -> Vec<Line<'static>> {
         Line::raw(""),
     ];
     for row in &data.rows {
-        out.extend(row_lines(row, bar_w));
+        out.extend(row_lines(row, bar_w, icons));
     }
     out
 }

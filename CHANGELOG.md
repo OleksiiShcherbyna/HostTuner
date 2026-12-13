@@ -12,6 +12,7 @@ First release candidate.
 - Ethereum node scan: read-only, loopback-only RPC, never reads keys or keystores, never starts or stops clients.
 - `tw fix`: SSH root login off and SSH password login off, each with a preview, a persistent rollback timer and confirmation from a NEW session. Password login is never turned off before a key login is seen in the log.
 - `tw kernel`: build script for a separate machine, side-by-side install, one trial boot, measurement on the candidate, promote and revert. Tunewright never builds a kernel or reboots the server.
+- TUI: step gauge with gradient, Nerd Font icons (plain fallback with `i` or `TW_ICONS=plain`), animated measurement, view tabs, change-per-metric diagram, help overlay.
 - Static `x86_64-unknown-linux-musl` binary with a SHA256 checksum.
 
 Known limits: see the "Limits" section of the README.

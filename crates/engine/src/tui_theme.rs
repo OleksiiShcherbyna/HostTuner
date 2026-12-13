@@ -23,6 +23,13 @@ pub fn panel(title: &str) -> Block<'static> {
         ))
 }
 
+pub fn untitled() -> Block<'static> {
+    Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(DIM))
+}
+
 /// Panel for something that needs a decision (yellow) or warns (red).
 pub fn alert(title: &str, color: Color) -> Block<'static> {
     Block::default()
@@ -35,17 +42,86 @@ pub fn alert(title: &str, color: Color) -> Block<'static> {
         ))
 }
 
-/// Emoji icons with a default emoji presentation (two cells wide everywhere).
-pub const STEP_ICONS: [&str; 9] = ["🔍", "🎯", "📏", "📋", "✅", "🔧", "🔐", "📊", "🔁"];
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static NERD: AtomicBool = AtomicBool::new(true);
+
+/// Icons come from a Nerd Font (Font Awesome glyphs). `TW_ICONS=plain` or the `i` key switches to
+/// plain characters for terminals without such a font.
+pub fn init_icons() {
+    if std::env::var("TW_ICONS").is_ok_and(|v| v == "plain") {
+        NERD.store(false, Ordering::Relaxed);
+    }
+}
+pub fn toggle_icons() {
+    NERD.fetch_xor(true, Ordering::Relaxed);
+}
+pub fn nerd() -> bool {
+    NERD.load(Ordering::Relaxed)
+}
+fn pick(nerd_glyph: &'static str, plain: &'static str) -> &'static str {
+    if nerd() { nerd_glyph } else { plain }
+}
+
+pub fn step_icon(i: usize) -> &'static str {
+    const NERD_SET: [&str; 9] = [
+        "\u{f002}", "\u{f05b}", "\u{f0e4}", "\u{f022}", "\u{f058}", "\u{f0ad}", "\u{f023}",
+        "\u{f080}", "\u{f021}",
+    ];
+    const PLAIN: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    pick(NERD_SET[i % 9], PLAIN[i % 9])
+}
 
 pub fn purpose_icon(id: &str) -> &'static str {
     match id {
-        "web" => "🌐",
-        "database" => "💾",
-        "blockchain" => "🔗",
-        "low-latency" => "⚡",
-        "files" => "📁",
-        _ => "🔍",
+        "web" => pick("\u{f0ac}", "•"),
+        "database" => pick("\u{f1c0}", "•"),
+        "blockchain" => pick("\u{f0c1}", "•"),
+        "low-latency" => pick("\u{f0e7}", "•"),
+        "files" => pick("\u{f07b}", "•"),
+        _ => pick("\u{f128}", "•"),
+    }
+}
+
+pub fn purpose_color(id: &str) -> Color {
+    match id {
+        "web" => Color::Rgb(80, 160, 255),
+        "database" => Color::Rgb(240, 200, 80),
+        "blockchain" => Color::Rgb(190, 120, 255),
+        "low-latency" => Color::Rgb(255, 170, 60),
+        "files" => Color::Rgb(90, 220, 130),
+        _ => Color::Gray,
+    }
+}
+
+pub mod glyph {
+    use super::pick;
+    pub fn ok() -> &'static str {
+        pick("\u{f00c}", "+")
+    }
+    pub fn warn() -> &'static str {
+        pick("\u{f071}", "!")
+    }
+    pub fn bad() -> &'static str {
+        pick("\u{f057}", "x")
+    }
+    pub fn info() -> &'static str {
+        pick("\u{f05a}", "i")
+    }
+    pub fn up() -> &'static str {
+        pick("\u{f062}", "^")
+    }
+    pub fn down() -> &'static str {
+        pick("\u{f063}", "v")
+    }
+    pub fn flat() -> &'static str {
+        pick("\u{f068}", "=")
+    }
+    pub fn server() -> &'static str {
+        pick("\u{f233}", "")
+    }
+    pub fn keyboard() -> &'static str {
+        pick("\u{f11c}", "")
     }
 }
 
@@ -90,7 +166,7 @@ pub fn smooth_bar(fraction: f64, width: usize, tick: usize) -> Vec<Span<'static>
     spans
 }
 
-/// Two lines: a gauge with the step name, and the stepper with icons.
+/// Two lines: a gauge with the step name, and the stepper with icons and a pill on the current step.
 pub fn header(step: usize, width: u16, tick: usize) -> Vec<Line<'static>> {
     let total = STEPS.len();
     let pulse = tick % 8 < 4;
@@ -99,8 +175,8 @@ pub fn header(step: usize, width: u16, tick: usize) -> Vec<Line<'static>> {
     let fraction = (step as f64 + 0.5) / total as f64;
     let mut gauge = vec![
         Span::styled(
-            format!(" {} ", STEP_ICONS[step]),
-            Style::default().add_modifier(Modifier::BOLD),
+            format!(" {} ", step_icon(step)),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             format!("Step {} of {total}  ", step + 1),
@@ -116,33 +192,91 @@ pub fn header(step: usize, width: u16, tick: usize) -> Vec<Line<'static>> {
         STEPS[step],
         Style::default().add_modifier(Modifier::BOLD),
     ));
-    let full: usize = STEPS.iter().map(|n| n.chars().count() + 7).sum();
-    let compact = full > usize::from(width).saturating_sub(4);
+    let full: usize = STEPS.iter().map(|n| n.chars().count() + 6).sum();
+    let compact = full > usize::from(width).saturating_sub(10);
     let mut stepper = vec![Span::raw(" ")];
     for (i, name) in STEPS.iter().enumerate() {
         if i > 0 {
-            stepper.push(Span::styled(" › ", Style::default().fg(DIM)));
+            stepper.push(Span::styled(
+                if nerd() { " \u{f054} " } else { " > " },
+                Style::default().fg(DIM),
+            ));
         }
-        let icon = STEP_ICONS[i];
-        let (lead, style) = match i.cmp(&step) {
-            std::cmp::Ordering::Less => ("✔ ", Style::default().fg(GOOD)),
-            std::cmp::Ordering::Equal => (
-                "",
-                Style::default()
-                    .fg(if pulse { ACCENT } else { Color::White })
-                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-            ),
-            std::cmp::Ordering::Greater => ("", Style::default().fg(DIM)),
-        };
-        let show_name = !compact || i == step;
-        let text = if show_name {
-            format!("{lead}{icon} {name}")
-        } else {
-            format!("{lead}{icon}")
-        };
-        stepper.push(Span::styled(text, style));
+        match i.cmp(&step) {
+            std::cmp::Ordering::Less => stepper.push(Span::styled(
+                format!(
+                    "{} {}",
+                    glyph::ok(),
+                    if compact {
+                        String::new()
+                    } else {
+                        (*name).to_owned()
+                    }
+                )
+                .trim_end()
+                .to_owned(),
+                Style::default().fg(GOOD),
+            )),
+            std::cmp::Ordering::Equal => {
+                let bg = if pulse {
+                    ACCENT
+                } else {
+                    Color::Rgb(90, 220, 240)
+                };
+                if nerd() {
+                    stepper.push(Span::styled("\u{e0b6}", Style::default().fg(bg)));
+                } else {
+                    stepper.push(Span::raw("["));
+                }
+                stepper.push(Span::styled(
+                    format!(" {} {} ", step_icon(i), name),
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(bg)
+                        .add_modifier(Modifier::BOLD),
+                ));
+                if nerd() {
+                    stepper.push(Span::styled("\u{e0b4}", Style::default().fg(bg)));
+                } else {
+                    stepper.push(Span::raw("]"));
+                }
+            }
+            std::cmp::Ordering::Greater => stepper.push(Span::styled(
+                format!(
+                    "{}{}",
+                    step_icon(i),
+                    if compact {
+                        String::new()
+                    } else {
+                        format!(" {name}")
+                    }
+                ),
+                Style::default().fg(DIM),
+            )),
+        }
     }
     vec![Line::from(gauge), Line::from(stepper)]
+}
+
+/// Left and right parts of the main title.
+pub fn title_parts(os: &str) -> (Line<'static>, Line<'static>) {
+    let left = Line::from(vec![
+        Span::styled(
+            format!(" {} ", glyph::server()),
+            Style::default().fg(ACCENT),
+        ),
+        Span::styled(
+            "Tunewright ",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("· server tuning wizard ", Style::default().fg(Color::Gray)),
+    ]);
+    let right = Line::from(Span::styled(
+        format!(" v{} · {os} ", env!("CARGO_PKG_VERSION")),
+        Style::default().fg(DIM),
+    ))
+    .right_aligned();
+    (left, right)
 }
 
 /// "key action" pairs rendered as keycaps.
@@ -192,8 +326,14 @@ fn highlight_line(line: &str) -> Line<'static> {
         ("Dangerous", BAD),
     ] {
         if trimmed.starts_with(prefix) {
+            let icon = match prefix {
+                "Apply (" => glyph::ok(),
+                "Already configured (" => glyph::info(),
+                "Not supported (" => glyph::warn(),
+                _ => glyph::bad(),
+            };
             return Line::from(Span::styled(
-                line.to_owned(),
+                format!("{icon} {line}"),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
             ));
         }
@@ -322,6 +462,6 @@ mod tests {
             .map(|s| s.content.as_ref())
             .collect();
         assert!(narrow.contains("Plan") && !narrow.contains("Keep or roll back"));
-        assert_eq!(STEP_ICONS.len(), STEPS.len());
+        assert!(!step_icon(0).is_empty() && !purpose_icon("web").is_empty());
     }
 }
