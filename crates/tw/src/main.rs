@@ -20,6 +20,12 @@ enum Command {
         profile: String,
     },
     Audit,
+    /// Read-only latency review: CPU isolation, interrupts, idle states, memory, network card, time.
+    Latency {
+        /// CPUs you want to dedicate to the program, for example 2-7. Default: an example split.
+        #[arg(long)]
+        isolate: Option<String>,
+    },
     Bench {
         #[arg(long)]
         after: bool,
@@ -242,6 +248,30 @@ fn main() -> anyhow::Result<()> {
             )?;
             let plan = build_plan(&p, &s);
             print!("{}", report::render_profile(&p, &s, &plan));
+        }
+        Command::Latency { isolate } => {
+            use tw_engine::lowlat;
+            let wanted = match isolate {
+                Some(text) => {
+                    let list = lowlat::parse_cpulist(&text);
+                    anyhow::ensure!(!list.is_empty(), "--isolate needs a CPU list such as 2-7");
+                    Some(list)
+                }
+                None => None,
+            };
+            let host = scan_host();
+            let l = lowlat::gather(
+                std::path::Path::new("/"),
+                host.virtualization.is_some(),
+                &lowlat::system_runner,
+            );
+            if let Some(list) = &wanted {
+                lowlat::check_isolation(&l, list)?;
+            }
+            print!(
+                "{}",
+                lowlat::render(&l, &lowlat::findings(&l, wanted.as_deref()))
+            );
         }
         Command::Audit => {
             let s = scan_host();
