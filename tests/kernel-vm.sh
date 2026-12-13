@@ -92,7 +92,8 @@ test "$(grub-editenv list | grep ^saved_entry= || true)" = "$(cat /var/tmp/saved
 ok=0
 for try in 1 2 3; do
   echo MEASURE | tw kernel measure --cpu-only >/var/tmp/measure.txt 2>&1 || { cat /var/tmp/measure.txt; fail "measure"; }
-  if tw kernel status >/dev/null && printf 'x\n' | tw kernel promote 2>&1 | grep -q 'Worse than'; then echo "try $try: measured worse (VM noise); repeating"; else ok=1; break; fi
+  verdict=$(printf 'x\n' | tw kernel promote 2>&1 || true)
+  if [[ $verdict == *'Worse than'* ]]; then echo "try $try: measured worse (VM noise); repeating"; else ok=1; break; fi
 done
 cat /var/tmp/measure.txt | tail -5
 if printf 'nope\n' | tw kernel promote >/dev/null 2>&1; then fail "promoted without MAKE DEFAULT"; fi
