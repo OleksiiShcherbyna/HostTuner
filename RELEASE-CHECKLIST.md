@@ -38,3 +38,13 @@ Stop and ask for help if a step does not give the result shown.
 - [ ] Only then publish `dist/tw-*-x86_64-linux-musl` together with `dist/SHA256SUMS`, and tag the version in git.
 
 Never publish a file you did not test in step C. Never skip the checksum.
+
+## Signing the checksum file
+
+Maintainer only; the private key never leaves the maintainer's machine.
+
+    tests/release.sh                                  # builds dist/ and SHA256SUMS
+    tests/sign.sh sign ~/.ssh/release_ed25519         # writes dist/SHA256SUMS.sig
+    tests/sign.sh verify ~/.ssh/release_ed25519.pub   # what a downloader does
+
+Publish `SHA256SUMS`, `SHA256SUMS.sig` and the public key (with its fingerprint on a second channel).
