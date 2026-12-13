@@ -307,12 +307,11 @@ fn fix(vm: &Vm, log: &mut Log) -> Result<()> {
         &vm.sudo(&format!("test ! -e {pw_file}"))?,
         "preview must not write a file",
     )?;
-    // Drop every key-login line from the journal: the password fix must then be refused.
-    need(
-        &vm.sudo("journalctl --rotate; journalctl --vacuum-time=1s >/dev/null 2>&1; sleep 2")?,
-        "vacuum journal",
+    // Drop every key-login line from the journal, in the SAME session as the apply (a new SSH
+    // login would add a fresh key-login line). The password fix must then be refused.
+    let refused = vm.sudo(
+        "sleep 3; journalctl --rotate; journalctl --vacuum-time=1s >/dev/null 2>&1; sleep 2; printf 'APPLY\\nKEY LOGIN OK\\n' | tw fix apply ssh-password-off",
     )?;
-    let refused = vm.sudo("printf 'APPLY\\nKEY LOGIN OK\\n' | tw fix apply ssh-password-off")?;
     need_fail(&refused, "password fix without key-login evidence")?;
     need_has(&refused, "no successful key login", "refusal text")?;
     need(
