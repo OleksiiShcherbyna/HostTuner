@@ -329,7 +329,7 @@ impl Vm {
         Ok(())
     }
 
-    fn ssh_command(&self) -> Command {
+    pub fn ssh_command(&self) -> Command {
         let mut c = Command::new("ssh");
         c.args(["-i", &self.dir.join("key").to_string_lossy()])
             .args(["-p", &self.port.to_string()])

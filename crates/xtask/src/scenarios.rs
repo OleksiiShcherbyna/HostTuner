@@ -97,7 +97,8 @@ pub fn run(distro: &str, mode: &str) -> Result<()> {
             .status()?;
         ensure!(status.success(), "cargo build failed");
     }
-    let vm = Vm::boot(distro, None)?;
+    let prefer = matches!(mode, "bench" | "show").then_some("bench");
+    let vm = Vm::boot(distro, prefer)?;
     log.line(&format!(
         "{} started from snapshot `{}`",
         vm.distro.name, vm.booted
@@ -109,6 +110,12 @@ pub fn run(distro: &str, mode: &str) -> Result<()> {
         "release" => release(&vm, &mut log),
         "fix" => fix(&vm, &mut log),
         "kernel" => kernel(&vm, &mut log),
+        "run" => run_path(&vm, &mut log),
+        "profiles" => profiles(&vm, &mut log),
+        "node" => node(&vm, &mut log),
+        "tui" => tui_flow(&vm, &mut log),
+        "bench" => bench(&vm, &mut log),
+        "show" => show(&vm, &mut log),
         _ => bail!("unknown mode"),
     };
     match &result {
@@ -720,5 +727,788 @@ fn kernel(vm: &Vm, log: &mut Log) -> Result<()> {
         ensure!(!grub_next()?, "abandon left next_entry");
         log.pass("abandon");
     }
+    Ok(())
+}
+
+const BASELINE: &str = "/var/lib/tunewright/benchmarks/baseline.json";
+const SWAP_CONF: &str = "/etc/sysctl.d/91-tunewright-low-latency.conf";
+
+/// `tw run`: the full guided path, refusals and the rollback, with typed consent words.
+fn run_path(vm: &Vm, log: &mut Log) -> Result<()> {
+    vm.push(Path::new("target/release/tw"), "/usr/local/bin/tw", "0755")?;
+    need(
+        &vm.sudo("rm -rf /var/lib/tunewright; sysctl -w vm.swappiness=60 >/dev/null")?,
+        "start state",
+    )?;
+
+    log.step("1 without root: refused, nothing changes");
+    let out = vm.run_plain("tw run --profile low-latency --cpu-only </dev/null")?;
+    need_fail(&out, "run without root")?;
+    need_has(&out, "sudo", "sudo hint")?;
+    log.pass("refused without root");
+
+    log.step("2 declining the measurement: no load starts");
+    let out = vm.sudo("printf 'no\\n' | tw run --profile low-latency --cpu-only")?;
+    need_fail(&out, "a refusal must not count as success")?;
+    need_has(&out, "Step 3 of 9", "measurement step shown")?;
+    need(
+        &vm.sudo(&format!("test ! -e {BASELINE}"))?,
+        "no baseline without consent",
+    )?;
+    ensure!(swappiness(vm)? == "60", "swappiness changed");
+    log.pass("declined measurement");
+
+    log.step("3 declining consent: no changes");
+    let out = vm.sudo("printf 'MEASURE\\nno\\n' | tw run --profile low-latency --cpu-only")?;
+    need_fail(&out, "a refusal must not count as success")?;
+    need_has(&out, "Step 5 of 9", "consent step shown")?;
+    need_has(&out, "What the words mean", "glossary shown")?;
+    ensure!(
+        swappiness(vm)? == "60",
+        "swappiness changed without consent"
+    );
+    need(
+        &vm.sudo(&format!("test ! -e {SWAP_CONF}"))?,
+        "no file without consent",
+    )?;
+    log.pass("declined consent");
+
+    log.step("4 full path with rollback");
+    let out = vm.sudo("printf 'MEASURE\\nAPPLY\\nMEASURE\\nROLLBACK\\n' | tw run --profile low-latency --cpu-only")?;
+    need(&out, "full path")?;
+    for n in 1..=9 {
+        need_has(&out, &format!("Step {n} of 9"), &format!("step {n}"))?;
+    }
+    for (needle, what) in [
+        ("BASELINE", "baseline chart"),
+        ("BEFORE / AFTER", "before/after chart"),
+        ("SERVER OPTIMIZATION ANALYSIS", "analysis text"),
+        ("Recommendation:", "recommendation"),
+        ("Not verified: this server is virtual", "VM caveat"),
+        (
+            "was cancelled. The previous values were restored",
+            "rollback confirmation",
+        ),
+    ] {
+        need_has(&out, needle, what)?;
+    }
+    ensure!(swappiness(vm)? == "60", "swappiness did not return");
+    need(
+        &vm.sudo(&format!("test ! -e {SWAP_CONF}"))?,
+        "settings file removed",
+    )?;
+    log.pass("full path and rollback");
+
+    log.step("5 keep, then manual rollback");
+    let out = vm.sudo(
+        "printf 'MEASURE\\nAPPLY\\nMEASURE\\nKEEP\\n' | tw run --profile low-latency --cpu-only",
+    )?;
+    need(&out, "KEEP path")?;
+    ensure!(swappiness(vm)? == "10", "the setting did not stay");
+    let id = id_after(&out.stdout, "sudo tw rollback ")?;
+    need(&vm.sudo(&format!("tw rollback {id}"))?, "manual rollback")?;
+    ensure!(
+        swappiness(vm)? == "60",
+        "manual rollback did not restore the value"
+    );
+    log.pass("keep and manual rollback");
+
+    log.step("6 diagnostics only, and the file-server alias");
+    need_has(
+        &vm.sudo("tw run --profile common --cpu-only </dev/null")?,
+        "no changes will be made",
+        "common changes nothing",
+    )?;
+    let out = vm.sudo("printf 'MEASURE\\n' | tw run --profile file-server --cpu-only")?;
+    ensure!(
+        out.text().contains("File") || out.text().contains("files"),
+        "file-server alias did not work"
+    );
+    ensure!(swappiness(vm)? == "60", "file-server changed swappiness");
+    log.pass("diagnostics only and alias");
+    Ok(())
+}
+
+const PRESSURE: &str = r#"import socket,time
+s=socket.socket()
+s.bind(('127.0.0.1',18443))
+s.listen(65535)
+clients=[]
+while True:
+    c=socket.socket()
+    c.setblocking(False)
+    c.connect_ex(('127.0.0.1',18443))
+    clients.append(c)
+    if len(clients)>320:
+        clients.pop(150).close()
+    time.sleep(.004)
+"#;
+
+/// Settings that need evidence, apply through a reboot, foreign files, TuneD, separate consent, mid-package failure.
+fn profiles(vm: &Vm, log: &mut Log) -> Result<()> {
+    vm.push(Path::new("target/release/tw"), "/usr/local/bin/tw", "0755")?;
+    let virt = vm.sudo("systemd-detect-virt")?;
+    ensure!(
+        ["qemu", "kvm"].contains(&virt.stdout.trim()),
+        "this test runs only in a disposable QEMU guest"
+    );
+
+    log.step("1 listen backlog: apply with a full queue, confirm, survive a reboot, roll back");
+    need(
+        &vm.sudo(&format!(
+            "rm -rf /var/lib/tunewright /var/lib/tw-test; mkdir -p /var/lib/tw-test; cd /var/lib/tw-test; cat /proc/sys/kernel/random/boot_id >boot; sysctl -w net.core.somaxconn=128 vm.swappiness=60 >/dev/null; echo MEASURE | tw bench --cpu-only >/dev/null; cat >pressure.py <<'PY'\n{PRESSURE}PY\nsystemd-run --quiet --unit=tw-pressure /usr/bin/python3 /var/lib/tw-test/pressure.py; sleep 3"
+        ))?,
+        "start the full-queue listener",
+    )?;
+    let out = vm.sudo("cd /var/lib/tw-test; printf 'APPLY\\n' | tw apply web")?;
+    need(&out, "apply web")?;
+    let id = id_after(&out.stdout, "sudo tw confirm ")?;
+    need(
+        &vm.sudo(&format!("tw confirm {id}; systemctl stop tw-pressure"))?,
+        "confirm",
+    )?;
+    need(
+        &vm.sudo("test \"$(sysctl -n net.core.somaxconn)\" = 4096 && cat /etc/sysctl.d/90-tunewright-web-listen-backlog.conf; sync")?,
+        "value and file after apply",
+    )?;
+    vm.reboot_and_wait()?;
+    need(
+        &vm.sudo("for i in $(seq 1 60); do systemctl is-active --quiet systemd-sysctl.service && break; sleep 2; done; test \"$(cat /proc/sys/kernel/random/boot_id)\" != \"$(cat /var/lib/tw-test/boot)\"")?,
+        "the guest really rebooted",
+    )?;
+    need(
+        &vm.sudo(&format!(
+            "test \"$(sysctl -n net.core.somaxconn)\" = 4096 && test ! -e /etc/systemd/system/tunewright-rollback-{id}.timer && grep -q '\"state\": \"confirmed\"' /var/lib/tunewright/transactions/{id}.json"
+        ))?,
+        "setting survived the reboot, timer gone, state confirmed",
+    )?;
+    need(
+        &vm.sudo(&format!("tw rollback {id}; test \"$(sysctl -n net.core.somaxconn)\" = 128 && test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf"))?,
+        "rollback after the reboot",
+    )?;
+    log.pass("confirm, reboot and rollback");
+
+    // Test inputs prepared on the host.
+    let tmp = std::env::temp_dir().join(format!("tw-xtask-{}", std::process::id()));
+    fs::create_dir_all(&tmp)?;
+    let fault = tmp.join("fault.so");
+    let gcc = Command::new("gcc")
+        .args(["-shared", "-fPIC", "-O2", "-o"])
+        .arg(&fault)
+        .args(["tests/fail-scheduler.c", "-ldl"])
+        .status()?;
+    ensure!(gcc.success(), "could not build tests/fail-scheduler.c");
+    vm.push(&fault, "/tmp/fault.so", "0755")?;
+    let reboot_profile = tmp.join("reboot-test.toml");
+    fs::write(
+        &reboot_profile,
+        fs::read_to_string("profiles/low-latency.toml")?
+            .replace("reboot_required = false", "reboot_required = true"),
+    )?;
+    vm.push(
+        &reboot_profile,
+        "/etc/tunewright/profiles/reboot-test.toml",
+        "0644",
+    )?;
+    let _ = fs::remove_dir_all(&tmp);
+    let file = "/etc/sysctl.d/91-tunewright-low-latency.conf";
+
+    log.step("2 a foreign sysctl file wins: the plan reports it and nothing is applied");
+    need(
+        &vm.sudo("cd /var/lib/tw-test; sysctl -w vm.swappiness=60 >/dev/null; echo MEASURE | tw bench --cpu-only >/dev/null")?,
+        "fresh baseline",
+    )?;
+    need(
+        &vm.sudo(&format!("test ! -e {file} && test ! -e /etc/sysctl.d/98-other.conf && echo '-vm/swappiness = 40' >/etc/sysctl.d/98-other.conf && sha256sum /etc/sysctl.d/98-other.conf >/var/lib/tw-test/other.sha"))?,
+        "foreign file",
+    )?;
+    need_has(
+        &vm.sudo("tw plan low-latency")?,
+        "98-other.conf",
+        "conflict named in the plan",
+    )?;
+    let _ = vm.sudo("printf 'APPLY\\n' | tw apply low-latency")?;
+    ensure!(
+        swappiness(vm)? == "60",
+        "swappiness changed despite the foreign file"
+    );
+    need(
+        &vm.sudo(&format!("test ! -e {file} && sha256sum -c /var/lib/tw-test/other.sha >/dev/null; rm -f /etc/sysctl.d/98-other.conf"))?,
+        "own file absent, foreign file untouched",
+    )?;
+    log.pass("foreign sysctl file respected");
+
+    log.step("3 an active TuneD unit stops all changes");
+    need(
+        &vm.sudo("systemd-run --quiet --unit=tuned.service --collect /usr/bin/sleep 120")?,
+        "stand-in unit",
+    )?;
+    let plan = vm.sudo("tw plan low-latency")?;
+    need_has(&plan, "TuneD", "TuneD named")?;
+    need_has(&plan, "Apply (0)", "nothing to apply")?;
+    need(
+        &vm.sudo("systemctl stop tuned.service")?,
+        "stop the stand-in",
+    )?;
+    log.pass("TuneD unit detection");
+
+    log.step("4 a profile that needs a reboot requires separate consent");
+    let declined = vm.sudo("printf 'APPLY\\n' | tw apply reboot-test")?;
+    need_fail(&declined, "apply without the reboot word")?;
+    need_has(&declined, "No separate consent", "refusal text")?;
+    ensure!(swappiness(vm)? == "60", "changed without reboot consent");
+    need(
+        &vm.sudo(&format!("test ! -e {file}"))?,
+        "no file without reboot consent",
+    )?;
+    need(
+        &vm.sudo("printf 'APPLY\\nWITH REBOOT\\n' | tw apply reboot-test >/dev/null")?,
+        "apply with both words",
+    )?;
+    ensure!(swappiness(vm)? == "10", "not applied with consent");
+    need(&vm.sudo("tw rollback latest")?, "rollback")?;
+    log.pass("separate consent for reboot settings");
+
+    log.step("5 a failure in the middle of a package restores the original state");
+    need(
+        &vm.sudo(&format!(
+            "snap(){{ cat /proc/sys/vm/swappiness /sys/block/vd*/queue/scheduler; }}; snap >/tmp/before; printf 'APPLY\\n' | LD_PRELOAD=/tmp/fault.so tw apply low-latency >/tmp/fault 2>&1 && exit 1; grep -qF 'The original state was restored' /tmp/fault && grep -q 'queue/scheduler' /tmp/fault && snap >/tmp/after && cmp /tmp/before /tmp/after && test ! -e {file}"
+        ))?,
+        "mid-package failure is fully undone",
+    )?;
+    log.pass("mid-package rollback");
+    need(
+        &vm.sudo("rm -f /etc/tunewright/profiles/reboot-test.toml /tmp/fault.so")?,
+        "cleanup",
+    )?;
+    Ok(())
+}
+
+/// Mock Ethereum clients in the guest. No real keys, no real network.
+fn node(vm: &Vm, log: &mut Log) -> Result<()> {
+    vm.push(Path::new("target/release/tw"), "/usr/local/bin/tw", "0755")?;
+    let tmp = std::env::temp_dir().join(format!("tw-xtask-node-{}", std::process::id()));
+    fs::create_dir_all(&tmp)?;
+    let so = tmp.join("trace-open.so");
+    let gcc = Command::new("gcc")
+        .args(["-shared", "-fPIC", "-O1", "-o"])
+        .arg(&so)
+        .args(["tests/trace-open.c", "-ldl"])
+        .status()?;
+    ensure!(gcc.success(), "could not build tests/trace-open.c");
+    vm.push(&so, "/tmp/trace-open.so", "0755")?;
+    let _ = fs::remove_dir_all(&tmp);
+    vm.push(
+        Path::new("crates/xtask/guest/geth.py"),
+        "/opt/tw-mock/bin/geth",
+        "0755",
+    )?;
+    vm.push(
+        Path::new("crates/xtask/guest/lighthouse.py"),
+        "/opt/tw-mock/bin/lighthouse",
+        "0755",
+    )?;
+    need(
+        &vm.sudo("rm -rf /var/lib/eth /var/lib/tunewright; mkdir -p /var/lib/eth/geth/keystore /var/lib/eth/lh/validators; echo CANARY-PRIVATE-KEY >/var/lib/eth/geth/keystore/UTC--canary; echo CANARY-PRIVATE-KEY >/var/lib/eth/lh/validators/voting-keystore.json; sysctl -w vm.swappiness=60 >/dev/null")?,
+        "canary key files",
+    )?;
+    let start_mocks = |flag: &str| -> Result<()> {
+        let script = format!(
+            "pkill -f /opt/tw-mock/bin/ 2>/dev/null; sleep 1; setsid /opt/tw-mock/bin/geth {flag} --datadir /var/lib/eth/geth --http --http.port 8545 --password=hunter2 >/dev/null 2>&1 & setsid /opt/tw-mock/bin/lighthouse bn --network sepolia --datadir=/var/lib/eth/lh --http --http-port 5052 --validators-dir /var/lib/eth/lh/validators >/dev/null 2>&1 & for i in $(seq 30); do ss -ltn | grep -q 127.0.0.1:8545 && ss -ltn | grep -q 127.0.0.1:5052 && exit 0; sleep 1; done; exit 1"
+        );
+        need(&vm.sudo(&script)?, "mock clients did not start")
+    };
+    start_mocks("--sepolia")?;
+
+    log.step("1 read-only node check finds clients and never touches key paths");
+    let out = vm.sudo("rm -f /tmp/trace.log; TW_TRACE_FILE=/tmp/trace.log LD_PRELOAD=/tmp/trace-open.so tw node --network testnet 2>&1")?;
+    need(&out, "tw node")?;
+    for (needle, what) in [
+        ("geth (execution)", "geth detected"),
+        ("lighthouse (consensus)", "lighthouse detected"),
+    ] {
+        need_has(&out, needle, what)?;
+    }
+    let text = out.text();
+    ensure!(
+        text.contains("[live] geth") && text.contains("peers 12") && text.contains("lag 2 blocks"),
+        "no live execution state: {text}"
+    );
+    ensure!(
+        text.contains("[live] lighthouse")
+            && text.contains("sync distance 4")
+            && text.contains("peers 31"),
+        "no live consensus state"
+    );
+    for leak in ["hunter2", "CANARY", "keystore", "/validators"] {
+        ensure!(
+            !text.to_lowercase().contains(&leak.to_lowercase()),
+            "report leaks {leak}"
+        );
+    }
+    let trace = vm.sudo("cat /tmp/trace.log")?.stdout;
+    ensure!(
+        !trace.trim().is_empty(),
+        "the tracer recorded nothing, so the test proves nothing"
+    );
+    ensure!(
+        trace.contains("/proc/mounts"),
+        "the tracer did not see the expected reads"
+    );
+    for secret in [
+        "keystore",
+        "validators",
+        "jwt",
+        "password",
+        "nodekey",
+        "wallet",
+        "secret",
+    ] {
+        ensure!(
+            !trace.to_lowercase().contains(secret),
+            "tw touched a secret path ({secret}): {trace}"
+        );
+    }
+    log.pass("node check is read-only and never touches secrets");
+
+    log.step("2 network gate: an unknown network is refused when testnet is declared");
+    start_mocks("")?;
+    let out = vm.sudo("printf 'MEASURE\\n' | tw run --profile ethereum-node --cpu-only")?;
+    need_fail(&out, "unknown network")?;
+    need_has(&out, "you declared testnet", "mismatch message")?;
+    need(
+        &vm.sudo(&format!("test ! -e {BASELINE}"))?,
+        "no baseline before the gate",
+    )?;
+    log.pass("network gate");
+
+    log.step("3 mainnet needs the typed phrase");
+    let out = vm.sudo(
+        "printf 'MEASURE\\nno\\n' | tw run --profile ethereum-node --cpu-only --network mainnet",
+    )?;
+    need_fail(&out, "mainnet without the phrase")?;
+    need_has(&out, "WARNING: MAINNET", "strong warning")?;
+    need_has(&out, "Mainnet was not confirmed", "refusal")?;
+    need(
+        &vm.sudo(&format!("test ! -e {BASELINE}"))?,
+        "no baseline without mainnet consent",
+    )?;
+    log.pass("mainnet consent");
+
+    log.step("4 testnet path: evidence is required, the VM has none");
+    start_mocks("--sepolia")?;
+    let out = vm.sudo("printf 'MEASURE\\n' | tw run --profile ethereum-node --cpu-only")?;
+    need_has(
+        &out,
+        "Required evidence is missing: bare-metal",
+        "governor gated",
+    )?;
+    need_has(
+        &out,
+        "Required evidence is missing: swap-pressure",
+        "swappiness gated",
+    )?;
+    need_has(&out, "There are no suitable changes", "empty plan")?;
+    ensure!(
+        swappiness(vm)? == "60",
+        "swappiness changed without evidence"
+    );
+    need(&vm.sudo("rm -rf /var/lib/tunewright")?, "reset")?;
+    log.pass("evidence gating on a node profile");
+
+    log.step("5 node metrics before and after");
+    let b1 =
+        vm.sudo("printf 'MEASURE\\n' | tw bench --node-rpc-port 8545 --node-beacon-port 5052")?;
+    need(&b1, "baseline node bench")?;
+    need_has(&b1, "node RPC latency: 5 runs", "RPC series")?;
+    need_has(&b1, "node sync lag: 5 runs", "sync lag series")?;
+    let b2 = vm.sudo(
+        "printf 'MEASURE\\n' | tw bench --after --node-rpc-port 8545 --node-beacon-port 5052",
+    )?;
+    need(&b2, "after node bench")?;
+    need_has(
+        &b2,
+        "node RPC latency: before [5 runs",
+        "before/after RPC row",
+    )?;
+    need_has(&b2, "Latency p95", "p95/p99 for RPC")?;
+    let json = vm.sudo("tw report --format json")?;
+    need(&json, "json export")?;
+    let v: serde_json::Value = serde_json::from_str(&json.stdout)?;
+    let verdicts = &v["verdicts"];
+    for key in ["node RPC latency", "node RPC latency p99", "node sync lag"] {
+        ensure!(
+            verdicts.get(key).is_some(),
+            "no verdict for {key}: {verdicts}"
+        );
+    }
+    log.pass("node metrics");
+
+    log.step("6 a closed API port is an error, never a success");
+    need(
+        &vm.sudo("pkill -f /opt/tw-mock/bin/geth; sleep 1; true")?,
+        "stop geth",
+    )?;
+    let out = vm.sudo("printf 'MEASURE\\n' | tw bench --after --node-rpc-port 8545")?;
+    ensure!(
+        out.text().contains("RESULT NOT CONFIRMED") || out.text().contains("unconfirmed"),
+        "a dead RPC was not reported as unconfirmed: {}",
+        out.text()
+    );
+    need(&vm.sudo("pkill -f /opt/tw-mock/bin/; true")?, "cleanup")?;
+    log.pass("closed port is unconfirmed");
+    Ok(())
+}
+
+/// Starts the real TUI in the guest through `ssh -tt` with a pseudo-terminal.
+fn start_tui(vm: &Vm) -> Result<crate::pty::Term> {
+    start_tui_size(vm, 45, 170)
+}
+
+fn start_tui_size(vm: &Vm, rows: u16, cols: u16) -> Result<crate::pty::Term> {
+    let mut cmd = vm.ssh_command();
+    cmd.args(["-tt", "sudo env TERM=xterm-256color tw"]);
+    crate::pty::Term::spawn(cmd, rows, cols)
+}
+
+fn until(
+    what: &str,
+    limit: Duration,
+    term: &mut crate::pty::Term,
+    cond: &dyn Fn() -> Result<bool>,
+) -> Result<()> {
+    let end = Instant::now() + limit;
+    while Instant::now() < end {
+        if cond()? {
+            return Ok(());
+        }
+        term.settle(1.0);
+    }
+    bail!("did not happen: {what}")
+}
+
+/// After `!` some plans ask for a separate reboot consent: answer only if that screen shows.
+fn reboot_prompt(term: &mut crate::pty::Term) -> Result<()> {
+    term.settle(4.0);
+    if term.has("manual") {
+        term.send("R", 0.5)?;
+    }
+    Ok(())
+}
+
+/// The TUI end to end: refusal without a measurement, measure, apply, keep, then roll back.
+fn tui_flow(vm: &Vm, log: &mut Log) -> Result<()> {
+    vm.push(Path::new("target/release/tw"), "/usr/local/bin/tw", "0755")?;
+    need(
+        &vm.sudo("rm -rf /var/lib/tunewright; sysctl -w vm.swappiness=60 >/dev/null")?,
+        "start state",
+    )?;
+    let sw_is = |want: &'static str| move || -> Result<bool> { Ok(swappiness(vm)? == want) };
+    let base_exists = || -> Result<bool> { Ok(vm.sudo(&format!("test -e {BASELINE}"))?.ok()) };
+    log.step("1 the background check finishes and the task list appears");
+    let mut t = start_tui(vm)?;
+    t.wait("listening ports", Duration::from_secs(900))?;
+    log.pass("start screen with the server card");
+
+    log.step("2 apply without a baseline measurement is refused");
+    for _ in 0..3 {
+        t.send("\x1b[B", 0.4)?;
+    }
+    t.send("\r", 0.4)?;
+    t.settle(8.0);
+    ensure!(
+        swappiness(vm)? == "60",
+        "swappiness changed before any consent"
+    );
+    t.send("a", 0.4)?;
+    t.wait("apply", Duration::from_secs(60))?;
+    t.send("!", 0.4)?;
+    reboot_prompt(&mut t)?;
+    t.settle(5.0);
+    ensure!(swappiness(vm)? == "60", "applied without a baseline");
+    ensure!(!base_exists()?, "a baseline appeared without a measurement");
+    log.pass("apply without a measurement was refused");
+
+    log.step("3 measure, then apply and keep");
+    t.send("m", 2.0)?;
+    t.send("M", 0.4)?;
+    until(
+        "baseline saved",
+        Duration::from_secs(420),
+        &mut t,
+        &base_exists,
+    )?;
+    t.settle(5.0);
+    t.send("a", 0.4)?;
+    t.wait("apply", Duration::from_secs(60))?;
+    t.send("!", 0.4)?;
+    reboot_prompt(&mut t)?;
+    until(
+        "swappiness became 10",
+        Duration::from_secs(120),
+        &mut t,
+        &sw_is("10"),
+    )?;
+    t.settle(3.0);
+    t.send("k", 2.0)?;
+    ensure!(swappiness(vm)? == "10", "the kept change did not stay");
+    t.send("q", 1.0)?;
+    log.pass("measure, apply, keep");
+
+    log.step("4 roll back from the command line");
+    need(
+        &vm.sudo("tw rollback latest >/dev/null")?,
+        "rollback latest",
+    )?;
+    ensure!(swappiness(vm)? == "60", "swappiness did not return");
+    need(
+        &vm.sudo(&format!("test ! -e {SWAP_CONF}"))?,
+        "settings file removed",
+    )?;
+    log.pass("rollback after the TUI");
+    Ok(())
+}
+
+/// Guest with sysbench, fio, cyclictest, iperf3, wrk, a pgbench database and loopback services.
+fn ensure_bench_guest(vm: &Vm, log: &mut Log) -> Result<()> {
+    let virt = vm.sudo("systemd-detect-virt")?;
+    ensure!(
+        ["qemu", "kvm"].contains(&virt.stdout.trim()),
+        "this test runs only in a disposable QEMU guest"
+    );
+    if vm.booted != "bench" {
+        log.step("prepare the bench guest (packages, database, loopback services); saved as snapshot `bench`");
+        vm.push(
+            Path::new("crates/xtask/guest/bench-setup.sh"),
+            "/tmp/bench-setup.sh",
+            "0755",
+        )?;
+        need(
+            &vm.sudo("TW_DISPOSABLE_GUEST=1 bash /tmp/bench-setup.sh")?,
+            "bench setup",
+        )?;
+        vm.save_snapshot("bench")?;
+        log.pass("bench guest prepared");
+    }
+    Ok(())
+}
+
+fn bench(vm: &Vm, log: &mut Log) -> Result<()> {
+    ensure_bench_guest(vm, log)?;
+    vm.push(Path::new("target/release/tw"), "/usr/local/bin/tw", "0755")?;
+    let args = "--pgbench-db twbench --wrk-url http://127.0.0.1:18080/ --iperf-peer 127.0.0.1 --fio-scratch";
+    need(
+        &vm.sudo("rm -rf /var/lib/tunewright; sysctl -w vm.swappiness=60 >/dev/null")?,
+        "start state",
+    )?;
+
+    log.step("1 declined consent starts no load");
+    let out = vm.sudo(&format!("echo NO | tw bench {args}"))?;
+    need_fail(&out, "bench without MEASURE")?;
+    need_has(&out, "No load was started", "no load")?;
+
+    log.step("2 baseline, then apply, then the same tests again");
+    need(
+        &vm.sudo(&format!("echo MEASURE | tw bench {args}"))?,
+        "baseline",
+    )?;
+    need_fail(
+        &vm.sudo("tw report --format json")?,
+        "a report without an after measurement",
+    )?;
+    ensure!(swappiness(vm)? == "60", "swappiness is not 60");
+    let apply = vm.sudo("printf 'APPLY\\n' | tw apply low-latency")?;
+    need(&apply, "apply")?;
+    let id = id_after(&apply.stdout, "sudo tw rollback ")?;
+    ensure!(swappiness(vm)? == "10", "the change was not applied");
+    let after = vm.sudo(&format!("echo MEASURE | tw bench --after {args}"))?;
+    need(&after, "after")?;
+    let json = vm.sudo("tw report --format json")?;
+    need(&json, "json export")?;
+    let md = vm.sudo("tw report --format markdown")?;
+    need(&md, "markdown export")?;
+    need(&vm.sudo(&format!("tw rollback {id}"))?, "rollback")?;
+    ensure!(swappiness(vm)? == "60", "swappiness did not return");
+    need(
+        &vm.sudo(&format!("test ! -e {SWAP_CONF}"))?,
+        "settings file removed",
+    )?;
+    log.pass("rollback");
+
+    log.step("3 the series are complete and the exports agree with the screen");
+    let data: serde_json::Value = serde_json::from_str(&json.stdout)?;
+    ensure!(
+        data["before"]["baseline_id"] == data["after"]["baseline_id"],
+        "before and after belong to different baselines"
+    );
+    ensure!(
+        data["comparison"].as_str().map(str::trim) == Some(after.stdout.trim()),
+        "the exported comparison differs from the printed one"
+    );
+    ensure!(
+        md.stdout.starts_with("# Tunewright"),
+        "markdown does not start with the title"
+    );
+    let want = [
+        "sysbench CPU",
+        "sysbench memory",
+        "fio",
+        "iperf3",
+        "cyclictest",
+        "pgbench",
+        "wrk",
+    ];
+    for stage in ["before", "after"] {
+        let m = &data[stage];
+        ensure!(
+            m["cpu_runs"].as_array().map(Vec::len) == Some(5),
+            "{stage}: not five CPU runs"
+        );
+        let tools = m["tools"].as_array().context("no tools")?;
+        let mut names: Vec<&str> = tools.iter().filter_map(|t| t["tool"].as_str()).collect();
+        names.sort_unstable();
+        let mut expected = want.to_vec();
+        expected.sort_unstable();
+        ensure!(names == expected, "{stage}: tools differ: {names:?}");
+        for t in tools {
+            let name = t["tool"].as_str().unwrap_or("?");
+            let runs = t["runs"].as_array().context("no runs")?;
+            ensure!(runs.len() == 5, "{stage} {name}: {} runs", runs.len());
+            ensure!(
+                t["errors"].as_array().is_none_or(|e| e.is_empty()),
+                "{stage} {name}: errors {}",
+                t["errors"]
+            );
+            let mut values: Vec<f64> = runs.iter().filter_map(|r| r["value"].as_f64()).collect();
+            values.sort_by(|a, b| a.total_cmp(b));
+            ensure!(
+                t["stats"]["median"].as_f64() == values.get(2).copied(),
+                "{stage} {name}: median is not the middle run"
+            );
+            if name != "iperf3" {
+                for r in runs {
+                    let (p95, p99) = (
+                        r["p95_us"].as_f64().unwrap_or(-1.0),
+                        r["p99_us"].as_f64().unwrap_or(-1.0),
+                    );
+                    ensure!(
+                        0.0 <= p95 && p95 <= p99,
+                        "{stage} {name}: p95/p99 out of order"
+                    );
+                }
+            }
+        }
+    }
+    ensure!(
+        !data["comparison"]
+            .as_str()
+            .unwrap_or("")
+            .contains("NOT CONFIRMED"),
+        "the comparison contains NOT CONFIRMED"
+    );
+    log.pass("complete series and exports");
+    Ok(())
+}
+
+/// Records `tw run` and the TUI for the screenshots in artifacts/show/.
+fn show(vm: &Vm, log: &mut Log) -> Result<()> {
+    ensure_bench_guest(vm, log)?;
+    vm.push(Path::new("target/release/tw"), "/usr/local/bin/tw", "0755")?;
+    let out_dir = PathBuf::from("artifacts/show");
+    fs::create_dir_all(&out_dir)?;
+    let name = vm.distro.name;
+    need(
+        &vm.sudo("sysctl -w vm.swappiness=60 >/dev/null; rm -rf /var/lib/tunewright")?,
+        "start state",
+    )?;
+
+    log.step("1 tw run with charts and analysis");
+    let run = vm.sudo("printf 'MEASURE\\nAPPLY\\nMEASURE\\nKEEP\\n' | tw run --profile low-latency --iperf-peer 127.0.0.1")?;
+    fs::write(out_dir.join(format!("{name}-run.txt")), run.text())?;
+    need(&run, "tw run")?;
+    let id = id_after(&run.stdout, "sudo tw rollback ")?;
+    need(
+        &vm.sudo(&format!(
+            "tw rollback {id} >/dev/null; rm -rf /var/lib/tunewright"
+        ))?,
+        "rollback",
+    )?;
+    ensure!(swappiness(vm)? == "60", "swappiness did not return");
+    log.pass("run recorded");
+
+    log.step("2 the TUI recorded with named checkpoints");
+    let mut t = start_tui_size(vm, 48, 170)?;
+    let have = |f: &str| -> Result<bool> {
+        Ok(vm
+            .sudo(&format!("test -e /var/lib/tunewright/benchmarks/{f}"))?
+            .ok())
+    };
+    let sw_is = |want: &'static str| move || -> Result<bool> { Ok(swappiness(vm)? == want) };
+    t.wait("listening ports", Duration::from_secs(900))?;
+    t.settle(2.0);
+    t.mark("start");
+    for _ in 0..3 {
+        t.send("\x1b[B", 0.6)?;
+    }
+    t.mark("task-selected");
+    t.send("\r", 5.0)?;
+    t.mark("plan");
+    t.send("m", 2.0)?;
+    t.mark("measure-consent");
+    t.send("M", 3.0)?;
+    t.mark("measuring");
+    until("baseline saved", Duration::from_secs(900), &mut t, &|| {
+        have("baseline.json")
+    })?;
+    t.settle(6.0);
+    t.mark("baseline-charts");
+    t.send("a", 3.0)?;
+    t.mark("confirm-apply");
+    t.send("!", 3.0)?;
+    reboot_prompt(&mut t)?;
+    until(
+        "swappiness 10",
+        Duration::from_secs(120),
+        &mut t,
+        &sw_is("10"),
+    )?;
+    t.settle(4.0);
+    t.mark("applied");
+    t.send("m", 2.0)?;
+    t.send("M", 3.0)?;
+    t.mark("measuring-after");
+    until("after saved", Duration::from_secs(900), &mut t, &|| {
+        have("after.json")
+    })?;
+    t.settle(6.0);
+    t.mark("after-charts");
+    t.send("\t", 2.0)?;
+    t.mark("after-text-view");
+    t.send("\t", 2.0)?;
+    t.send("r", 4.0)?;
+    until(
+        "rolled back",
+        Duration::from_secs(120),
+        &mut t,
+        &sw_is("60"),
+    )?;
+    t.settle(3.0);
+    t.mark("rolled-back");
+    t.send("q", 1.0)?;
+    fs::write(out_dir.join(format!("{name}-tui.raw")), &t.raw)?;
+    let marks: Vec<_> = t
+        .marks
+        .iter()
+        .map(|(n, o)| serde_json::json!({"name": n, "offset": o}))
+        .collect();
+    fs::write(
+        out_dir.join(format!("{name}-tui.marks")),
+        serde_json::to_string(&serde_json::json!({"rows": 48, "cols": 170, "marks": marks}))?,
+    )?;
+    need(
+        &vm.sudo("rm -rf /var/lib/tunewright; sysctl -w vm.swappiness=60 >/dev/null")?,
+        "cleanup",
+    )?;
+    log.pass(&format!("recorded {} bytes", t.raw.len()));
     Ok(())
 }

@@ -46,7 +46,8 @@ sudo tw fix rollback ID
 - A persistent systemd timer undoes the change after 5 minutes unless you confirm from a NEW session. Your current session stays open throughout.
 - Password login is not turned off until an SSH key exists in `authorized_keys` and the log shows a successful key login in the last 7 days. Both password and keyboard-interactive logins are turned off together.
 - Root login is not turned off when no other account has sudo rights.
-- Firewall rules are not changed by Tunewright. Enable one yourself and keep SSH allowed.
+- `firewall-ufw` turns ufw on only from the off state (so none of your rules is touched). It allows every port that listens on a public address right now plus the SSH port, denies other incoming traffic and keeps outgoing traffic open. It has the same 5-minute timer: unless you confirm from a NEW session, ufw is switched off and only the rules Tunewright added are removed. Start a node's clients before using it, so their peer-to-peer ports are listening. Containers that publish ports can bypass ufw.
+- `auto-updates-on` writes one apt file that turns on daily package-list refresh and unattended security updates. It needs the `unattended-upgrades` package to be installed already (Tunewright installs no packages) and never reboots.
 
 ## Custom kernel (advanced, optional)
 
@@ -172,6 +173,28 @@ Raw data is stored in `/var/lib/tunewright/benchmarks/{baseline,after}.json`. Sa
 For every metric the report shows the median and the range from minimum to maximum. p95 and p99 show the latencies within which 95% and 99% of operations finish. The report gives the medians of these percentiles over the five runs. For sysbench they are approximated from a histogram. Latency is in microseconds. JSON holds individual runs, errors, summaries and verdicts. The "no difference" threshold is ±3%. For latency lower is better, for speed higher is better. This is a simple comparison rule without a test of statistical significance.
 
 If there is an error, a timeout, an incomplete series or a different target, the report says "unconfirmed" and suggests a rollback. A missing optional program on both sides is shown as skipped. If a missing tool is requested explicitly, it is an error. A local network test, a temporary file system and QEMU do not prove a speedup on real hardware or in an application.
+
+## Latency review, dry run, unattended use and reports
+
+```sh
+tw latency                      # read-only: CPU isolation, interrupts, idle states, memory, network card, time
+tw latency --isolate 2-7        # check your own CPU list and show the GRUB line for it
+tw plan low-latency --dry-run   # exactly which files each change touches, and lines to pin the plan
+sudo tw apply low-latency --consent APPLY            # no typing; needs a saved baseline as always
+sudo tw apply -c deploy.toml                         # profile, consent words and an optional pinned plan
+tw report --full --profile web -o report.md          # one Markdown file with everything
+tw profile check my-profile.toml                     # validate a custom profile and see what it does here
+```
+
+`tw latency` never changes anything. Boot parameters (`isolcpus`, `nohz_full`, `rcu_nocbs`, `irqaffinity`) are only printed: a wrong choice can stop the machine from booting, so you apply them by hand, with console access and the old boot entry kept. It reports idle states, turbo, huge pages, NUMA balancing, KSM, the clock source, chrony/PTP, the network card's interrupt coalescing, offloads and queues, the open-file limit, access-time mounts and TCP congestion control, each as a candidate to measure, not as a promise. On a virtual machine the hardware advice is withheld.
+
+A config file for `tw apply -c` looks like this. If `expect_plan` is present, the plan on the host must match it exactly or nothing is changed:
+
+```toml
+profile = "low-latency"
+consent = ["APPLY"]
+expect_plan = ["vm.swappiness 60 -> 10"]
+```
 
 ## Testing
 

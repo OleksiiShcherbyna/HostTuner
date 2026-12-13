@@ -18,3 +18,8 @@ First release candidate.
 Known limits: see the "Limits" section of the README.
 - TUI: the server check runs in the background with a progress checklist; the start screen shows a "This server" card; the plan is shown as a verdict card, plan details and a security audit card; step numbers follow the real order.
 - VM tests: `cargo xtask vm <distro> smoke|release|fix|kernel` (Rust, QEMU snapshots, SSH retries). The matching shell scripts were removed.
+- `tw latency`: read-only latency review with ready-to-copy GRUB parameters that Tunewright never writes.
+- `tw plan --dry-run`, `tw apply --consent/--config/--dry-run`: unattended apply with explicit consent words and a pinned plan.
+- `tw report --full`: one Markdown report; `tw profile check`: validate a custom profile.
+- New fixes: `firewall-ufw` (allow what listens now, rollback timer) and `auto-updates-on`.
+- Release checksum signing with `tests/sign.sh`; CI runs clippy and builds both static binaries.
