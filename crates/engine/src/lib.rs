@@ -16,6 +16,7 @@ pub mod tui;
 pub mod tui_jobs;
 pub mod tui_theme;
 pub mod tune;
+pub mod unattended;
 pub mod wizard;
 
 pub use profiles::{Profile, Rule};
@@ -111,6 +112,13 @@ fn candidates(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
             "io-scheduler" => {
                 for (device, options) in &scan.io_scheduler_options {
                     if nvme_only && !device.starts_with("nvme") {
+                        continue;
+                    }
+                    // Loop, RAM and compressed-RAM devices are not real disks.
+                    if ["loop", "ram", "zram"]
+                        .iter()
+                        .any(|p| device.starts_with(p))
+                    {
                         continue;
                     }
                     let Some(rotational) = scan.disk_rotational.get(device) else {

@@ -18,6 +18,9 @@ enum Command {
     Plan {
         #[arg(default_value = "common")]
         profile: String,
+        /// Also list exactly which files each change would touch, and the lines to pin the plan.
+        #[arg(long)]
+        dry_run: bool,
     },
     Audit,
     /// Read-only latency review: CPU isolation, interrupts, idle states, memory, network card, time.
@@ -87,7 +90,17 @@ enum Command {
         format: Format,
     },
     Apply {
-        profile: String,
+        /// Profile name; not needed with --config.
+        profile: Option<String>,
+        /// TOML file with `profile`, `consent` and optionally `expect_plan`, for unattended runs.
+        #[arg(short, long)]
+        config: Option<std::path::PathBuf>,
+        /// Consent word given on the command line instead of typing it: APPLY, WITH REBOOT.
+        #[arg(long)]
+        consent: Vec<String>,
+        /// Show exactly what would change and stop.
+        #[arg(long)]
+        dry_run: bool,
     },
     Rollback {
         #[arg(default_value = "latest")]
@@ -240,7 +253,7 @@ fn main() -> anyhow::Result<()> {
                     .unwrap_or_else(|| "data unavailable".into()),
             );
         }
-        Command::Plan { profile } => {
+        Command::Plan { profile, dry_run } => {
             let s = scan_host();
             let p = profiles::load(
                 &profile,
@@ -248,6 +261,10 @@ fn main() -> anyhow::Result<()> {
             )?;
             let plan = build_plan(&p, &s);
             print!("{}", report::render_profile(&p, &s, &plan));
+            if dry_run {
+                println!();
+                print!("{}", tw_engine::unattended::render_dry_run(&plan));
+            }
         }
         Command::Latency { isolate } => {
             use tw_engine::lowlat;
@@ -379,42 +396,68 @@ fn main() -> anyhow::Result<()> {
                 Err(e) => anyhow::bail!("There is no measurement pair to export — {e}"),
             }
         }
-        Command::Apply { profile } => {
-            require_root()?;
+        Command::Apply {
+            profile,
+            config,
+            consent,
+            dry_run,
+        } => {
+            use tw_engine::unattended;
+            let (profile, mut words, expected) = match (&config, profile) {
+                (Some(path), None) => {
+                    let c = unattended::RunConfig::parse(&std::fs::read_to_string(path)?)?;
+                    (c.profile, c.consent, c.expect_plan)
+                }
+                (None, Some(p)) => (p, Vec::new(), Vec::new()),
+                _ => anyhow::bail!("Give either a profile name or --config FILE, not both"),
+            };
+            words.extend(consent);
             let scan = scan_host();
-            let baseline = tw_engine::bench::load_baseline(std::path::Path::new("/"))?;
-            anyhow::ensure!(
-                tw_engine::bench::matches_host(&baseline, &scan),
-                "The baseline belongs to a different configuration; run `sudo tw bench` first"
-            );
             let profile = profiles::load(
                 &profile,
                 &[std::path::PathBuf::from("/etc/tunewright/profiles")],
             )?;
             let plan = build_plan(&profile, &scan);
             print!("{}", report::render_profile(&profile, &scan, &plan));
+            if dry_run {
+                println!();
+                print!("{}", unattended::render_dry_run(&plan));
+                return Ok(());
+            }
+            require_root()?;
+            let baseline = tw_engine::bench::load_baseline(std::path::Path::new("/"))?;
+            anyhow::ensure!(
+                tw_engine::bench::matches_host(&baseline, &scan),
+                "The baseline belongs to a different configuration; run `sudo tw bench` first"
+            );
             anyhow::ensure!(
                 !plan.is_empty(),
                 "The plan is empty; there is nothing to apply"
             );
-            println!("To confirm, type APPLY:");
-            let mut answer = String::new();
-            std::io::stdin().read_line(&mut answer)?;
-            anyhow::ensure!(
-                answer.trim() == "APPLY",
-                "Confirmation did not match; no changes made"
-            );
-            let reboot = plan.iter().any(|item| item.reboot_required);
-            if reboot {
-                println!(
-                    "Some settings need a manual reboot. There will be no automatic reboot. To agree, type WITH REBOOT"
-                );
-                answer.clear();
+            let reboot;
+            if words.is_empty() {
+                println!("To confirm, type APPLY:");
+                let mut answer = String::new();
                 std::io::stdin().read_line(&mut answer)?;
                 anyhow::ensure!(
-                    answer.trim() == "WITH REBOOT",
-                    "No separate consent. No changes made"
+                    answer.trim() == "APPLY",
+                    "Confirmation did not match; no changes made"
                 );
+                reboot = plan.iter().any(|item| item.reboot_required);
+                if reboot {
+                    println!(
+                        "Some settings need a manual reboot. There will be no automatic reboot. To agree, type WITH REBOOT"
+                    );
+                    answer.clear();
+                    std::io::stdin().read_line(&mut answer)?;
+                    anyhow::ensure!(
+                        answer.trim() == "WITH REBOOT",
+                        "No separate consent. No changes made"
+                    );
+                }
+            } else {
+                unattended::check_pinned(&plan, &expected)?;
+                reboot = unattended::check_consent(&plan, &words)?;
             }
             let id = tw_engine::apply::apply_confirmed(
                 std::path::Path::new("/"),

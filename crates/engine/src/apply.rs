@@ -587,6 +587,30 @@ fn sync_dir(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Exact description of what applying one recommendation would touch, for dry runs.
+pub fn describe_change(rec: &Recommendation) -> String {
+    let runtime = match runtime_path(Path::new("/"), &rec.key) {
+        Ok(p) => p.display().to_string(),
+        Err(_) => "(not an allowed setting)".into(),
+    };
+    let persistent = match config_path(Path::new("/"), &rec.id) {
+        Ok(Some(p)) => format!("writes {} so it survives a reboot", p.display()),
+        Ok(None) => "runtime only: it is lost at the next reboot".into(),
+        Err(_) => "(unknown rule)".into(),
+    };
+    format!(
+        "{}: {} -> {}\n    writes {runtime}; {persistent}\n    undo: the old value is saved in the journal; `tw rollback ID` restores it{}",
+        rec.key,
+        rec.current,
+        rec.proposed,
+        if rec.reboot_required {
+            "\n    needs a manual reboot"
+        } else {
+            ""
+        }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
