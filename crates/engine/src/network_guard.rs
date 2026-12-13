@@ -29,7 +29,7 @@ impl RollbackGuard for SystemdGuard {
                 .arg("daemon-reload")
                 .output();
             anyhow::bail!(
-                "systemd daemon-reload не удался: {}",
+                "systemd daemon-reload failed: {}",
                 String::from_utf8_lossy(&reload.stderr).trim()
             );
         }
@@ -44,7 +44,7 @@ impl RollbackGuard for SystemdGuard {
                 .arg("daemon-reload")
                 .output();
             anyhow::bail!(
-                "Не удалось включить постоянный таймер; сетевое изменение отменено: {}",
+                "Could not enable the persistent timer; the network change was cancelled: {}",
                 String::from_utf8_lossy(&enable.stderr).trim()
             );
         }
@@ -61,7 +61,7 @@ impl RollbackGuard for SystemdGuard {
             .output()?;
         anyhow::ensure!(
             output.status.success(),
-            "Не удалось остановить таймер автоотката: {}",
+            "Could not stop the auto-rollback timer: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         );
         cleanup_units(id);
@@ -70,7 +70,7 @@ impl RollbackGuard for SystemdGuard {
             .output()?;
         anyhow::ensure!(
             reload.status.success(),
-            "Не удалось обновить systemd после удаления таймера"
+            "Could not refresh systemd after removing the timer"
         );
         Ok(())
     }
@@ -89,7 +89,7 @@ fn service_contents(id: &str, executable: &str) -> String {
 }
 
 fn quote_systemd_arg(arg: &str) -> anyhow::Result<String> {
-    anyhow::ensure!(!arg.contains(['\n', '\r']), "Недопустимый путь к бинарнику");
+    anyhow::ensure!(!arg.contains(['\n', '\r']), "Invalid binary path");
     Ok(format!(
         "\"{}\"",
         arg.replace('%', "%%")
@@ -121,7 +121,7 @@ fn cleanup_units(id: &str) {
 pub fn validate_id(id: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit() || b == b'-'),
-        "Недопустимый идентификатор транзакции"
+        "Invalid transaction ID"
     );
     Ok(())
 }

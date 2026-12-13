@@ -85,11 +85,11 @@ impl Stats {
     }
     pub fn summary(&self) -> String {
         let mut text = format!(
-            "{RUNS} прогонов, медиана {:.2} {}, диапазон {:.2}–{:.2}",
+            "{RUNS} runs, median {:.2} {}, range {:.2}–{:.2}",
             self.median, self.unit, self.min, self.max
         );
         if let (Some(a), Some(b)) = (self.median_p95_us, self.median_p99_us) {
-            text.push_str(&format!(", задержка p95 {a:.2} мкс, p99 {b:.2} мкс"));
+            text.push_str(&format!(", latency p95 {a:.2} µs, p99 {b:.2} µs"));
         }
         text
     }
@@ -103,26 +103,26 @@ impl Options {
                     || self.iperf_peer.is_some()
                     || self.pgbench_db.is_some()
                     || self.wrk_url.is_some()),
-            "Режим --cpu-only нельзя сочетать с другими нагрузками"
+            "The --cpu-only mode cannot be combined with other loads"
         );
         let mut msg = String::from(
-            "Пять прогонов каждого теста могут замедлить работу сервера. Встроенный тест загружает одно ядро.",
+            "Five runs of each test may slow the server down. The built-in test loads one core.",
         );
         if !self.cpu_only {
-            msg.push_str(" При наличии программ запустятся sysbench (CPU и память) и cyclictest (задержка планировщика).");
+            msg.push_str(" If installed, sysbench (CPU and memory) and cyclictest (scheduler latency) will run.");
         }
         if self.fio_scratch {
             msg.push_str(
-                " fio: создание и прямое чтение пяти временных файлов по 16 МиБ, по одному за раз.",
+                " fio: creates and directly reads five temporary 16 MiB files, one at a time.",
             );
         }
         if let Some(peer) = &self.iperf_peer {
             ensure!(
                 safe_peer(peer) && !peer.starts_with('-'),
-                "Недопустимый адрес iperf3"
+                "Invalid iperf3 address"
             );
             msg.push_str(&format!(
-                " iperf3 может занять весь канал до {peer} на 5 × 5 секунд."
+                " iperf3 can saturate the whole link to {peer} for 5 × 5 seconds."
             ));
         }
         if let Some(db) = &self.pgbench_db {
@@ -130,10 +130,10 @@ impl Options {
                 !db.is_empty()
                     && db.len() <= 63
                     && db.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
-                "Укажите только имя локальной тестовой базы"
+                "Give only the name of a local test database"
             );
             msg.push_str(&format!(
-                " pgbench: 5 × 50 транзакций чтения локальной тестовой базы {db}."
+                " pgbench: 5 × 50 read transactions on the local test database {db}."
             ));
         }
         if let Some(url) = &self.wrk_url {
@@ -149,9 +149,9 @@ impl Options {
                     && !host.is_empty()
                     && !url.contains(['@', '?', '#', '\\'])
                     && url.bytes().all(|b| b.is_ascii_graphic()),
-                "Нужен HTTP(S) URL без учётных данных, параметров и фрагментов"
+                "An HTTP(S) URL without credentials, query parameters or fragments is required"
             );
-            msg.push_str(&format!(" wrk: GET {url}, одно соединение, 5 × 2 секунды. Используйте только разрешённую тестовую страницу без побочных действий."));
+            msg.push_str(&format!(" wrk: GET {url}, one connection, 5 × 2 seconds. Use only an approved test page without side effects."));
         }
         Ok(msg)
     }
@@ -177,51 +177,39 @@ pub(super) fn collect(options: &Options) -> Vec<ToolSample> {
             for n in 1..=RUNS {
                 match run(&path) {
                     Ok(r) if r.valid() => sample.runs.push(r),
-                    Ok(_) => sample
-                        .errors
-                        .push(format!("прогон {n}: некорректная метрика")),
-                    Err(e) => sample.errors.push(format!("прогон {n}: {e:#}")),
+                    Ok(_) => sample.errors.push(format!("run {n}: invalid metric")),
+                    Err(e) => sample.errors.push(format!("run {n}: {e:#}")),
                 }
             }
             sample.stats = Stats::from_readings(&sample.runs, unit);
             sample.result = match &sample.stats {
                 Some(s) => s.summary(),
                 None => format!(
-                    "ошибка, завершено {}/{} — {}",
+                    "error, completed {}/{} — {}",
                     sample.runs.len(),
                     RUNS,
                     sample.errors.join(", ")
                 ),
             };
         } else if required {
-            sample.result = format!("ошибка: отсутствует {exe}");
+            sample.result = format!("error: {exe} is missing");
             sample.errors.push(sample.result.clone());
         } else {
-            sample.result = "не установлен, пропущен".into();
+            sample.result = "not installed, skipped".into();
         }
         out.push(sample);
     };
-    add(
-        "sysbench CPU",
-        "sysbench",
-        "",
-        "событий/с",
-        false,
-        &|p| sysbench(p, false),
-    );
-    add(
-        "sysbench память",
-        "sysbench",
-        "",
-        "МиБ/с",
-        false,
-        &|p| sysbench(p, true),
-    );
+    add("sysbench CPU", "sysbench", "", "events/s", false, &|p| {
+        sysbench(p, false)
+    });
+    add("sysbench memory", "sysbench", "", "MiB/s", false, &|p| {
+        sysbench(p, true)
+    });
     add(
         "cyclictest",
         "cyclictest",
         "",
-        "мкс (максимум)",
+        "µs (maximum)",
         false,
         &|p| {
             let text = execute(
@@ -245,22 +233,15 @@ pub(super) fn collect(options: &Options) -> Vec<ToolSample> {
         });
     }
     if options.fio_scratch {
-        add("fio", "fio", "/tmp", "МиБ/с", true, &fio);
+        add("fio", "fio", "/tmp", "MiB/s", true, &fio);
     }
     if let Some(db) = &options.pgbench_db {
-        add(
-            "pgbench",
-            "pgbench",
-            db,
-            "транзакций/с",
-            true,
-            &|p| pgbench(p, db),
-        );
+        add("pgbench", "pgbench", db, "transactions/s", true, &|p| {
+            pgbench(p, db)
+        });
     }
     if let Some(url) = &options.wrk_url {
-        add("wrk", "wrk", url, "запросов/с", true, &|p| {
-            wrk(p, url)
-        });
+        add("wrk", "wrk", url, "requests/s", true, &|p| wrk(p, url));
     }
     out
 }
@@ -269,12 +250,12 @@ fn execute(path: &Path, args: &[&str], seconds: u64) -> Result<String> {
     let (status, output) = run_bounded(path, args, seconds)?;
     ensure!(
         status.success(),
-        "код {} — {}",
+        "code {} — {}",
         status.code().unwrap_or(-1),
         String::from_utf8_lossy(&output.stderr)
             .lines()
             .next()
-            .unwrap_or("программа завершилась с ошибкой")
+            .unwrap_or("the program exited with an error")
             .chars()
             .filter(|c| !c.is_control())
             .take(200)
@@ -287,11 +268,11 @@ fn field(text: &str, prefix: &str) -> Result<f64> {
         .lines()
         .find_map(|l| l.trim().strip_prefix(prefix))
         .and_then(|s| s.split_whitespace().next())
-        .context("нет итоговой метрики")?;
+        .context("no final metric")?;
     Ok(token.parse()?)
 }
 fn percentile(bins: &[(f64, u64)], total: u64, pct: u64) -> Result<f64> {
-    ensure!(total > 0, "нет измерений задержки");
+    ensure!(total > 0, "no latency measurements");
     let mut count = 0;
     for &(value, n) in bins {
         count += n;
@@ -299,7 +280,7 @@ fn percentile(bins: &[(f64, u64)], total: u64, pct: u64) -> Result<f64> {
             return Ok(value);
         }
     }
-    anyhow::bail!("неполная гистограмма задержки")
+    anyhow::bail!("incomplete latency histogram")
 }
 fn sysbench(path: &Path, memory: bool) -> Result<Reading> {
     let (task, arg) = if memory {
@@ -324,7 +305,7 @@ fn sysbench(path: &Path, memory: bool) -> Result<Reading> {
             .find(|l| l.contains("MiB/sec"))
             .and_then(|l| l.split_once('('))
             .and_then(|(_, r)| r.split_whitespace().next())
-            .context("нет скорости памяти")?
+            .context("no memory speed")?
             .parse()?
     } else {
         field(&text, "events per second:")?
@@ -353,16 +334,16 @@ fn cyclic(text: &str) -> Result<Reading> {
         let Some(row) = row.trim().strip_prefix("0:") else {
             continue;
         };
-        let (index, us) = row.split_once(':').context("неполные данные cyclictest")?;
+        let (index, us) = row.split_once(':').context("incomplete cyclictest data")?;
         ensure!(
             index.trim().parse::<usize>()? == bins.len(),
-            "пропущен цикл cyclictest"
+            "a cyclictest cycle was skipped"
         );
         bins.push((us.trim().parse::<u64>()? as f64, 1));
     }
     ensure!(
         bins.len() == 1000,
-        "выполнено {} из 1000 циклов",
+        "completed {} of 1000 cycles",
         bins.len()
     );
     bins.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -374,15 +355,18 @@ fn cyclic(text: &str) -> Result<Reading> {
 }
 pub(super) fn iperf(text: &str) -> Result<Reading> {
     let data: serde_json::Value = serde_json::from_str(text)?;
-    ensure!(data.get("error").is_none(), "iperf3 сообщил о сбое замера");
+    ensure!(
+        data.get("error").is_none(),
+        "iperf3 reported a measurement failure"
+    );
     let rate = number(&data, "/end/sum_received/bits_per_second")?;
-    ensure!(rate >= 0., "ошибка скорости");
+    ensure!(rate >= 0., "speed error");
     Ok(Reading::new(rate / 1e6))
 }
 fn number(json: &serde_json::Value, key: &str) -> Result<f64> {
     json.pointer(key)
         .and_then(|n| n.as_f64())
-        .with_context(|| format!("нет метрики {key}"))
+        .with_context(|| format!("no metric {key}"))
 }
 fn fio(path: &Path) -> Result<Reading> {
     let mut scratch = tempfile::NamedTempFile::new_in("/tmp")?;
@@ -391,7 +375,7 @@ fn fio(path: &Path) -> Result<Reading> {
         scratch.write_all(&block)?;
     }
     scratch.as_file().sync_all()?;
-    let name = scratch.path().to_str().context("неверный путь")?;
+    let name = scratch.path().to_str().context("invalid path")?;
     let text = execute(
         path,
         &[
@@ -414,7 +398,7 @@ fn fio(path: &Path) -> Result<Reading> {
     let data: serde_json::Value = serde_json::from_str(&text)?;
     ensure!(
         number(&data, "/jobs/0/error")? == 0.,
-        "fio сообщил об ошибке"
+        "fio reported an error"
     );
     let read = &data["jobs"][0]["read"];
     Ok(Reading::tails(
@@ -454,12 +438,12 @@ fn pgbench(path: &Path, db: &str) -> Result<Reading> {
             let us = row
                 .split_whitespace()
                 .nth(2)
-                .context("неполный журнал pgbench")?
+                .context("incomplete pgbench log")?
                 .parse::<u64>()?;
             bins.push((us as f64, 1));
         }
     }
-    ensure!(bins.len() == 50, "ожидалось 50 транзакций");
+    ensure!(bins.len() == 50, "expected 50 transactions");
     bins.sort_by(|a, b| a.0.total_cmp(&b.0));
     Ok(Reading::tails(
         field(&text, "tps =")?,
@@ -485,7 +469,7 @@ end
             "--timeout",
             "2s",
             "-s",
-            lua.path().to_str().context("неверный путь")?,
+            lua.path().to_str().context("invalid path")?,
             url,
         ],
         8,
@@ -494,7 +478,7 @@ end
         !text.contains("Socket errors")
             && !text.contains("Non-2xx")
             && field(&text, "Requests/sec:")? > 0.,
-        "ошибка ответа HTTP"
+        "HTTP response error"
     );
     Ok(Reading::tails(
         field(&text, "Requests/sec:")?,

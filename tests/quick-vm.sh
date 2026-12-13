@@ -118,12 +118,12 @@ cat > /tmp/tw
 sudo install /tmp/tw /usr/local/bin/tw
 sudo sysctl -w vm.swappiness=60
 sudo tw scan >/dev/null
-echo ЗАМЕР | sudo tw bench --cpu-only >/dev/null
+echo MEASURE | sudo tw bench --cpu-only >/dev/null
 sudo tw plan low-latency | grep 'vm.swappiness: 60 → 10'
-id=$(printf 'ПРИМЕНИТЬ\n' | sudo tw apply low-latency | sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\1/p' | tail -1)
+id=$(printf 'APPLY\n' | sudo tw apply low-latency | sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\1/p' | tail -1)
 test -n "$id"
 test "$(sudo sysctl -n vm.swappiness)" = 10
-echo ЗАМЕР | sudo tw bench --cpu-only --after >/dev/null
+echo MEASURE | sudo tw bench --cpu-only --after >/dev/null
 sudo tw rollback "$id"
 test "$(sudo sysctl -n vm.swappiness)" = 60
 test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf

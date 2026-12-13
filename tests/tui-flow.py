@@ -19,16 +19,16 @@ def wait(needle, limit=240):
             print('OK', needle, flush=True); buf = buf[buf.index(needle.encode()) + len(needle.encode()):]; return
         pump()
     print(buf.decode(errors='replace')[-1500:])
-    raise SystemExit('нет экрана: ' + needle)
+    raise SystemExit('screen not found: ' + needle)
 def swappiness(n):
     got = open('/proc/sys/vm/swappiness').read().strip()
     assert got == str(n), got
     print('swappiness', n, flush=True)
 def reboot_prompt():
     end = time.monotonic() + 20
-    while time.monotonic() < end and not has('ручной'):
+    while time.monotonic() < end and not has('manual'):
         pump(1)
-    if has('ручной'): key('R')
+    if has('manual'): key('R')
 def has(text):
     return text.encode() in buf
 def until(cond, what, limit=420):
@@ -37,29 +37,29 @@ def until(cond, what, limit=420):
         if cond(): print('OK', what, flush=True); return
         pump(1)
     print(buf.decode(errors='replace')[-800:])
-    raise SystemExit('не наступило: ' + what)
+    raise SystemExit('did not happen: ' + what)
 def sw(): return open('/proc/sys/vm/swappiness').read().strip()
 BASE = '/var/lib/tunewright/benchmarks/baseline.json'
-wait('Шаг 2 из 9'); wait('Веб-сайт')
+wait('Step 2 of 9'); wait('Website')
 for _ in range(3): key('\x1b[B')
 key('\r')
 time.sleep(5); pump(2)
 swappiness(60)
-# без базового замера применение отклоняется
+# without a baseline measurement the apply is refused
 assert not os.path.exists(BASE)
-key('a'); wait('применить'); key('!')
+key('a'); wait('apply'); key('!')
 reboot_prompt()
 time.sleep(5); pump(2)
 swappiness(60)
 assert not os.path.exists(BASE)
-print('OK применение без замера отклонено', flush=True)
+print('OK apply without a measurement was refused', flush=True)
 key('m'); time.sleep(2)
 key('M')
-until(lambda: os.path.exists(BASE), 'базовый замер сохранён')
+until(lambda: os.path.exists(BASE), 'baseline measurement saved')
 time.sleep(3); pump(2)
-key('a'); wait('применить'); key('!')
+key('a'); wait('apply'); key('!')
 reboot_prompt()
-until(lambda: sw() == '10', 'swappiness стал 10', 120)
+until(lambda: sw() == '10', 'swappiness became 10', 120)
 time.sleep(3)
 key('k'); time.sleep(2)
 swappiness(10)

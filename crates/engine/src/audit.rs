@@ -6,24 +6,27 @@ pub fn findings(scan: &HostScan) -> Vec<String> {
         .as_deref()
         .is_some_and(|s| s.contains("mitigations=off"))
     {
-        out.push("Параметр mitigations=off: проверьте, не отключена ли защита CPU.".into());
+        out.push("Parameter mitigations=off: check whether CPU protection is disabled.".into());
     }
     if scan.os.is_none() || scan.kernel.is_none() {
-        out.push("Не удалось определить часть сведений о системе.".into());
+        out.push("Some system details could not be determined.".into());
     }
     if !scan.supported_platform {
         out.push(
-            "ОС или архитектура вне проверенного списка поддержки; применять настройки нельзя."
+            "The OS or architecture is outside the tested support list; settings cannot be applied."
                 .into(),
         );
     }
     match scan.firewall.as_deref() {
-        None => out.push("Не удалось определить состояние firewall; проверьте его вручную.".into()),
+        None => out.push("Could not determine the firewall state; check it manually.".into()),
         Some(status)
             if status.to_ascii_lowercase().contains("inactive")
-                || status.contains("правила не найдены") =>
+                || status.contains("no rules found") =>
         {
-            out.push("Firewall выключен или активные правила не обнаружены; Tunewright не будет его менять.".into());
+            out.push(
+                "The firewall is off or no active rules were found; Tunewright will not change it."
+                    .into(),
+            );
         }
         _ => {}
     }

@@ -1,6 +1,8 @@
 //! Explicitly approved, bounded benchmark series and paired reports.
+mod charts;
 mod series;
 use crate::{HostScan, scan::ListenerQueue};
+pub use charts::{ChartData, ChartRow, analysis, baseline_data, chart_data};
 use serde::{Deserialize, Serialize};
 pub use series::{Options, Reading, Stats};
 use std::os::unix::process::CommandExt;
@@ -209,7 +211,7 @@ fn run_bounded(
             let _ = child.wait();
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "превышен лимит времени",
+                "time limit exceeded",
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -237,7 +239,7 @@ pub fn run_approved(root: &Path, options: &Options, after: bool) -> anyhow::Resu
         let b = load_baseline(root)?;
         anyhow::ensure!(
             matches_host(&b, &host) && !b.baseline_id.is_empty(),
-            "Нет совместимого исходного замера. Повторите базовый замер"
+            "There is no compatible baseline measurement. Repeat the baseline measurement"
         );
         Some(b)
     } else {
@@ -251,13 +253,13 @@ pub fn run_approved(root: &Path, options: &Options, after: bool) -> anyhow::Resu
         Ok(render_comparison(&before, &result))
     } else {
         store_baseline(root, &result)?;
-        let mut text = format!("Базовый замер сохранён. {}\n", cpu_summary(&result));
+        let mut text = format!("Baseline measurement saved. {}\n", cpu_summary(&result));
         for tool in &result.tools {
             text.push_str(&format!("{}: {}\n", tool.tool, tool.result));
         }
         if result.tools.iter().any(benchmark_failed) {
             text.push_str(
-                "РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН. Устраните ошибки и повторите исходный замер.\n",
+                "RESULT NOT CONFIRMED. Fix the errors and repeat the baseline measurement.\n",
             );
         }
         Ok(text)
@@ -265,7 +267,7 @@ pub fn run_approved(root: &Path, options: &Options, after: bool) -> anyhow::Resu
 }
 fn cpu_summary(m: &Measurement) -> String {
     format!(
-        "CPU: {} прогонов, медиана {} операций/с, диапазон {}–{}",
+        "CPU: {} runs, median {} operations/s, range {}–{}",
         m.cpu_runs.len(),
         m.operations_per_second,
         m.cpu_runs.iter().min().unwrap_or(&0),
@@ -280,7 +282,7 @@ pub fn load_pair(root: &Path) -> anyhow::Result<(Measurement, Measurement)> {
     )?)?;
     anyhow::ensure!(
         !before.baseline_id.is_empty() && after.baseline_id == before.baseline_id,
-        "Нет повторного замера для этой базы"
+        "There is no repeat measurement for this baseline"
     );
     Ok((before, after))
 }
@@ -319,7 +321,7 @@ pub fn compare(before: &Measurement, after: &Measurement) -> Comparison {
 }
 
 fn comparison_issues(before: &Measurement, after: &Measurement) -> Vec<String> {
-    let mut failed_tools: Vec<_> = [("до", before), ("после", after)]
+    let mut failed_tools: Vec<_> = [("before", before), ("after", after)]
         .into_iter()
         .flat_map(|(phase, measurement)| {
             measurement
@@ -334,7 +336,7 @@ fn comparison_issues(before: &Measurement, after: &Measurement) -> Vec<String> {
         || before.cpu_runs.len() != series::RUNS
         || after.cpu_runs.len() != series::RUNS
     {
-        failed_tools.push("Несопоставимые исходные данные".into());
+        failed_tools.push("Incomparable source data".into());
     }
     for (a, b) in [(before, after), (after, before)] {
         for sample in a.tools.iter().filter(|s| s.stats.is_some()) {
@@ -342,7 +344,7 @@ fn comparison_issues(before: &Measurement, after: &Measurement) -> Vec<String> {
                 other.tool == sample.tool && other.target == sample.target && other.stats.is_some()
             }) {
                 failed_tools.push(format!(
-                    "{} — нет парного замера с той же целью",
+                    "{} — no paired measurement with the same target",
                     sample.tool
                 ));
             }
@@ -369,7 +371,7 @@ fn metric_verdicts(
         if confirmed {
             judge(a, b, lower)
         } else {
-            "не подтверждено"
+            "unconfirmed"
         }
     };
     verdicts.insert(
@@ -400,7 +402,7 @@ fn metric_verdicts(
                 verdicts.insert(format!("{} p99", current.tool), result(a99, b99, true));
             }
         } else if current.stats.is_some() || benchmark_failed(current) {
-            verdicts.insert(current.tool.clone(), "не подтверждено");
+            verdicts.insert(current.tool.clone(), "unconfirmed");
         }
     }
     verdicts
@@ -409,20 +411,20 @@ fn metric_verdicts(
 pub fn export_markdown(before: &Measurement, after: &Measurement) -> String {
     let issues = comparison_issues(before, after);
     let verdicts = metric_verdicts(before, after, issues.is_empty());
-    let mut doc = String::from("# Tunewright — результаты замеров\n\n");
+    let mut doc = String::from("# Tunewright — measurement results\n\n");
     if !issues.is_empty() {
-        doc.push_str("**Результат не подтверждён.** Проверьте ошибки ниже. Для отката выполните `sudo tw rollback latest`.\n\n");
+        doc.push_str("**Result not confirmed.** Check the errors below. To roll back, run `sudo tw rollback latest`.\n\n");
     }
-    doc.push_str("## Медианы пяти прогонов\n\n| Тест | Единица | До | После | Итог |\n|---|---|---:|---:|---|\n");
+    doc.push_str("## Medians of five runs\n\n| Test | Unit | Before | After | Verdict |\n|---|---|---:|---:|---|\n");
     let mut row = |name: &str, unit: &str, old: f64, new: f64| {
-        let result = verdicts.get(name).copied().unwrap_or("не подтверждено");
+        let result = verdicts.get(name).copied().unwrap_or("unconfirmed");
         doc.push_str(&format!(
             "| {name} | {unit} | {old:.2} | {new:.2} | {result} |\n"
         ));
     };
     row(
         "CPU",
-        "операций/с",
+        "operations/s",
         before.operations_per_second as f64,
         after.operations_per_second as f64,
     );
@@ -439,12 +441,12 @@ pub fn export_markdown(before: &Measurement, after: &Measurement) -> String {
                 a.median_p99_us,
                 b.median_p99_us,
             ) {
-                row(&format!("{} p95", t.tool), "мкс", a95, b95);
-                row(&format!("{} p99", t.tool), "мкс", a99, b99);
+                row(&format!("{} p95", t.tool), "µs", a95, b95);
+                row(&format!("{} p99", t.tool), "µs", a99, b99);
             }
         }
     }
-    doc.push_str("\nДля скорости большее значение лучше, для задержки — меньшее. Разницу до 3% включительно считаем несущественной. p95 и p99 — границы, в которые укладываются 95% и 99% операций в каждом прогоне. В таблице показаны медианы этих границ.\n\n## Диапазоны и ограничения\n\n");
+    doc.push_str("\nFor speed a higher value is better; for latency a lower value is better. A difference of up to 3% inclusive is treated as insignificant. p95 and p99 are the bounds within which 95% and 99% of operations fall in each run. The table shows the medians of these bounds.\n\n## Ranges and limits\n\n");
     for line in render_comparison(before, after).lines() {
         doc.push_str("    ");
         doc.push_str(line);
@@ -462,29 +464,29 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
     let failed_tools = comparison_issues(before, after);
     let verdict = if failed_tools.is_empty() {
         match compare(before, after) {
-            Comparison::Better => "лучше",
-            Comparison::Worse => "хуже",
-            Comparison::Neutral => "без разницы",
-            Comparison::Inconclusive => "недостаточно сопоставимых данных",
+            Comparison::Better => "better",
+            Comparison::Worse => "worse",
+            Comparison::Neutral => "no difference",
+            Comparison::Inconclusive => "not enough comparable data",
         }
     } else {
-        "не подтверждено"
+        "unconfirmed"
     };
     let network = if failed_tools.is_empty() {
         compare_network(&before.network, &after.network)
     } else {
-        "не подтверждено"
+        "unconfirmed"
     };
-    let counter = |n: Option<u64>| n.map_or_else(|| "нет данных".into(), |v| v.to_string());
+    let counter = |n: Option<u64>| n.map_or_else(|| "no data".into(), |v| v.to_string());
     let mut output = String::new();
     if !failed_tools.is_empty() {
-        output.push_str("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН: есть ошибки или несопоставимые замеры. Не считайте изменение успешным. Проверьте причину; для возврата выполните `sudo tw rollback latest`.\n");
+        output.push_str("RESULT NOT CONFIRMED: there are errors or incomparable measurements. Do not treat the change as successful. Check the cause; to return, run `sudo tw rollback latest`.\n");
         for failure in &failed_tools {
-            output.push_str(&format!("Ошибка замера — {failure}\n"));
+            output.push_str(&format!("Measurement error — {failure}\n"));
         }
     }
     output.push_str(&format!(
-        "Синтетический однопоточный CPU-тест: {verdict}{}.\nДо: {} операций/с; после: {} операций/с.\nЭффект на TCP backlog: {network}\nПереполнения очереди до/после: {}/{}. Входящие соединения до/после: {}/{}.\nОкна короткие и не создают контролируемую нагрузку; при различии трафика или слушателей вывод неопределённый. CPU-тест не предсказывает ускорение приложения.\n",
+        "Synthetic single-thread CPU test: {verdict}{}.\nBefore: {} operations/s; after: {} operations/s.\nEffect on TCP backlog: {network}\nQueue overflows before/after: {}/{}. Incoming connections before/after: {}/{}.\nThe windows are short and do not create a controlled load; if traffic or listeners differ, the conclusion is undetermined. The CPU test does not predict application speedup.\n",
         if failed_tools.is_empty() { format!(" ({percent:+.1}%)") } else { String::new() },
         before.operations_per_second,
         after.operations_per_second,
@@ -508,14 +510,14 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
         if old != new {
             output.push_str(&format!(
                 "{label}: {} → {}\n",
-                old.unwrap_or("неизвестно"),
-                new.unwrap_or("неизвестно")
+                old.unwrap_or("unknown"),
+                new.unwrap_or("unknown")
             ));
         }
     }
-    output.push_str(&format!("CPU governor: {}; I/O scheduler: {}; IRQ total до/после: {}/{}. Значения подтверждают только изменение параметров/счётчиков, не улучшение задержки. Эффект физического CPU, IRQ и накопителя в QEMU не проверен.\n", if before.settings.cpu_governors != after.settings.cpu_governors { "изменён" } else { "без изменения" }, if before.settings.io_schedulers != after.settings.io_schedulers { "изменён" } else { "без изменения" }, before.settings.irq_total, after.settings.irq_total));
+    output.push_str(&format!("CPU governor: {}; I/O scheduler: {}; IRQ total before/after: {}/{}. The values confirm only that parameters/counters changed, not an improvement in latency. The effect on a physical CPU, IRQs and storage is not verified in QEMU.\n", if before.settings.cpu_governors != after.settings.cpu_governors { "changed" } else { "unchanged" }, if before.settings.io_schedulers != after.settings.io_schedulers { "changed" } else { "unchanged" }, before.settings.irq_total, after.settings.irq_total));
     output.push_str(&format!(
-        "До — {}\nПосле — {}\n",
+        "Before — {}\nAfter — {}\n",
         cpu_summary(before),
         cpu_summary(after)
     ));
@@ -527,21 +529,21 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
         let prior = old.and_then(|o| o.stats.as_ref());
         let old = old
             .map(|item| item.result.as_str())
-            .unwrap_or("нет парного замера");
+            .unwrap_or("no paired measurement");
         output.push_str(&format!(
-            "{}: до [{}], после [{}]\n",
+            "{}: before [{}], after [{}]\n",
             new.tool, old, new.result
         ));
         if !new.target.is_empty() {
-            output.push_str(&format!("  Цель: {}\n", new.target));
+            output.push_str(&format!("  Target: {}\n", new.target));
         }
         if let (Some(a), Some(b)) = (prior, new.stats.as_ref()) {
             let verdict = if failed_tools.is_empty() {
                 judge(a.median, b.median, new.tool == "cyclictest")
             } else {
-                "не подтверждено"
+                "unconfirmed"
             };
-            output.push_str(&format!("  Итог: {verdict}\n"));
+            output.push_str(&format!("  Verdict: {verdict}\n"));
             if let (Some(a95), Some(a99), Some(b95), Some(b99)) = (
                 a.median_p95_us,
                 a.median_p99_us,
@@ -550,13 +552,13 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
             ) && failed_tools.is_empty()
             {
                 output.push_str(&format!(
-                    "  Задержка p95 — {}, p99 — {}\n",
+                    "  Latency p95 — {}, p99 — {}\n",
                     judge(a95, b95, true),
                     judge(a99, b99, true)
                 ));
             }
         } else if new.stats.is_some() || benchmark_failed(new) || prior.is_some() {
-            output.push_str("  Итог: не подтверждено\n");
+            output.push_str("  Verdict: unconfirmed\n");
         }
     }
     output
@@ -564,15 +566,15 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
 
 fn judge(old: f64, new: f64, lower: bool) -> &'static str {
     if old <= 0.0 {
-        return "не подтверждено";
+        return "unconfirmed";
     }
     let delta = (new - old) / old * if lower { -1.0 } else { 1.0 };
     if delta > 0.03 {
-        "лучше"
+        "better"
     } else if delta < -0.03 {
-        "хуже"
+        "worse"
     } else {
-        "без разницы"
+        "no difference"
     }
 }
 fn benchmark_failed(sample: &ToolSample) -> bool {
@@ -582,7 +584,7 @@ fn benchmark_failed(sample: &ToolSample) -> bool {
     if sample.stats.is_some() {
         return sample.runs.len() != series::RUNS;
     }
-    !sample.result.starts_with("не установлен") && !sample.result.starts_with("не запускался")
+    !sample.result.starts_with("not installed") && !sample.result.starts_with("not started")
 }
 
 pub fn compare_network(before: &NetworkSample, after: &NetworkSample) -> &'static str {
@@ -592,14 +594,14 @@ pub fn compare_network(before: &NetworkSample, after: &NetworkSample) -> &'stati
         after.listen_overflows_delta,
         after.passive_opens_delta,
     ) else {
-        return "недостаточно данных";
+        return "not enough data";
     };
     if old_opens == 0 || new_opens == 0 {
-        return "недостаточно сетевой нагрузки для сравнения";
+        return "not enough network load for comparison";
     }
     let load_delta = old_opens.abs_diff(new_opens) as f64 / old_opens.max(new_opens) as f64;
     if load_delta > 0.20 {
-        return "неопределённо: входящая нагрузка различалась более чем на 20%";
+        return "undetermined: incoming load differed by more than 20%";
     }
     let listener_ids = |listeners: &[ListenerQueue]| {
         let mut ids: Vec<_> = listeners
@@ -617,18 +619,18 @@ pub fn compare_network(before: &NetworkSample, after: &NetworkSample) -> &'stati
         ids
     };
     if listener_ids(&before.listeners) != listener_ids(&after.listeners) {
-        return "неопределённо: изменился процесс или порт слушателя";
+        return "undetermined: the listener process or port changed";
     }
     let old_rate = old_overflows as f64 / old_opens as f64;
     let new_rate = new_overflows as f64 / new_opens as f64;
     if old_rate > 0.0 && new_rate == 0.0 {
-        "переполнения не наблюдались в повторном окне при сопоставимой нагрузке"
+        "no overflows were seen in the repeat window under comparable load"
     } else if old_rate > 0.0 && new_rate < old_rate * 0.9 {
-        "меньше переполнений на passive open; повторите замер несколько раз"
+        "fewer overflows per passive open; repeat the measurement several times"
     } else if new_rate > old_rate * 1.1 {
-        "хуже: доля переполнений выросла"
+        "worse: the share of overflows grew"
     } else {
-        "без заметного изменения в коротком окне"
+        "no noticeable change in the short window"
     }
 }
 
@@ -678,12 +680,12 @@ mod tests {
         let mut new = old.clone();
         old.listen_overflows_delta = Some(5);
         new.listen_overflows_delta = Some(0);
-        assert!(compare_network(&old, &new).contains("переполнения не наблюдались"));
+        assert!(compare_network(&old, &new).contains("no overflows were seen"));
         new.passive_opens_delta = Some(0);
-        assert!(compare_network(&old, &new).contains("недостаточно"));
+        assert!(compare_network(&old, &new).contains("not enough"));
         old.passive_opens_delta = Some(100);
         new.passive_opens_delta = Some(500);
-        assert!(compare_network(&old, &new).contains("различалась"));
+        assert!(compare_network(&old, &new).contains("differed"));
     }
 
     #[test]
@@ -733,12 +735,12 @@ mod tests {
         let mut before = sample(100);
         before.tools.push(ToolSample {
             tool: "iperf3".into(),
-            result: "ошибка iperf3".into(),
+            result: "iperf3 error".into(),
             ..Default::default()
         });
         let report = render_comparison(&before, &sample(120));
-        assert!(report.contains("до, iperf3"));
-        assert!(report.contains("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН"));
+        assert!(report.contains("before, iperf3"));
+        assert!(report.contains("RESULT NOT CONFIRMED"));
     }
 
     #[test]
@@ -748,17 +750,17 @@ mod tests {
         let error = run_bounded(Path::new("/bin/sleep"), &["5"], 1).unwrap_err();
         let timeout = ToolSample {
             tool: "iperf3".into(),
-            result: format!("ошибка: {error}"),
+            result: format!("error: {error}"),
             ..Default::default()
         };
-        assert!(timeout.result.contains("превышен лимит времени"));
+        assert!(timeout.result.contains("time limit exceeded"));
         after.tools.push(timeout);
         let report = render_comparison(&before, &after);
-        assert!(report.contains("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН"));
+        assert!(report.contains("RESULT NOT CONFIRMED"));
         assert!(report.contains("sudo tw rollback latest"));
         assert!(report.contains("iperf3"));
-        assert!(report.contains("CPU-тест: не подтверждено"));
-        assert!(report.contains("Эффект на TCP backlog: не подтверждено"));
+        assert!(report.contains("CPU test: unconfirmed"));
+        assert!(report.contains("Effect on TCP backlog: unconfirmed"));
     }
 
     #[test]
@@ -768,14 +770,14 @@ mod tests {
         after.network.passive_opens_delta = None;
         after.tools.push(ToolSample {
             tool: "wrk".into(),
-            result: "ошибка".into(),
+            result: "error".into(),
             ..Default::default()
         });
         let json = export_json(&before, &after);
-        assert_eq!(json["verdicts"]["CPU"], "не подтверждено");
+        assert_eq!(json["verdicts"]["CPU"], "unconfirmed");
         let md = export_markdown(&before, &after);
         assert!(
-            md.contains("| CPU |") && md.contains("sudo tw rollback") && md.contains("нет данных")
+            md.contains("| CPU |") && md.contains("sudo tw rollback") && md.contains("no data")
         );
         assert!(!md.contains("Some("));
     }
@@ -792,10 +794,10 @@ mod tests {
     }
     #[test]
     fn latency_and_throughput_use_opposite_directions() {
-        assert_eq!(judge(100., 110., true), "хуже");
-        assert_eq!(judge(100., 110., false), "лучше");
-        assert_eq!(judge(100., 103., true), "без разницы");
-        assert_eq!(judge(0., 50., true), "не подтверждено");
+        assert_eq!(judge(100., 110., true), "worse");
+        assert_eq!(judge(100., 110., false), "better");
+        assert_eq!(judge(100., 103., true), "no difference");
+        assert_eq!(judge(0., 50., true), "unconfirmed");
     }
     #[test]
     fn changed_target_invalidates_comparison() {
@@ -818,8 +820,8 @@ mod tests {
         let mut b = a.clone();
         b.tools[0].target = "other".into();
         let report = render_comparison(&a, &b);
-        assert!(report.contains("нет парного замера"));
-        assert!(report.contains("Итог: не подтверждено"));
+        assert!(report.contains("no paired measurement"));
+        assert!(report.contains("Verdict: unconfirmed"));
     }
     #[test]
     fn missing_optional_benchmark_is_not_reported_as_failure() {
@@ -827,10 +829,10 @@ mod tests {
         let mut after = sample(100);
         after.tools.push(ToolSample {
             tool: "iperf3".into(),
-            result: "не установлен; пропущен".into(),
+            result: "not installed; skipped".into(),
             ..Default::default()
         });
         let report = render_comparison(&before, &after);
-        assert!(!report.contains("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН"));
+        assert!(!report.contains("RESULT NOT CONFIRMED"));
     }
 }

@@ -1,85 +1,102 @@
 # Tunewright (`tw`)
 
-Один Rust-бинарник для проверки и осторожной настройки серверов Ubuntu 24.04 и Debian 13 x86-64. Рабочая версия покрывает диагностику, низкую задержку (v0.2) и прежний профиль веб-очередей. Следующие этапы описаны отдельно в [ROADMAP.md](ROADMAP.md).
+One Rust binary for checking and carefully tuning Ubuntu 24.04 and Debian 13 x86-64 servers. The current version covers diagnostics, the low-latency profile (v0.2), the web queue profile, repeated benchmarks with reports, and a guided wizard. Later stages are described in [ROADMAP.md](ROADMAP.md).
 
 ```sh
 cargo build --release -p tw
 sudo install -m 0755 target/release/tw /usr/local/bin/tw
-sudo tw                         # мастер для новичка (TUI)
-tw scan                         # диагностика, только чтение
-tw plan low-latency             # объяснения, поддержка, риски и доступные изменения
-sudo tw bench                   # базовый CPU/системный замер и установленные инструменты
-sudo tw bench --iperf-peer HOST # 5 сетевых тестов по 5 секунд
-sudo tw bench --fio-scratch     # 5 временных файлов по 16 МиБ, по одному за раз
-sudo tw apply low-latency       # показывает план и требует ввести ПРИМЕНИТЬ
-sudo tw bench --after           # сравнить замер после изменений
-sudo tw rollback ID             # вернуть прежние значения
+sudo tw                          # guided wizard for beginners (TUI)
+sudo tw run --profile low-latency  # the same nine steps in the CLI
+tw scan                          # diagnostics, read-only
+tw plan low-latency              # explanations, support, risks and available changes
+sudo tw bench                    # baseline CPU/system measurement and installed tools
+sudo tw bench --iperf-peer HOST  # 5 network tests of 5 seconds each
+sudo tw bench --fio-scratch      # 5 temporary 16 MiB files, one at a time
+sudo tw apply low-latency        # shows the plan and requires typing APPLY
+sudo tw bench --after            # compare a measurement after the changes
+sudo tw rollback ID              # restore the previous values
 ```
 
-Профили лежат в `/etc/tunewright/profiles/*.toml`; встроенные профили — безопасный запасной вариант. TOML содержит только типизированные правила и allowlist. Произвольные shell-команды из профилей не выполняются.
+Profiles live in `/etc/tunewright/profiles/*.toml`; the built-in profiles are a safe fallback. TOML contains only typed rules and an allowlist. Arbitrary shell commands from profiles are never executed.
 
-## План и применение пакета
+## The wizard and `tw run`
 
-Встроенные профили `web` и `low-latency` используют TOML версии 2. Для каждого изменяемого параметра нужны идентификатор `id`, ключ `key` и значение `value` либо интерфейс `interface` и цель `target` для CPU и дисков. Поля `summary`, `expected_effect`, `risk`, `source`, `support` и `avoid_when` объясняют назначение, ожидаемый эффект, риск, источник, условия и ограничения. Примеры есть в [web.toml](profiles/web.toml) и [low-latency.toml](profiles/low-latency.toml). Старый формат версии 1 поддерживается.
+`sudo tw` opens the wizard. `sudo tw run --profile <name>` walks the same nine steps in the terminal:
 
-Текстовые условия помогают принять решение. Программа проверяет доступность интерфейсов, допустимые значения и сетевую нагрузку встроенными правилами. Она не исполняет команды из TOML. Рекомендации для CPU и дисков действуют до перезагрузки. Для правил с `reboot_required = true` требуется дополнительное согласие. В CLI после `ПРИМЕНИТЬ` введите `С ПЕРЕЗАГРУЗКОЙ`, в мастере после `!` нажмите `R`. При отказе отменяется весь пакет. Сервер самостоятельно не перезагружается.
+1. Check (read-only scan and audit)
+2. What the server is for (profile: `web`, `database`, `blockchain`, `low-latency`, `files` / `file-server`, or `common` for diagnostics only)
+3. Measure before
+4. Plan (with a short glossary of the terms used)
+5. Consent
+6. Apply
+7. Access check (after network changes you must confirm in a NEW SSH session)
+8. Measure after
+9. Keep or roll back
 
-План делит настройки на четыре группы. В транзакцию попадает только группа «Применить». «Уже настроено» показывает совпадение с текущим значением. «Не поддерживается» означает отсутствие интерфейса или нужного режима. В «Опасно» попадают конфликты и изменения без достаточных оснований. При обнаружении активной службы TuneD или её PID-файла автоматические изменения блокируются. Это консервативная проверка, в том числе для оставшегося после сбоя PID-файла.
+Consent is given by typing exact words: `MEASURE` before any load, `APPLY` for changes, `WITH REBOOT` for settings that need a reboot, `ACCESS OK` after the SSH check, and finally `KEEP` or `ROLLBACK`. Any other answer, including end of input, means "no". Dangerous actions are never selected by default. `tw run` needs root. In the wizard, press `m` then capital `M` to measure, `!` to apply, `k` to keep and `r` to roll back.
 
-Если параметр уже задаёт файл в `/etc/sysctl.d`, Tunewright пропускает его. Перед записью программа ещё раз проверяет конфликты под блокировкой. Она не заменяет существующие файлы даже под собственным именем. При ошибке шаги отменяются в обратном порядке. Если кто-то заменил созданный файл или изменил его содержимое, откат сохраняет этот файл и сообщает об ошибке. В таком случае проверьте содержимое вручную и используйте номер транзакции из журнала `/var/lib/tunewright/transactions`. Блокировка защищает от параллельных команд Tunewright. Сторонние программы могут менять настройки независимо.
+## Plan and transactional apply
 
-## Что делает профиль `low-latency`
+The built-in `web` and `low-latency` profiles use TOML version 2. Each changeable setting needs an `id`, a `key` and a `value`, or an `interface` and a `target` for CPUs and disks. The fields `summary`, `expected_effect`, `risk`, `source`, `support` and `avoid_when` explain the purpose, expected effect, risk, source, conditions and limits. See [web.toml](profiles/web.toml) and [low-latency.toml](profiles/low-latency.toml). The old version 1 format is still supported.
 
-- `vm.swappiness=10`, если интерфейс доступен и значение отличается. Изменение сохраняется в `/etc/sysctl.d/91-tunewright-low-latency.conf`; риск — более раннее завершение процессов при нехватке RAM.
-- CPU governor `performance` предлагается только для CPU, где он перечислен в `scaling_available_governors`. Это временное sysfs-изменение, которое действует до перезагрузки; повышает энергопотребление и нагрев.
-- I/O scheduler предлагается только если он доступен: `mq-deadline` для помеченного вращающимся устройства, `none` для остальных. Это временное sysfs-изменение. Выбор по виртуальному устройству не описывает реальный контроллер накопителя.
-- `net.core.somaxconn=4096` предлагается только при новых переполнениях и заполненном сокете, где определены процесс и порт.
-- IRQ счётчики и наличие irqbalance показываются для наблюдения; affinity автоматически не меняется. Huge pages проверяются, но резерв памяти автоматически не меняется: нужный объём задаёт приложение.
+The text conditions help you decide. The program checks interface availability, allowed values and network load with built-in rules; it never executes commands from TOML. CPU and disk recommendations last until reboot. Rules with `reboot_required = true` need additional consent: after `APPLY` type `WITH REBOOT` in the CLI, or press `R` after `!` in the wizard. On refusal the whole bundle is cancelled. The server never reboots itself.
 
-Каждая применённая настройка записывается в журнал транзакций. `tw rollback ID` возвращает прежние runtime-значения и восстанавливает или удаляет созданные файлы. Для сетевых изменений остаётся таймер автоотката с confirm; governor и scheduler не сохраняются после перезагрузки и доступны для ручного отката до неё.
+The plan splits settings into four groups: Apply, Already configured, Not supported, and Dangerous — skipped. Only the Apply group enters the transaction. "Already configured" means the value matches. "Not supported" means the interface or mode is missing. "Dangerous" holds conflicts and changes without enough grounds. If an active TuneD service or its PID file is found, automatic changes are blocked. This check is conservative, including for a PID file left over after a crash.
 
-## Замеры
+If a file in `/etc/sysctl.d` already sets a parameter, Tunewright skips it. Before writing, the program checks conflicts again under a lock. It does not replace existing files, even under its own name. On error the steps are undone in reverse order. If someone replaced a created file or changed its content, rollback keeps that file and reports an error; check the content manually and use the transaction ID from the journal in `/var/lib/tunewright/transactions`. The lock protects against parallel Tunewright commands; other programs may still change settings independently.
 
-Перед каждой серией `tw bench` предупреждает о нагрузке и просит ввести `ЗАМЕР`. Любой другой ответ или конец ввода отменяет запуск. В мастере нажмите `m`, прочитайте предупреждение и нажмите заглавную `M` для подтверждения. Во время теста мастер ждёт результата. Сетевые изменения сначала подтвердите после проверки доступа по SSH, иначе таймер может вернуть настройки во время измерения.
+## What the `low-latency` profile does
 
-Каждый тест выполняется пять раз. Запускайте на тестовом сервере или в согласованное окно. До и после изменения повторите тот же набор параметров с теми же целями. Для быстрой проверки без внешних программ используйте `--cpu-only`.
+- `vm.swappiness=10` if the interface exists and the value differs. Saved in `/etc/sysctl.d/91-tunewright-low-latency.conf`; the risk is that processes may be killed sooner when RAM runs short.
+- CPU governor `performance` is offered only for CPUs that list it in `scaling_available_governors`. It is a temporary sysfs change that lasts until reboot, and it raises power use and heat.
+- An I/O scheduler is offered only if available: `mq-deadline` for devices marked rotational, `none` for the rest. It is a temporary sysfs change. A choice made on a virtual device does not describe a real storage controller.
+- `net.core.somaxconn=4096` is offered only when new overflows were seen and a socket with a known process and port is full.
+- IRQ counters and the presence of irqbalance are shown for observation; affinity is never changed automatically. Huge pages are checked, but the memory reservation is never changed automatically: the application decides the needed amount.
 
-| Тест | Когда запускается | Что измеряет |
+Every applied setting is recorded in the transaction journal. `tw rollback ID` restores the previous runtime values and restores or deletes created files. For network changes an auto-rollback timer stays active until `tw confirm`. Governor and scheduler changes do not survive a reboot and can be rolled back manually before it.
+
+## Measurements
+
+Before every series `tw bench` warns about the load and asks you to type `MEASURE`. Any other answer or end of input cancels the run. In the wizard press `m`, read the warning and press capital `M` to confirm. While the test runs the wizard just waits for the result. Confirm network changes first, after checking SSH access, otherwise the timer may roll the settings back in the middle of a measurement.
+
+Each test runs five times. Run on a test server or in an agreed window. Repeat the same parameters with the same targets before and after a change. For a quick check without external programs use `--cpu-only`.
+
+| Test | When it runs | What it measures |
 |---|---|---|
-| Встроенный CPU | Всегда после согласия | Пять коротких однопоточных проб по 250 мс |
-| sysbench | Если установлен | CPU в событиях/с и память в МиБ/с, по 2 секунды на пробу, один поток |
-| cyclictest | Если установлен | Максимум и распределение задержек пробуждения по 1000 циклам в каждой пробе |
-| fio | `--fio-scratch` | Скорость чтения блоками 4 КиБ и время завершения чтения. На каждую пробу создаётся отдельный временный файл 16 МиБ в /tmp. Только этот файл читается с прямым вводом-выводом. Если файловая система не поддерживает режим, проба считается неудачной |
-| iperf3 | `--iperf-peer HOST` | Полученные Мбит/с по TCP. Один поток на 5 секунд, лимит 8 секунд. Тест может занять канал целиком |
-| pgbench | `--pgbench-db twbench` | Транзакции/с и задержки. База с таблицами pgbench должна быть подготовлена заранее. Локальный сокет /var/run/postgresql, порт 5432, роль root с правом чтения. Достаточно LOGIN, CONNECT, USAGE и SELECT. Один клиент, 50 транзакций SELECT, без инициализации и VACUUM, режим только чтения |
-| wrk | `--wrk-url http://127.0.0.1:18080/` | Запросы/с и задержки. Только разрешённый тестовый адрес без секретов. GET без ограничения частоты, один поток и одно соединение на 2 секунды. Выбирайте страницу без побочных действий |
+| Built-in CPU | Always, after consent | Five short single-thread probes of 250 ms |
+| sysbench | If installed | CPU in events/s and memory in MiB/s, 2 seconds per probe, one thread |
+| cyclictest | If installed | Maximum and distribution of wake-up latency over 1000 cycles per probe |
+| fio | `--fio-scratch` | 4 KiB read speed and read completion time. A separate 16 MiB temporary file in /tmp is created per probe. Only that file is read, with direct I/O. If the file system does not support the mode the probe fails |
+| iperf3 | `--iperf-peer HOST` | Received Mbit/s over TCP. One stream for 5 seconds, 8 second limit. The test can saturate the link |
+| pgbench | `--pgbench-db twbench` | Transactions/s and latency. A database with pgbench tables must be prepared in advance. Local socket /var/run/postgresql, port 5432, role root with read access. LOGIN, CONNECT, USAGE and SELECT are enough. One client, 50 SELECT transactions, no initialization or VACUUM, read-only |
+| wrk | `--wrk-url http://127.0.0.1:18080/` | Requests/s and latency. Only an approved test address without secrets. GET with no rate limit, one thread and one connection for 2 seconds. Choose a page without side effects |
 
-Внешние инструменты устанавливаются отдельно. Программа сама не создаёт БД, не поднимает серверы и не запрашивает пароли. В мастере доступны встроенная проверка, sysbench и cyclictest. Для остальных тестов используйте CLI с явной целью.
+External tools are installed separately. The program never creates databases, starts servers or asks for passwords. The wizard offers the built-in check, sysbench and cyclictest. For the other tests use the CLI with an explicit target.
 
-### Пример проверки и экспорта
+### Example check and export
 
 ```sh
 sudo tw bench --cpu-only
 sudo tw plan low-latency
 sudo tw apply low-latency
-# Если запрошено, проверьте доступ и выполните sudo tw confirm ID
+# If requested, check access and run sudo tw confirm ID
 sudo tw bench --after --cpu-only
 sudo tw report
 sudo tw report --format json > comparison.json
 sudo tw report --format markdown > comparison.md
 ```
 
-Сырые данные находятся в `/var/lib/tunewright/benchmarks/{baseline,after}.json`. Сохраните отчёт до нового исходного замера. Каждая новая база требует нового повторного замера. Для старых файлов без идентификатора пары выполните обе серии заново. Экспорт содержит данные системы, адреса и имена процессов. Храните его в закрытом каталоге.
+Raw data is stored in `/var/lib/tunewright/benchmarks/{baseline,after}.json`. Save the report before taking a new baseline. Every new baseline requires a new repeat measurement. For old files without a pair identifier, run both series again. The export contains system details, addresses and process names; keep it in a private directory.
 
-Для каждой метрики указаны медиана и диапазон от минимума до максимума. p95 и p99 показывают задержки, в которые укладываются 95% и 99% операций. В отчёте приводятся медианы этих процентилей по пяти прогонам. Для sysbench это приближение по гистограмме. Единица задержки — микросекунда. В JSON доступны отдельные прогоны, ошибки, сводки и оценки. Порог «без разницы» равен ±3%. Для задержек меньшее значение лучше, для скорости — большее. Это простой критерий сравнения, без проверки статистической значимости.
+For every metric the report shows the median and the range from minimum to maximum. p95 and p99 show the latencies within which 95% and 99% of operations finish. The report gives the medians of these percentiles over the five runs. For sysbench they are approximated from a histogram. Latency is in microseconds. JSON holds individual runs, errors, summaries and verdicts. The "no difference" threshold is ±3%. For latency lower is better, for speed higher is better. This is a simple comparison rule without a test of statistical significance.
 
-Если есть ошибка, таймаут, неполная серия или другая цель, отчёт показывает «не подтверждено» и предлагает откат. Отсутствие необязательной программы на обеих сторонах отмечено как пропуск. При явном запросе отсутствующего инструмента это ошибка. Локальный сетевой тест, временная файловая система и QEMU не доказывают ускорение реального оборудования или приложения.
+If there is an error, a timeout, an incomplete series or a different target, the report says "unconfirmed" and suggests a rollback. A missing optional program on both sides is shown as skipped. If a missing tool is requested explicitly, it is an error. A local network test, a temporary file system and QEMU do not prove a speedup on real hardware or in an application.
 
-## Проверки
+## Testing
 
-Unit/mutation-тесты apply и rollback запускаются в CI на одноразовой файловой фикстуре. QEMU e2e запускает реальные Ubuntu 24.04 и Debian 13 guests и сравнивает состояние до и после отката. На рабочем хосте apply/rollback не проверяются.
+Unit and mutation tests of apply and rollback run in CI on a disposable file fixture. QEMU e2e runs real Ubuntu 24.04 and Debian 13 guests and compares the state before and after rollback. Apply and rollback are never exercised on a working host.
 
-### Быстрая локальная проверка
+### Quick local check
 
 ```sh
 cargo test --workspace --locked
@@ -87,26 +104,35 @@ tests/quick-vm.sh ubuntu-24.04
 tests/quick-vm.sh debian-13
 ```
 
-Для VM нужны QEMU x86-64, qemu-img, cloud-localds, genisoimage, Python 3, curl, flock и OpenSSH. Запускайте скрипт обычным пользователем. Он собирает текущий `tw`, при первом запуске сверяет контрольную сумму образа и сохраняет снимок загруженной VM до установки `tw`. Повторный запуск восстанавливает снимок и передаёт свежий бинарник. При отсутствии KVM используется программная эмуляция TCG.
+The VMs need QEMU x86-64, qemu-img, cloud-localds, genisoimage, Python 3, curl, flock and OpenSSH. Run the script as a normal user. It builds the current `tw`, verifies the image checksum on first run and saves a snapshot of the booted VM before `tw` is installed. A repeat run restores the snapshot and delivers a fresh binary. Without KVM, TCG software emulation is used (much slower).
 
-Внутри VM скрипт выполняет scan, bench, plan, apply, bench --after и rollback для low-latency. Он проверяет переход swappiness 60 → 10 → 60 и удаление файла настроек. Полные сценарии с перезагрузкой, потерей SSH, аварийным завершением и iperf3 остаются в `tests/e2e-qemu.sh`.
+Inside the VM the script runs scan, bench, plan, apply, bench --after and rollback for low-latency. It checks that swappiness goes 60 → 10 → 60 and that the settings file is removed. Full scenarios with reboot, SSH loss, crashes and iperf3 stay in `tests/e2e-qemu.sh`.
 
-Кэш образов, снимков и тестовых SSH-ключей расположен в `${XDG_CACHE_HOME:-$HOME/.cache}/tw-vm`. После смены версии QEMU или режима ускорения для пересоздания снимка удалите каталог соответствующей VM из кэша при остановленной VM.
+The image, snapshot and test SSH key cache lives in `${XDG_CACHE_HOME:-$HOME/.cache}/tw-vm`. After a QEMU version or acceleration mode change, delete the matching VM directory from the cache (with the VM stopped) to recreate the snapshot.
 
-### Проверка движка профилей в VM
+### Profile engine check in a VM
 
 ```sh
 tests/quick-vm.sh ubuntu-24.04 profiles
 tests/quick-vm.sh debian-13 profiles
 ```
 
-Этот режим требует gcc на машине запуска. Он перезагружает только гостевую систему, сверяет идентификаторы загрузки и проверяет подтверждение, откат, конфликт sysctl, обнаружение тестовой службы с именем TuneD и отдельное согласие. Для проверки сбоя в середине пакета библиотека из `tests/fail-scheduler.c` возвращает ошибку записи при смене планировщика внутри VM. Тест ожидает виртуальный диск с доступным `mq-deadline`.
+This mode needs gcc on the machine that runs it. It reboots only the guest, compares boot IDs and checks confirmation, rollback, a sysctl conflict, detection of a test service named TuneD, and separate consent. To test a failure in the middle of a bundle, the library from `tests/fail-scheduler.c` makes a scheduler write fail inside the VM. The test expects a virtual disk with `mq-deadline` available.
 
-### Проверка замеров в одноразовой VM
+### Wizard and `tw run` check in a VM
+
+```sh
+tests/quick-vm.sh ubuntu-24.04 run
+tests/quick-vm.sh debian-13 run
+```
+
+Runs `tw run` through refusal without root, refusal at measurement, refusal at consent, the full path with rollback, keep followed by manual rollback, diagnostics-only mode and the `file-server` alias. Then it drives the TUI through a pseudo-terminal (`tests/tui-flow.py`): apply is refused without a baseline, the baseline is saved, swappiness goes 60 → 10, `k` keeps the change and rollback restores 60. The TUI test checks system state (files, swappiness) rather than screen text, because the terminal library redraws only changed cells.
+
+### Benchmark check in a disposable VM
 
 ```sh
 tests/quick-vm.sh ubuntu-24.04 bench
 tests/quick-vm.sh debian-13 bench
 ```
 
-Первый запуск устанавливает пакеты внутри гостя, готовит тестовую базу PostgreSQL, локальные серверы HTTP и iperf3 и сохраняет отдельный снимок `bench`. Повторные запуски загружают свежий бинарник. Тест проверяет отказ от нагрузки, пять проб каждого инструмента до и после low-latency, оба формата экспорта и откат. Скрипты bench-setup.sh и bench-guest.sh предназначены только для гостевой системы.
+The first run installs packages inside the guest, prepares a PostgreSQL test database and local HTTP and iperf3 servers, and saves a separate `bench` snapshot. Later runs load a fresh binary. The test checks refusal of the load, five probes of every tool before and after low-latency, both export formats and rollback. The scripts bench-setup.sh and bench-guest.sh are for the guest only.

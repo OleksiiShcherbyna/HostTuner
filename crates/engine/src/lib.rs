@@ -1,6 +1,7 @@
 pub mod apply;
 pub mod audit;
 pub mod bench;
+pub mod chart_view;
 pub mod conflicts;
 pub mod kernel_builder;
 pub mod network_guard;
@@ -54,7 +55,7 @@ fn candidates(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
                     rule,
                     observed,
                     &format!(
-                        "{}; TcpExt.ListenOverflows delta={overflow}/500ms; кандидаты: {}",
+                        "{}; TcpExt.ListenOverflows delta={overflow}/500ms; candidates: {}",
                         rule.key,
                         pressured
                             .iter()
@@ -69,7 +70,7 @@ fn candidates(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
                 rule,
                 observed,
                 &format!(
-                    "Текущее значение {} прочитано из /proc/sys; поддерживаемый диапазон проверен.",
+                    "Current value of {} was read from /proc/sys; the supported range was checked.",
                     rule.key
                 ),
             ));
@@ -90,7 +91,7 @@ fn candidates(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
                             format!("cpu:{cpu}"),
                             current.clone(),
                             check.target.clone(),
-                            format!("{cpu}: режим доступен в scaling_available_governors"),
+                            format!("{cpu}: mode is listed in scaling_available_governors"),
                         ));
                     }
                 }
@@ -112,7 +113,7 @@ fn candidates(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
                             current,
                             target.into(),
                             format!(
-                                "Устройство {device}; доступные scheduler: {}",
+                                "Device {device}; available schedulers: {}",
                                 options.join(", ")
                             ),
                         ));

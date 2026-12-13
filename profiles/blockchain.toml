@@ -1,5 +1,5 @@
 version = 1
 id = "blockchain"
-title = "Блокчейн-нода"
-sources = ["Универсальные настройки не применяются: требования зависят от выбранного клиента ноды."]
+title = "Blockchain node"
+sources = ["No universal settings are applied: requirements depend on the chosen node client."]
 rules = []

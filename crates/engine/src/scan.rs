@@ -95,16 +95,16 @@ pub fn scan_host() -> HostScan {
     scan.firewall = fixed_command("/usr/sbin/ufw", &["status"]).or_else(|| {
         fixed_command("/usr/sbin/nft", &["list", "ruleset"]).map(|rules| {
             if rules.trim().is_empty() {
-                "nftables: правила не найдены".into()
+                "nftables: no rules found".into()
             } else {
-                "nftables: набор правил загружен".into()
+                "nftables: ruleset loaded".into()
             }
         })
     });
     scan
 }
 
-fn fixed_command(program: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn fixed_command(program: &str, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new(program)
         .args(args)
         .output()
@@ -159,7 +159,7 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
         .and_then(|l| l.split_whitespace().nth(1)?.parse().ok());
     let virt = read(proc_root.join("cpuinfo")).unwrap_or_default();
     if virt.contains("hypervisor") {
-        s.virtualization = Some("гипервизор обнаружен (точный тип не определён)".into());
+        s.virtualization = Some("hypervisor detected (exact type unknown)".into());
     } else if root.join("sys/hypervisor/type").exists() {
         s.virtualization = read(root.join("sys/hypervisor/type")).map(|x| x.trim().to_owned());
     }
@@ -193,7 +193,7 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
                 .trim()
                 .parse::<u64>()
                 .ok()?;
-            Some(format!("{name} ({} байт)", sectors.saturating_mul(512)))
+            Some(format!("{name} ({} bytes)", sectors.saturating_mul(512)))
         })
         .collect();
     s.routes = parse_routes(&read(proc_root.join("net/route")).unwrap_or_default());
@@ -284,7 +284,7 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
     s.passive_opens_delta = parse_named_counter(&snmp, "Tcp:", "PassiveOpens");
     let cmdline = read(proc_root.join("cmdline")).unwrap_or_default();
     if cmdline.contains("mitigations=off") {
-        s.cpu_mitigations = Some("обнаружен параметр mitigations=off".into());
+        s.cpu_mitigations = Some("mitigations=off parameter detected".into());
     } else {
         s.cpu_mitigations = read(root.join("sys/devices/system/cpu/vulnerabilities/meltdown"))
             .map(|x| x.trim().to_owned());
@@ -322,7 +322,7 @@ fn parse_listeners(data: &str, proto: &str) -> Vec<String> {
         })
         .collect()
 }
-fn parse_named_counter(data: &str, header: &str, name: &str) -> Option<u64> {
+pub(crate) fn parse_named_counter(data: &str, header: &str, name: &str) -> Option<u64> {
     let mut lines = data.lines();
     while let Some(h) = lines.next() {
         let v = lines.next()?;
@@ -343,7 +343,7 @@ fn parse_routes(data: &str) -> Vec<String> {
             let iface = *columns.first()?;
             let destination = ipv4_from_proc_hex(columns.get(1)?)?;
             let gateway = ipv4_from_proc_hex(columns.get(2)?)?;
-            Some(format!("{iface}: {destination} через {gateway}"))
+            Some(format!("{iface}: {destination} via {gateway}"))
         })
         .collect()
 }
@@ -437,7 +437,7 @@ mod tests {
     fn parses_proc_route_gateway_byte_order() {
         assert_eq!(
             parse_routes("Iface Destination Gateway Flags\neth0 00000000 0101A8C0 0003\n"),
-            vec!["eth0: 0.0.0.0 через 192.168.1.1"]
+            vec!["eth0: 0.0.0.0 via 192.168.1.1"]
         );
     }
     #[test]

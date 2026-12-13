@@ -44,7 +44,7 @@ impl OperationLock {
                 let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
                 anyhow::ensure!(
                     result == 0,
-                    "Не удалось получить блокировку Tunewright: {}",
+                    "Could not take the Tunewright lock: {}",
                     std::io::Error::last_os_error()
                 );
             }
@@ -115,13 +115,13 @@ pub fn apply_confirmed(
 ) -> anyhow::Result<String> {
     anyhow::ensure!(
         reboot_consent || !recommendations.iter().any(|r| r.reboot_required),
-        "Требуется отдельное согласие на настройки с перезагрузкой"
+        "Separate consent is required for settings that need a reboot"
     );
-    anyhow::ensure!(confirmed, "Изменения требуют явного подтверждения");
-    anyhow::ensure!(!recommendations.is_empty(), "В плане нет изменений");
+    anyhow::ensure!(confirmed, "Changes require explicit confirmation");
+    anyhow::ensure!(!recommendations.is_empty(), "The plan has no changes");
     let _lock = OperationLock::acquire(root)?;
     crate::bench::load_baseline(root)
-        .map_err(|_| anyhow::anyhow!("Сначала выполните `sudo tw bench` для базового замера"))?;
+        .map_err(|_| anyhow::anyhow!("Run `sudo tw bench` first for a baseline measurement"))?;
     let epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
@@ -143,7 +143,7 @@ pub fn apply_confirmed(
     let mut keys = std::collections::HashSet::new();
 
     for item in recommendations {
-        anyhow::ensure!(keys.insert(&item.key), "Повтор настройки {}", item.key);
+        anyhow::ensure!(keys.insert(&item.key), "Duplicate setting {}", item.key);
         validate_action(&action_for(&item.key, &item.proposed)?)?;
         let expected_id = match item.key.as_str() {
             "vm.swappiness" => "low-latency.swappiness".into(),
@@ -151,18 +151,18 @@ pub fn apply_confirmed(
             key if key.starts_with("cpu:") => format!("low-latency.cpu-governor.{}", &key[4..]),
             key => format!("low-latency.io-scheduler.{}", &key[6..]),
         };
-        anyhow::ensure!(item.id == expected_id, "Несовместимые ключ и правило");
+        anyhow::ensure!(item.id == expected_id, "Incompatible key and rule");
         let old_runtime = read_runtime(root, &item.key)?;
         if old_runtime.trim() == item.proposed {
             anyhow::ensure!(
                 recommendations.len() == 1,
-                "План изменился. Проверьте его заново"
+                "The plan changed. Review it again"
             );
-            anyhow::bail!("Настройки уже применены; изменений не требуется");
+            anyhow::bail!("Settings are already applied; no changes needed");
         }
         anyhow::ensure!(
             old_runtime.trim() == item.current,
-            "Значение {} изменилось. Проверьте план заново",
+            "Value {} changed. Review the plan again",
             item.key
         );
         if let Some(reason) = conflicts.reason(&item.key) {
@@ -172,7 +172,7 @@ pub fn apply_confirmed(
         if let Some(path) = &config {
             anyhow::ensure!(
                 !path.try_exists()? && !path.is_symlink(),
-                "Файл {} уже занят",
+                "File {} is already in use",
                 path.display()
             );
         }
@@ -225,7 +225,7 @@ pub fn apply_confirmed(
             if root == Path::new("/") {
                 anyhow::ensure!(
                     read_runtime(root, &item.key)?.trim() == item.proposed,
-                    "Ядро не сохранило {}",
+                    "The kernel did not keep {}",
                     item.key
                 );
             }
@@ -245,13 +245,13 @@ pub fn apply_confirmed(
         save_transaction(&tx_dir, &tx)?;
         if let Err(undo) = rollback_result {
             anyhow::bail!(
-                "{error:#}. Откат не завершён: {undo:#}. Повторите sudo tw rollback {id}"
+                "{error:#}. Rollback did not finish: {undo:#}. Retry sudo tw rollback {id}"
             );
         }
         if needs_guard {
             let _ = guard.disarm(&id);
         }
-        return Err(error.context("Применение прервано. Исходное состояние восстановлено"));
+        return Err(error.context("Apply was aborted. The original state was restored"));
     }
     Ok(id)
 }
@@ -280,18 +280,18 @@ fn rollback_unlocked(
     } else {
         requested.to_owned()
     };
-    anyhow::ensure!(safe_id(&id), "Недопустимый идентификатор транзакции");
+    anyhow::ensure!(safe_id(&id), "Invalid transaction ID");
     let path = dir.join(format!("{id}.json"));
     let bytes = fs::read(&path)
-        .with_context(|| format!("не удалось прочитать журнал транзакции {}", path.display()))?;
+        .with_context(|| format!("could not read the transaction journal {}", path.display()))?;
     let mut tx: Transaction = serde_json::from_slice(&bytes)
-        .with_context(|| format!("не удалось разобрать журнал транзакции {}", path.display()))?;
+        .with_context(|| format!("could not parse the transaction journal {}", path.display()))?;
     anyhow::ensure!(
         tx.state == "applied"
             || tx.state == "prepared"
             || tx.state == "rollback_failed"
             || tx.state == "confirmed",
-        "Транзакция не находится в состоянии, допускающем откат"
+        "The transaction is not in a state that allows rollback"
     );
     restore(root, &tx)?;
     if tx.entries.iter().any(|entry| entry.key.starts_with("net.")) {
@@ -306,23 +306,23 @@ pub fn confirm(root: &Path, requested: &str, guard: &dyn RollbackGuard) -> anyho
     let _lock = OperationLock::acquire(root)?;
     anyhow::ensure!(
         requested != "latest",
-        "Для подтверждения нужен ID транзакции"
+        "A transaction ID is required for confirmation"
     );
-    anyhow::ensure!(safe_id(requested), "Недопустимый идентификатор транзакции");
+    anyhow::ensure!(safe_id(requested), "Invalid transaction ID");
     let path = root.join(format!("var/lib/tunewright/transactions/{requested}.json"));
     let mut tx: Transaction = serde_json::from_slice(&fs::read(&path)?)?;
     anyhow::ensure!(
         tx.id == requested && (tx.state == "applied" || tx.state == "confirmed"),
-        "Транзакция уже отменена или не найдена"
+        "The transaction was already cancelled or not found"
     );
     anyhow::ensure!(
         tx.entries.iter().any(|entry| entry.key.starts_with("net.")),
-        "Для этой транзакции сетевое подтверждение не требуется"
+        "This transaction needs no network confirmation"
     );
     if tx.state == "applied" {
         anyhow::ensure!(
             now_unix() < tx.deadline_unix,
-            "Срок подтверждения истёк; дождитесь автоматического отката"
+            "The confirmation window has expired; wait for the automatic rollback"
         );
         tx.state = "confirmed".into();
         save_transaction(path.parent().unwrap(), &tx)?;
@@ -346,12 +346,12 @@ fn rollback_guard_at(
     now: u64,
 ) -> anyhow::Result<bool> {
     let _lock = OperationLock::acquire(root)?;
-    anyhow::ensure!(safe_id(requested), "Недопустимый идентификатор транзакции");
+    anyhow::ensure!(safe_id(requested), "Invalid transaction ID");
     let path = root.join(format!("var/lib/tunewright/transactions/{requested}.json"));
     let tx: Transaction = serde_json::from_slice(&fs::read(path)?)?;
     anyhow::ensure!(
         tx.id == requested,
-        "Идентификатор транзакции не совпадает с журналом"
+        "The transaction ID does not match the journal"
     );
     if now < tx.deadline_unix {
         return Ok(false);
@@ -399,7 +399,7 @@ fn restore(root: &Path, tx: &Transaction) -> anyhow::Result<()> {
                     }))
             {
                 errors.push(format!(
-                    "Файл {} изменён извне и сохранён",
+                    "File {} was changed externally and was kept",
                     original_config.display()
                 ));
                 continue;
@@ -424,7 +424,7 @@ fn restore(root: &Path, tx: &Transaction) -> anyhow::Result<()> {
     if errors.is_empty() {
         Ok(())
     } else {
-        anyhow::bail!("Не удалось полностью восстановить: {}", errors.join("; "))
+        anyhow::bail!("Could not fully restore: {}", errors.join("; "))
     }
 }
 
@@ -435,7 +435,7 @@ fn runtime_path(root: &Path, key: &str) -> anyhow::Result<PathBuf> {
         anyhow::ensure!(
             cpu.strip_prefix("cpu")
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
-            "Недопустимый CPU"
+            "Invalid CPU"
         );
         root.join(format!(
             "sys/devices/system/cpu/{cpu}/cpufreq/scaling_governor"
@@ -446,7 +446,7 @@ fn runtime_path(root: &Path, key: &str) -> anyhow::Result<PathBuf> {
                 && device
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.'),
-            "Недопустимое устройство"
+            "Invalid device"
         );
         root.join(format!("sys/block/{device}/queue/scheduler"))
     } else {
@@ -460,7 +460,7 @@ fn read_runtime(root: &Path, key: &str) -> anyhow::Result<String> {
         let active = value
             .split_whitespace()
             .find_map(|word| word.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
-            .ok_or_else(|| anyhow::anyhow!("Активный I/O scheduler не найден"))?;
+            .ok_or_else(|| anyhow::anyhow!("Active I/O scheduler not found"))?;
         Ok(active.to_owned())
     } else {
         Ok(value)
@@ -469,7 +469,7 @@ fn read_runtime(root: &Path, key: &str) -> anyhow::Result<String> {
 fn sysctl_path(root: &Path, key: &str) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(
         matches!(key, "net.core.somaxconn" | "vm.swappiness"),
-        "Недопустимый sysctl"
+        "Invalid sysctl"
     );
     Ok(root.join(format!("proc/sys/{}", key.replace('.', "/"))))
 }
@@ -479,15 +479,15 @@ fn write_runtime(root: &Path, key: &str, value: &str) -> anyhow::Result<()> {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .open(&path)
-            .with_context(|| format!("не удалось открыть runtime-настройку {}", path.display()))?;
+            .with_context(|| format!("could not open runtime setting {}", path.display()))?;
         file.write_all(value.as_bytes())
-            .with_context(|| format!("не удалось записать runtime-настройку {}", path.display()))?;
+            .with_context(|| format!("could not write runtime setting {}", path.display()))?;
         file.flush()
-            .with_context(|| format!("не удалось сбросить runtime-настройку {}", path.display()))?;
+            .with_context(|| format!("could not flush runtime setting {}", path.display()))?;
     } else {
         // A regular file under an injected test/chroot root emulates a proc sysctl.
         fs::write(&path, value)
-            .with_context(|| format!("не удалось записать runtime-настройку {}", path.display()))?;
+            .with_context(|| format!("could not write runtime setting {}", path.display()))?;
     }
     Ok(())
 }
@@ -500,7 +500,7 @@ fn config_path(root: &Path, rule_id: &str) -> anyhow::Result<Option<PathBuf>> {
         {
             return Ok(None);
         }
-        _ => anyhow::bail!("Недопустимый идентификатор правила"),
+        _ => anyhow::bail!("Invalid rule ID"),
     };
     Ok(Some(root.join("etc/sysctl.d").join(file)))
 }
@@ -545,7 +545,7 @@ fn latest_id(dir: &Path) -> anyhow::Result<String> {
     items.sort();
     items
         .pop()
-        .ok_or_else(|| anyhow::anyhow!("Транзакции не найдены"))
+        .ok_or_else(|| anyhow::anyhow!("No transactions found"))
 }
 fn save_transaction(dir: &Path, tx: &Transaction) -> anyhow::Result<()> {
     atomic_write(
@@ -559,7 +559,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 fn atomic_write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
     let parent = path
         .parent()
-        .ok_or_else(|| anyhow::anyhow!("У файла нет родительского каталога"))?;
+        .ok_or_else(|| anyhow::anyhow!("The file has no parent directory"))?;
     fs::create_dir_all(parent)?;
     let temp = parent.join(format!(
         ".tw-{}-{}.tmp",
@@ -917,7 +917,7 @@ mod tests {
         assert_eq!(
             outcomes
                 .iter()
-                .filter(|outcome| outcome.contains("уже применены"))
+                .filter(|outcome| outcome.contains("already applied"))
                 .count(),
             5,
             "{outcomes:?}"
@@ -1085,7 +1085,7 @@ mod tests {
         fs::write(&swap_path, "60\n").unwrap();
         let guard = Collision(config_path(root.path(), &net.id).unwrap().unwrap());
         let err = apply_with_guard(root.path(), &[swap, net], true, &guard).unwrap_err();
-        assert!(err.to_string().contains("восстановлено"));
+        assert!(err.to_string().contains("restored"));
         assert_eq!(fs::read_to_string(&guard.0).unwrap(), "foreign");
         assert_eq!(fs::read_to_string(swap_path).unwrap(), "60\n");
         assert!(!root.path().join("etc/sysctl.d").join(SWAP_FILE).exists());

@@ -21,8 +21,8 @@ pub fn render_profile(
     for check in &profile.checks {
         let (support, observed) = match check.interface.as_str() {
             "cpu-governor" if scan.cpu_governors.is_empty() => (
-                "не поддерживается/не виден",
-                "cpufreq-интерфейс отсутствует".to_owned(),
+                "not supported / not visible",
+                "cpufreq interface is missing".to_owned(),
             ),
             "cpu-governor" => {
                 let supported = scan
@@ -32,12 +32,12 @@ pub fn render_profile(
                     .count();
                 (
                     if supported == scan.cpu_governors.len() {
-                        "поддерживается"
+                        "supported"
                     } else {
-                        "частично или не поддерживается"
+                        "partly or not supported"
                     },
                     format!(
-                        "governors {}/{} CPU поддерживают {}; текущие: {}",
+                        "governors: {}/{} CPUs support {}; current: {}",
                         supported,
                         scan.cpu_governors.len(),
                         check.target,
@@ -51,45 +51,45 @@ pub fn render_profile(
             }
             "irq" => (
                 if scan.irq_counts.is_empty() {
-                    "счётчики недоступны"
+                    "counters unavailable"
                 } else {
-                    "только наблюдение"
+                    "observation only"
                 },
                 format!(
-                    "IRQ записей: {}; irqbalance доступен: {}",
+                    "IRQ entries: {}; irqbalance available: {}",
                     scan.irq_counts.len(),
                     if scan.irqbalance_available {
-                        "да"
+                        "yes"
                     } else {
-                        "нет"
+                        "no"
                     }
                 ),
             ),
             "hugepages" => (
                 if scan.sysctls.contains_key("vm.nr_hugepages") {
-                    "поддерживается, без автоизменения"
+                    "supported, no automatic change"
                 } else {
-                    "интерфейс недоступен"
+                    "interface unavailable"
                 },
                 format!(
-                    "текущий vm.nr_hugepages={}",
+                    "current vm.nr_hugepages={}",
                     scan.sysctls
                         .get("vm.nr_hugepages")
                         .map(String::as_str)
-                        .unwrap_or("неизвестно")
+                        .unwrap_or("unknown")
                 ),
             ),
             "io-scheduler" => (
                 if scan.io_scheduler_options.is_empty() {
-                    "устройства не обнаружены"
+                    "no devices detected"
                 } else {
-                    "проверено на обнаруженных устройствах"
+                    "checked on detected devices"
                 },
                 scan.io_scheduler_options
                     .iter()
                     .map(|(d, opts)| {
                         format!(
-                            "{d}: сейчас {}, доступны {}",
+                            "{d}: now {}, available {}",
                             scan.io_schedulers.get(d).map(String::as_str).unwrap_or("?"),
                             opts.join("/")
                         )
@@ -99,38 +99,38 @@ pub fn render_profile(
             ),
             "network" => (
                 if scan.sysctls.contains_key("net.core.somaxconn") {
-                    "поддерживается при измеренном переполнении"
+                    "supported when overflow is measured"
                 } else {
-                    "интерфейс недоступен"
+                    "interface unavailable"
                 },
                 format!(
                     "net.core.somaxconn={}",
                     scan.sysctls
                         .get("net.core.somaxconn")
                         .map(String::as_str)
-                        .unwrap_or("неизвестно")
+                        .unwrap_or("unknown")
                 ),
             ),
             "swappiness" => (
                 if scan.sysctls.contains_key("vm.swappiness") {
-                    "поддерживается"
+                    "supported"
                 } else {
-                    "интерфейс недоступен"
+                    "interface unavailable"
                 },
                 format!(
-                    "текущее vm.swappiness={}",
+                    "current vm.swappiness={}",
                     scan.sysctls
                         .get("vm.swappiness")
                         .map(String::as_str)
-                        .unwrap_or("неизвестно")
+                        .unwrap_or("unknown")
                 ),
             ),
-            _ => ("неизвестно", String::new()),
+            _ => ("unknown", String::new()),
         };
-        output.push_str(&format!("\nПроверка: {} · {}\n  Поддержка: {support}. {observed}\n  Что делать: {}\n  Риск: {}\n  Замер в VM: {}\n", check.area, check.id, check.summary, check.risk, check.vm_note));
+        output.push_str(&format!("\nCheck: {} · {}\n  Support: {support}. {observed}\n  What to do: {}\n  Risk: {}\n  VM measurement: {}\n", check.area, check.id, check.summary, check.risk, check.vm_note));
     }
     if !profile.checks.is_empty() {
-        output.push_str("\nСравнение: выполните `sudo tw bench` до применения и `sudo tw bench --after` после. Значения governor, IRQ и scheduler показывают изменение настройки, но не доказывают снижение задержек на физическом сервере.\n");
+        output.push_str("\nComparison: run `sudo tw bench` before applying and `sudo tw bench --after` afterwards. Governor, IRQ and scheduler values show that a setting changed, but do not prove lower latency on a physical server.\n");
     }
     output
 }
@@ -142,52 +142,48 @@ fn render_plan_with_sources(
     sources: Vec<String>,
 ) -> String {
     let mut out = format!(
-        "Профиль: {profile}\nОС: {}\nЯдро: {}\nАрхитектура: {}\nПоддерживаемая платформа: {}\n",
-        scan.os.as_deref().unwrap_or("не определена"),
-        scan.kernel.as_deref().unwrap_or("не определено"),
+        "Profile: {profile}\nOS: {}\nKernel: {}\nArchitecture: {}\nSupported platform: {}\n",
+        scan.os.as_deref().unwrap_or("not determined"),
+        scan.kernel.as_deref().unwrap_or("not determined"),
         scan.architecture,
-        if scan.supported_platform {
-            "да"
-        } else {
-            "нет"
-        }
+        if scan.supported_platform { "yes" } else { "no" }
     );
     if !sources.is_empty() {
-        out.push_str("Источники профиля:\n");
+        out.push_str("Profile sources:\n");
         for source in sources {
             out.push_str(&format!("  - {source}\n"));
         }
     }
     if !scan.supported_platform {
         out.push_str(
-            "Автоматические рекомендации отключены: ОС или архитектура вне списка поддержки.\n",
+            "Automatic recommendations are off: the OS or architecture is outside the support list.\n",
         );
     }
     if let Some(delta) = scan.listen_overflow_delta {
         out.push_str(&format!(
-            "Дельта переполнений TCP за короткий интервал: {}.\n",
+            "TCP overflow delta over a short interval: {}.\n",
             delta
         ));
     }
     if items.is_empty() {
-        out.push_str("Изменения не рекомендуются: нет подходящих подтверждённых условий.\n");
+        out.push_str("No changes are recommended: there are no confirmed matching conditions.\n");
         if profile == "web" {
             if scan.listen_overflow_delta.unwrap_or(0) > 0 {
                 let attributed = scan.listener_queues.iter().any(|listener| {
                     listener.at_capacity() && listener.process.is_some() && listener.pid.is_some()
                 });
                 if !attributed {
-                    out.push_str("Счётчик переполнений общий для сетевого пространства имён; не найден заполненный TCP backlog с определёнными процессом и портом. Настройка не предлагается.\n");
+                    out.push_str("The overflow counter is shared by the network namespace; no full TCP backlog with a known process and port was found. The setting is not offered.\n");
                 } else {
-                    out.push_str("Очередь-кандидат найдена, но приложение должно запрашивать backlog выше текущего лимита. Проверьте конфигурацию приложения; автоматического изменения без этого доказательства нет.\n");
+                    out.push_str("A candidate queue was found, but the application must request a backlog above the current limit. Check the application configuration; there is no automatic change without this evidence.\n");
                 }
             } else {
-                out.push_str("В коротком интервале роста ListenOverflows не обнаружено; прошлые накопленные значения не считаются доказательством текущей проблемы.\n");
+                out.push_str("No growth of ListenOverflows was seen in the short interval; past accumulated values are not evidence of a current problem.\n");
             }
         }
     }
     for item in items {
-        out.push_str(&format!("\n{}\n  {}: {} → {}\n  Зачем: {}\n  Ожидаемый эффект: {}\n  Риск: {}\n  Перезапуск службы: {}\n  Перезагрузка: {}\n  Основание: {}\n", item.id, item.key, item.current, item.proposed, item.summary, item.expected_effect, item.risk, item.service_restart.as_deref().unwrap_or("не требуется"), if item.reboot_required {"да"} else {"нет"}, item.evidence));
+        out.push_str(&format!("\n{}\n  {}: {} → {}\n  Why: {}\n  Expected effect: {}\n  Risk: {}\n  Service restart: {}\n  Reboot: {}\n  Basis: {}\n", item.id, item.key, item.current, item.proposed, item.summary, item.expected_effect, item.risk, item.service_restart.as_deref().unwrap_or("not required"), if item.reboot_required {"yes"} else {"no"}, item.evidence));
     }
     out
 }
@@ -197,25 +193,25 @@ fn categories(profile: &crate::Profile, scan: &HostScan, items: &[Recommendation
     let mut classify =
         |key: &str, current: Option<&str>, target: &str, supported: bool, details: [&str; 3]| {
             let (group, reason) = if !scan.supported_platform || current.is_none() || !supported {
-                (2, "Интерфейс или нужное значение недоступны")
+                (2, "The interface or the needed value is unavailable")
             } else if current == Some(target) && !scan.conflicts.tuned {
-                (1, "Значение уже установлено")
+                (1, "The value is already set")
             } else if let Some(reason) = scan.conflicts.reason(key) {
                 (3, reason)
             } else if items.iter().any(|r| r.key == key) {
-                (0, "Условия выполнены")
+                (0, "Conditions are met")
             } else {
                 (
                     3,
-                    "Нет оснований для изменения. Проверьте нагрузку и лимит очереди приложения",
+                    "No grounds for a change. Check the load and the application's queue limit",
                 )
             };
             let mut line = format!("  • {key} ({target}) — {reason}");
             let [source, support, avoid] = details;
             if !source.is_empty() {
                 line.push_str(&format!(
-                    "\n    Условия: {support}\n    Не применять: {avoid}\n    Источник: {source}"
-                ));
+                "\n    Conditions: {support}\n    Do not apply when: {avoid}\n    Source: {source}"
+            ));
             }
             groups[group].push(line);
         };
@@ -262,7 +258,7 @@ fn categories(profile: &crate::Profile, scan: &HostScan, items: &[Recommendation
                     let target = match scan.disk_rotational.get(dev) {
                         Some(true) => "mq-deadline",
                         Some(false) => "none",
-                        None => "не определено",
+                        None => "not determined",
                     };
                     classify(
                         &format!("block:{dev}"),
@@ -278,10 +274,10 @@ fn categories(profile: &crate::Profile, scan: &HostScan, items: &[Recommendation
     }
     let mut out = String::new();
     for (heading, lines) in [
-        "Применить",
-        "Уже настроено",
-        "Не поддерживается",
-        "Опасно — пропущено",
+        "Apply",
+        "Already configured",
+        "Not supported",
+        "Dangerous — skipped",
     ]
     .into_iter()
     .zip(groups)

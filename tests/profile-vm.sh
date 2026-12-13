@@ -2,6 +2,13 @@
 # Sourced by quick-vm.sh with a disposable guest and a pinned SSH key.
 set -euo pipefail
 declare -F ssh_guest >/dev/null || exit 2
+# The restored snapshot may not answer SSH immediately.
+for i in {1..100}; do
+  kill -0 "$pid"
+  [[ -S $dir/qmp ]] && break
+  sleep 0.1
+done
+for i in {1..60}; do ssh_guest true 2>/dev/null && break; sleep 1; done
 # A restored snapshot may be many minutes behind the host. Align guest time before the watchdog starts.
 ssh_guest "sudo date -s @$(date +%s)"
 ssh_guest 'set -e; cat >/tmp/tw; sudo install /tmp/tw /usr/local/bin/tw' <target/release/tw
@@ -12,7 +19,7 @@ mkdir -p /var/lib/tw-test
 cd /var/lib/tw-test
 cat /proc/sys/kernel/random/boot_id | tee boot
 sysctl -w net.core.somaxconn=128 vm.swappiness=60
-echo ЗАМЕР | tw bench --cpu-only >/dev/null
+echo MEASURE | tw bench --cpu-only >/dev/null
 # Keep one listener full without accepting connections. Only loopback is used.
 cat >pressure.py <<'PY'
 import socket,time
@@ -31,7 +38,7 @@ while True:
 PY
 systemd-run --quiet --unit=tw-pressure /usr/bin/python3 "$PWD/pressure.py"
 sleep 3
-printf 'ПРИМЕНИТЬ\n' | tw apply web | tee apply
+printf 'APPLY\n' | tw apply web | tee apply
 sed -nE 's/.*sudo tw confirm ([0-9-]+).*/\1/p' apply | tail -1 >id
 test -s id
 tw confirm "$(cat id)"
@@ -68,7 +75,7 @@ ssh_guest 'sudo bash -se' <<'CHECK'
 set -o pipefail
 cd /var/lib/tw-test
 sysctl -w vm.swappiness=60
-echo ЗАМЕР | tw bench --cpu-only >/dev/null
+echo MEASURE | tw bench --cpu-only >/dev/null
 file=/etc/sysctl.d/91-tunewright-low-latency.conf
 other=/etc/sysctl.d/98-other.conf
 test ! -e "$file" && test ! -e "$other" || exit 1
@@ -76,7 +83,7 @@ echo '-vm/swappiness = 40' >"$other"
 sha256sum "$other" >other.sha
 tw plan low-latency >conflict
 grep '98-other.conf' conflict
-printf 'ПРИМЕНИТЬ\n' | tw apply low-latency >partial
+printf 'APPLY\n' | tw apply low-latency >partial
 test "$(sysctl -n vm.swappiness)" = 60
 test ! -e "$file"
 sha256sum -c other.sha
@@ -87,21 +94,21 @@ echo 'PASS foreign sysctl'
 systemd-run --quiet --unit=tuned.service --collect /usr/bin/sleep 120
 tw plan low-latency >tuned
 grep 'TuneD' tuned
-grep 'Применить (0)' tuned
+grep 'Apply (0)' tuned
 systemctl stop tuned.service
 echo 'PASS TuneD unit detection'
-if printf 'ПРИМЕНИТЬ\n' | tw apply reboot-test >declined 2>&1; then exit 1; fi
-grep 'Нет отдельного согласия' declined
+if printf 'APPLY\n' | tw apply reboot-test >declined 2>&1; then exit 1; fi
+grep 'No separate consent' declined
 test "$(sysctl -n vm.swappiness)" = 60
 test ! -e "$file"
-printf 'ПРИМЕНИТЬ\nС ПЕРЕЗАГРУЗКОЙ\n' | tw apply reboot-test >accepted
+printf 'APPLY\nWITH REBOOT\n' | tw apply reboot-test >accepted
 test "$(sysctl -n vm.swappiness)" = 10
 tw rollback latest
 echo 'PASS separate consent'
 snapshot(){ cat /proc/sys/vm/swappiness /sys/block/vd*/queue/scheduler; }
 snapshot >before
-if printf 'ПРИМЕНИТЬ\n' | LD_PRELOAD=/tmp/fault.so tw apply low-latency >fault 2>&1; then exit 1; fi
-grep -F 'Исходное состояние восстановлено' fault
+if printf 'APPLY\n' | LD_PRELOAD=/tmp/fault.so tw apply low-latency >fault 2>&1; then exit 1; fi
+grep -F 'The original state was restored' fault
 grep 'queue/scheduler' fault
 snapshot >after
 cmp before after

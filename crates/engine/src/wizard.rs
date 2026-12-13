@@ -1,68 +1,71 @@
-//! Общий путь для мастера и `tw run`: те же шаги, те же согласия, те же проверки.
+//! Shared path for the wizard and `tw run`: the same steps, consents and checks.
 use crate::{Profile, Recommendation, apply, bench, build_plan, network_guard, profiles, report};
 use std::io::{BufRead, Write};
 
 pub const STEPS: [&str; 9] = [
-    "Проверка",
-    "Для чего сервер",
-    "Замер до",
-    "План",
-    "Согласие",
-    "Применение",
-    "Проверка доступа",
-    "Замер после",
-    "Оставить или откатить",
+    "Check",
+    "What the server is for",
+    "Measure before",
+    "Plan",
+    "Consent",
+    "Apply",
+    "Access check",
+    "Measure after",
+    "Keep or roll back",
 ];
 
-/// Варианты задачи: (название для человека, идентификатор профиля).
+/// Task choices: (human-readable name, profile ID).
 pub const PURPOSES: [(&str, &str); 6] = [
-    ("Веб-сайт", "web"),
-    ("База данных", "database"),
-    ("Блокчейн-нода", "blockchain"),
-    ("Малая задержка", "low-latency"),
-    ("Файловый сервер", "files"),
-    ("Не знаю (только диагностика)", "common"),
+    ("Website", "web"),
+    ("Database", "database"),
+    ("Blockchain node", "blockchain"),
+    ("Low latency", "low-latency"),
+    ("File server", "files"),
+    ("Not sure (diagnostics only)", "common"),
 ];
 
-/// Термины и объяснение одной фразой.
+/// Terms and a one-phrase explanation for each.
 pub const GLOSSARY: [(&str, &str); 14] = [
     (
         "sysctl",
-        "настройка ядра Linux, которую можно менять без перезагрузки",
+        "a Linux kernel setting that can be changed without a reboot",
     ),
     (
         "swappiness",
-        "насколько охотно система выгружает память на диск",
+        "how readily the system moves memory out to disk",
     ),
-    ("governor", "режим, по которому процессор меняет частоту"),
+    (
+        "governor",
+        "the mode by which the processor changes its frequency",
+    ),
     (
         "scheduler",
-        "порядок, в котором ядро отправляет запросы на диск",
+        "the order in which the kernel sends requests to the disk",
     ),
     (
         "IRQ",
-        "прерывание: сигнал от устройства, который отвлекает процессор",
+        "interrupt: a signal from a device that distracts the processor",
     ),
     (
         "huge pages",
-        "крупные страницы памяти, которые снижают накладные расходы больших программ",
+        "large memory pages that cut the overhead of big programs",
     ),
     (
         "somaxconn",
-        "длина очереди входящих подключений к программе",
+        "length of the queue of incoming connections to a program",
     ),
-    ("backlog", "очередь подключений, которые ещё не приняты"),
-    ("p95", "время, в которое укладываются 95% операций"),
-    ("p99", "время, в которое укладываются 99% операций"),
-    ("медиана", "среднее по порядку значение из пяти прогонов"),
-    ("TuneD", "служба, которая сама меняет настройки сервера"),
+    ("backlog", "queue of connections not yet accepted"),
+    ("p95", "the time within which 95% of operations finish"),
+    ("p99", "the time within which 99% of operations finish"),
+    ("median", "the middle value of five runs"),
+    ("TuneD", "a service that changes server settings on its own"),
     (
-        "транзакция",
-        "набор изменений, который откатывается целиком",
+        "transaction",
+        "a set of changes that is rolled back as a whole",
     ),
     (
-        "откат",
-        "возврат всех значений к тем, что были до применения",
+        "rollback",
+        "restoring all values to what they were before applying",
     ),
 ];
 
@@ -80,7 +83,7 @@ pub fn progress(step: usize) -> String {
         })
         .collect();
     format!(
-        "Шаг {} из {}: {}\n{}",
+        "Step {} of {}: {}\n{}",
         step + 1,
         STEPS.len(),
         STEPS[step],
@@ -88,7 +91,7 @@ pub fn progress(step: usize) -> String {
     )
 }
 
-/// Объяснения только тех терминов, которые встречаются в тексте.
+/// Explanations only for the terms that appear in the text.
 pub fn glossary_for(text: &str) -> String {
     let lower = text.to_lowercase();
     let found: Vec<String> = GLOSSARY
@@ -99,7 +102,7 @@ pub fn glossary_for(text: &str) -> String {
     if found.is_empty() {
         String::new()
     } else {
-        format!("\nЧто значат слова:\n{}\n", found.join("\n"))
+        format!("\nWhat the words mean:\n{}\n", found.join("\n"))
     }
 }
 
@@ -121,7 +124,7 @@ pub fn load_profile(name: &str) -> anyhow::Result<Profile> {
 pub struct Settings {
     pub root: std::path::PathBuf,
     pub options: bench::Options,
-    /// В тестах root не нужен; в бою всегда true.
+    /// Tests do not need root; real runs always set this to true.
     pub require_root: bool,
 }
 
@@ -147,13 +150,13 @@ fn needs_ssh_check(plan: &[Recommendation]) -> bool {
 }
 
 fn verdict_is_bad(text: &str) -> bool {
-    text.contains("не подтвержд")
-        || text.contains("НЕ ПОДТВЕРЖД")
-        || text.contains("хуже")
-        || text.contains("Хуже")
+    text.contains("unconfirm")
+        || text.contains("NOT CONFIRM")
+        || text.contains("worse")
+        || text.contains("Worse")
 }
 
-/// Полный путь `tw run`. Любой ответ, кроме точного слова согласия, означает отказ.
+/// Full `tw run` path. Any answer other than the exact consent word means refusal.
 pub fn run(
     profile_name: &str,
     settings: &Settings,
@@ -162,87 +165,92 @@ pub fn run(
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         !settings.require_root || is_root(),
-        "Команда меняет систему и измеряет нагрузку: запустите через sudo"
+        "This command changes the system and measures load: run it through sudo"
     );
-    // 1. Проверка (только чтение)
+    // 1. Check (read-only)
     writeln!(out, "{}\n", progress(0))?;
     let host = crate::scan_host();
-    write!(
-        out,
-        "{}",
-        report::render_plan("проверка сервера", &host, &[])
-    )?;
+    write!(out, "{}", report::render_plan("server check", &host, &[]))?;
     for finding in crate::audit::findings(&host) {
         writeln!(out, "• {finding}")?;
     }
     anyhow::ensure!(
         host.supported_platform,
-        "Эта система вне проверенного списка (Ubuntu 24.04 и Debian 13, x86-64). Ничего не меняю"
+        "This system is outside the tested list (Ubuntu 24.04 and Debian 13, x86-64). Changing nothing"
     );
-    // 2. Для чего сервер
+    // 2. What the server is for
     writeln!(out, "\n{}", progress(1))?;
     let profile = load_profile(profile_name)?;
-    writeln!(out, "Выбрана задача: {}\n", profile.title)?;
+    writeln!(out, "Task chosen: {}\n", profile.title)?;
     if canonical_profile(profile_name) == "common" {
         writeln!(
             out,
-            "Режим «только диагностика»: изменений не будет. Проверка выше — весь результат."
+            "Diagnostics-only mode: no changes will be made. The check above is the whole result."
         )?;
         return Ok(());
     }
-    // 3. Замер до
+    // 3. Measure before
     writeln!(out, "\n{}", progress(2))?;
     writeln!(
         out,
-        "{}\nДля запуска введите ЗАМЕР. Другой ответ отменит запуск.",
+        "{}\nTo start, type MEASURE. Any other answer cancels the run.",
         settings.options.warning()?
     )?;
     anyhow::ensure!(
-        ask(input)? == "ЗАМЕР",
-        "Замер отменён. Нагрузка не запускалась, изменений нет"
+        ask(input)? == "MEASURE",
+        "Measurement cancelled. No load was started and nothing changed"
     );
     writeln!(
         out,
         "{}",
         bench::run_approved(&settings.root, &settings.options, false)?
     )?;
-    // 4. План
+    if let Ok(baseline) = bench::load_baseline(&settings.root) {
+        let data = bench::baseline_data(&baseline);
+        writeln!(
+            out,
+            "\n{}\n\n{}",
+            crate::chart_view::plain(&data),
+            bench::analysis(&baseline, None, &data, host.virtualization.is_some())
+        )?;
+    }
+    // 4. Plan
     writeln!(out, "\n{}", progress(3))?;
     let host = crate::scan_host();
     let baseline = bench::load_baseline(&settings.root)?;
     anyhow::ensure!(
         bench::matches_host(&baseline, &host),
-        "Базовый замер относится к другой конфигурации. Повторите запуск"
+        "The baseline belongs to a different configuration. Run again"
     );
     let plan = build_plan(&profile, &host);
     let preview = report::render_profile(&profile, &host, &plan);
     writeln!(out, "{preview}{}", glossary_for(&preview))?;
     if plan.is_empty() {
-        writeln!(out, "Подходящих изменений нет. Ничего не менялось.")?;
+        writeln!(out, "There are no suitable changes. Nothing was changed.")?;
         return Ok(());
     }
-    // 5. Согласие
+    // 5. Consent
     writeln!(out, "\n{}", progress(4))?;
     writeln!(
         out,
-        "Все изменения можно вернуть командой `sudo tw rollback ID`.\nДля применения введите ПРИМЕНИТЬ. Другой ответ — ничего не менять:"
+        "All changes can be undone with `sudo tw rollback ID`.\nTo apply, type APPLY. Any other answer changes nothing:"
     )?;
     anyhow::ensure!(
-        ask(input)? == "ПРИМЕНИТЬ",
-        "Подтверждение не совпало. Изменений нет"
+        ask(input)? == "APPLY",
+        "Confirmation did not match. No changes made"
     );
     let reboot = plan.iter().any(|item| item.reboot_required);
     if reboot {
         writeln!(
             out,
-            "Часть настроек заработает только после ручной перезагрузки; сама программа сервер не перезагрузит. Для отдельного согласия введите С ПЕРЕЗАГРУЗКОЙ:"
+            "Some settings take effect only after a manual reboot; the program will not reboot the server. For separate consent type WITH REBOOT:"
         )?;
         anyhow::ensure!(
-            ask(input)? == "С ПЕРЕЗАГРУЗКОЙ",
-            "Нет отдельного согласия на перезагрузку. Изменений нет"
+            ask(input)? == "WITH REBOOT",
+            "No separate consent to reboot. No changes made"
         );
     }
-    // 6. Применение
+    // 6. Apply
     writeln!(out, "\n{}", progress(5))?;
     let id = apply::apply_confirmed(
         &settings.root,
@@ -251,67 +259,80 @@ pub fn run(
         reboot,
         &network_guard::SystemdGuard,
     )?;
-    writeln!(out, "Изменения внесены. Номер транзакции: {id}")?;
-    // 7. Проверка доступа
+    writeln!(out, "Changes were made. Transaction ID: {id}")?;
+    // 7. Access check
     writeln!(out, "\n{}", progress(6))?;
     if needs_ssh_check(&plan) {
         writeln!(
             out,
-            "Изменены сетевые настройки. Откройте НОВЫЙ сеанс SSH и убедитесь, что вход работает. Затем введите ДОСТУП ЕСТЬ. Без подтверждения за 2 минуты настройки откатятся сами:"
+            "Network settings were changed. Open a NEW SSH session and make sure login works. Then type ACCESS OK. Without confirmation within 2 minutes the settings roll back by themselves:"
         )?;
-        if ask(input)? == "ДОСТУП ЕСТЬ" {
+        if ask(input)? == "ACCESS OK" {
             apply::confirm(&settings.root, &id, &network_guard::SystemdGuard)?;
-            writeln!(out, "Доступ подтверждён, таймер автоотката отменён.")?;
+            writeln!(
+                out,
+                "Access confirmed, the auto-rollback timer was cancelled."
+            )?;
         } else {
             writeln!(
                 out,
-                "Доступ не подтверждён. Таймер автоотката остаётся активным: настройки вернутся сами. Остановка. Чтобы вернуть вручную: sudo tw rollback {id}"
+                "Access not confirmed. The auto-rollback timer stays active: the settings will revert by themselves. Stopping. To revert manually: sudo tw rollback {id}"
             )?;
             return Ok(());
         }
     } else {
         writeln!(
             out,
-            "Сетевые настройки не менялись, отдельная проверка доступа не нужна."
+            "Network settings were not changed, so no separate access check is needed."
         )?;
     }
-    // 8. Замер после
+    // 8. Measure after
     writeln!(out, "\n{}", progress(7))?;
     writeln!(
         out,
-        "{}\nДля повторного замера введите ЗАМЕР. Без него эффект остаётся не подтверждённым:",
+        "{}\nTo measure again, type MEASURE. Without it the effect stays unconfirmed:",
         settings.options.warning()?
     )?;
-    let verdict = if ask(input)? == "ЗАМЕР" {
+    let verdict = if ask(input)? == "MEASURE" {
         let text = bench::run_approved(&settings.root, &settings.options, true)?;
         writeln!(out, "{text}")?;
+        if let Ok((before, after)) = bench::load_pair(&settings.root) {
+            let data = bench::chart_data(&before, &after);
+            let virtualized = host.virtualization.is_some();
+            writeln!(
+                out,
+                "\n{}\n\n{}",
+                crate::chart_view::plain(&data),
+                bench::analysis(&before, Some(&after), &data, virtualized)
+            )?;
+        }
         text
     } else {
-        let text = "Повторный замер не выполнен: эффект НЕ ПОДТВЕРЖДЁН.".to_string();
+        let text = "Repeat measurement not done: effect NOT CONFIRMED.".to_string();
         writeln!(out, "{text}")?;
         text
     };
-    // 9. Оставить или откатить
+    // 9. Keep or roll back
     writeln!(out, "\n{}", progress(8))?;
     if verdict_is_bad(&verdict) {
-        writeln!(out, "Улучшение не подтверждено. Рекомендуется откат.")?;
+        writeln!(out, "Improvement not confirmed. Rollback is recommended.")?;
     }
-    writeln!(out, "Введите ОСТАВИТЬ или ОТКАТИТЬ:")?;
+    writeln!(out, "Type KEEP or ROLLBACK:")?;
     match ask(input)?.as_str() {
-        "ОТКАТИТЬ" => {
+        "ROLLBACK" => {
             apply::rollback(&settings.root, &id)?;
             writeln!(
                 out,
-                "Транзакция {id} отменена. Прежние значения восстановлены."
+                "Transaction {id} was cancelled. The previous values were restored."
             )?;
         }
-        "ОСТАВИТЬ" => writeln!(
+        "KEEP" => writeln!(
             out,
-            "Изменения оставлены. Откат в любой момент: sudo tw rollback {id}"
+            "Changes kept. Roll back at any time: sudo tw rollback {id}"
         )?,
         _ => writeln!(
             out,
-            "Выбор не сделан, изменения остаются. Откат в любой момент: sudo tw rollback {id}"
+            "No choice made, the changes stay. Roll back at any time: sudo tw rollback {id}"
         )?,
     }
     Ok(())
@@ -324,19 +345,19 @@ mod tests {
     #[test]
     fn progress_marks_done_current_and_next() {
         let text = progress(2);
-        assert!(text.starts_with("Шаг 3 из 9: Замер до"));
-        assert!(text.contains("✓ Проверка"));
-        assert!(text.contains("● Замер до"));
-        assert!(text.contains("○ Оставить или откатить"));
+        assert!(text.starts_with("Step 3 of 9: Measure before"));
+        assert!(text.contains("✓ Check"));
+        assert!(text.contains("● Measure before"));
+        assert!(text.contains("○ Keep or roll back"));
     }
 
     #[test]
     fn glossary_explains_only_present_terms() {
-        let text = glossary_for("vm.swappiness и governor, p99");
+        let text = glossary_for("vm.swappiness and governor, p99");
         assert!(text.contains("swappiness —") && text.contains("governor —"));
         assert!(text.contains("p99 —"));
         assert!(!text.contains("TuneD —"));
-        assert!(glossary_for("ничего").is_empty());
+        assert!(glossary_for("nothing").is_empty());
     }
 
     #[test]
@@ -367,8 +388,8 @@ mod tests {
             require_root: false,
         };
         let mut out = Vec::new();
-        let result = run("low-latency", &settings, &mut "нет\n".as_bytes(), &mut out);
-        // На неподдерживаемом хосте остановка тоже безопасна; в обоих случаях ничего не записано.
+        let result = run("low-latency", &settings, &mut "no\n".as_bytes(), &mut out);
+        // On an unsupported host stopping is also safe; in both cases nothing is written.
         assert!(result.is_err());
         assert!(!dir.path().join("var/lib/tunewright").exists());
     }

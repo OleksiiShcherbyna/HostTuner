@@ -1,18 +1,18 @@
 version = 2
 id = "web"
-title = "Веб-сервер"
+title = "Web server"
 sources = ["https://www.kernel.org/doc/html/next/networking/ip-sysctl.html — net.core.somaxconn"]
 
 [[rules]]
 id = "web.listen-backlog"
 source = "https://docs.kernel.org/networking/ip-sysctl.html"
-support = "Есть новые переполнения и заполненная очередь известного процесса на пределе ядра"
-avoid_when = "Приложение ограничивает очередь ниже системного предела"
+support = "New overflows were seen and a known process has a full queue at the kernel limit"
+avoid_when = "The application limits its queue below the system limit"
 key = "net.core.somaxconn"
 value = "4096"
-summary = "Увеличить верхний предел очереди ожидающих соединений только при зарегистрированных переполнениях."
-expected_effect = "Может уменьшить потери входящих соединений при кратковременных всплесках; улучшение не гарантируется."
-risk = "Дополнительное состояние очереди; не устранит медленное принятие соединений приложением."
+summary = "Raise the upper limit of the pending-connection queue only when overflows were recorded."
+expected_effect = "May reduce lost incoming connections during short bursts; an improvement is not guaranteed."
+risk = "Extra queue state; it will not fix an application that accepts connections slowly."
 reboot_required = false
-service_restart = "служба приложения, чтобы повторно открыть listening socket"
+service_restart = "the application service, to reopen its listening socket"
 requires_listen_overflow = true

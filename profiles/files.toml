@@ -1,5 +1,5 @@
 version = 1
 id = "files"
-title = "Файловое хранилище"
+title = "File storage"
 sources = ["https://www.kernel.org/doc/html/next/admin-guide/sysctl/vm.html — dirty writeback parameters"]
 rules = []

@@ -20,7 +20,7 @@ impl Conflicts {
             ..Self::default()
         };
         if let Err(error) = result.read_files(root) {
-            result.unreadable = Some(format!("Не удалось проверить /etc/sysctl.d — {error}"));
+            result.unreadable = Some(format!("Could not check /etc/sysctl.d — {error}"));
         }
         result
     }
@@ -30,7 +30,7 @@ impl Conflicts {
         if !dir.try_exists()? {
             return Ok(());
         }
-        anyhow::ensure!(!dir.is_symlink(), "каталог является ссылкой");
+        anyhow::ensure!(!dir.is_symlink(), "the directory is a symlink");
         for entry in fs::read_dir(dir)? {
             let path = entry?.path();
             if path.extension().is_none_or(|ext| ext != "conf") {
@@ -44,7 +44,7 @@ impl Conflicts {
                     self.sysctl.insert(
                         key.into(),
                         format!(
-                            "Файл {} уже существует. Перезапись запрещена.",
+                            "File {} already exists. Overwriting is forbidden.",
                             path.display()
                         ),
                     );
@@ -53,7 +53,7 @@ impl Conflicts {
             if path.is_symlink() && fs::read_link(&path)? == Path::new("/dev/null") {
                 continue;
             }
-            anyhow::ensure!(path.is_file(), "необычный файл {}", path.display());
+            anyhow::ensure!(path.is_file(), "unusual file {}", path.display());
             for (n, line) in fs::read_to_string(&path)?.lines().enumerate() {
                 let line = line.trim_start();
                 if line.starts_with(['#', ';']) {
@@ -79,7 +79,7 @@ impl Conflicts {
                     {
                         self.sysctl.insert(
                             key.into(),
-                            format!("Параметр задан в {} (строка {})", path.display(), n + 1),
+                            format!("Parameter is set in {} (line {})", path.display(), n + 1),
                         );
                     }
                 }
@@ -90,7 +90,7 @@ impl Conflicts {
 
     pub fn reason(&self, key: &str) -> Option<&str> {
         if self.tuned {
-            return Some("Обнаружен TuneD. Он может изменить эти настройки повторно.");
+            return Some("TuneD detected. It may change these settings again.");
         }
         if key.contains(':') {
             return None;
@@ -157,10 +157,10 @@ mod tests {
         assert_eq!(plan[0].key, "block:vda");
         let report = report::render_profile(&profile, &scan, &plan);
         for heading in [
-            "Применить (1)",
-            "Уже настроено (1)",
-            "Не поддерживается (1)",
-            "Опасно — пропущено (1)",
+            "Apply (1)",
+            "Already configured (1)",
+            "Not supported (1)",
+            "Dangerous — skipped (1)",
             "other.conf",
         ] {
             assert!(report.contains(heading), "{report}");

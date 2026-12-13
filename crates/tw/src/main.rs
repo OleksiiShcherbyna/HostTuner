@@ -5,7 +5,7 @@ use tw_engine::{audit, build_plan, profiles, report, scan_host};
 #[command(
     name = "tw",
     version,
-    about = "Tunewright — безопасная настройка Linux-сервера"
+    about = "Tunewright — safe tuning for Linux servers"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -22,30 +22,30 @@ enum Command {
     Bench {
         #[arg(long)]
         after: bool,
-        /// Адрес разрешённого сервера iperf3.
+        /// Address of the approved iperf3 server.
         #[arg(long)]
         iperf_peer: Option<String>,
-        /// Разрешить fio временные файлы по 16 МиБ.
+        /// Allow fio temporary files of 16 MiB.
         #[arg(long)]
         fio_scratch: bool,
-        /// Только встроенный тест CPU.
+        /// Built-in CPU test only.
         #[arg(long)]
         cpu_only: bool,
-        /// Имя подготовленной локальной тестовой БД PostgreSQL.
+        /// Name of a prepared local PostgreSQL test database.
         #[arg(long)]
         pgbench_db: Option<String>,
-        /// Адрес тестовой страницы для GET-запросов.
+        /// Address of a test page for GET requests.
         #[arg(long)]
         wrk_url: Option<String>,
     },
-    /// Полный путь: проверка, замер, план, согласие, применение, замер после, итог.
+    /// Full path: check, measure, plan, consent, apply, measure again, outcome.
     Run {
         #[arg(long)]
         profile: String,
-        /// Адрес разрешённого сервера iperf3.
+        /// Address of the approved iperf3 server.
         #[arg(long)]
         iperf_peer: Option<String>,
-        /// Только встроенный тест CPU.
+        /// Built-in CPU test only.
         #[arg(long)]
         cpu_only: bool,
     },
@@ -83,10 +83,10 @@ fn main() -> anyhow::Result<()> {
     match command {
         Command::Scan => {
             let s = scan_host();
-            println!("{}", report::render_plan("сканирование", &s, &[]));
+            println!("{}", report::render_plan("scan", &s, &[]));
             println!(
-                "CPU: {} ({})\nОЗУ: {} КиБ\nДиски: {}\nИнтерфейсы: {}\nМаршруты: {}\nСлушающие порты: {}\n",
-                s.cpu_model.as_deref().unwrap_or("не определён"),
+                "CPU: {} ({})\nRAM: {} KiB\nDisks: {}\nInterfaces: {}\nRoutes: {}\nListening ports: {}\n",
+                s.cpu_model.as_deref().unwrap_or("not determined"),
                 s.cpu_count
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "?".into()),
@@ -109,20 +109,20 @@ fn main() -> anyhow::Result<()> {
                 );
             }
             println!(
-                "Виртуализация: {}\nСлужбы systemd: {}\nFirewall: {}\nЗащита CPU: {}\nПереполнения TCP: {} за 500 мс (суммарно с загрузки: {})\n",
-                s.virtualization.as_deref().unwrap_or("не определена"),
+                "Virtualization: {}\nsystemd services: {}\nFirewall: {}\nCPU protection: {}\nTCP overflows: {} in 500 ms (total since boot: {})\n",
+                s.virtualization.as_deref().unwrap_or("not determined"),
                 s.services
                     .as_ref()
-                    .map(|services| format!("{} активны: {}", services.len(), services.join(", ")))
-                    .unwrap_or_else(|| "не удалось получить через systemd".into()),
-                s.firewall.as_deref().unwrap_or("статус неизвестен"),
-                s.cpu_mitigations.as_deref().unwrap_or("данные недоступны"),
+                    .map(|services| format!("{} active: {}", services.len(), services.join(", ")))
+                    .unwrap_or_else(|| "could not be read through systemd".into()),
+                s.firewall.as_deref().unwrap_or("status unknown"),
+                s.cpu_mitigations.as_deref().unwrap_or("data unavailable"),
                 s.listen_overflow_delta
                     .map(|n| n.to_string())
-                    .unwrap_or_else(|| "не удалось измерить".into()),
+                    .unwrap_or_else(|| "could not be measured".into()),
                 s.listen_overflows
                     .map(|n| n.to_string())
-                    .unwrap_or_else(|| "данные недоступны".into()),
+                    .unwrap_or_else(|| "data unavailable".into()),
             );
         }
         Command::Plan { profile } => {
@@ -138,7 +138,7 @@ fn main() -> anyhow::Result<()> {
             let s = scan_host();
             let f = audit::findings(&s);
             if f.is_empty() {
-                println!("Явных проблем по доступным проверкам не обнаружено.");
+                println!("No obvious problems were found by the available checks.");
             } else {
                 for x in f {
                     println!("• {x}");
@@ -162,14 +162,14 @@ fn main() -> anyhow::Result<()> {
                 wrk_url,
             };
             eprintln!(
-                "{}\nДля запуска введите ЗАМЕР. Другой ответ отменит тест.",
+                "{}\nTo start, type MEASURE. Any other answer cancels the test.",
                 options.warning()?
             );
             let mut input = String::new();
             std::io::stdin().read_line(&mut input)?;
             anyhow::ensure!(
-                input.trim() == "ЗАМЕР",
-                "Замер отменён. Нагрузка не запускалась"
+                input.trim() == "MEASURE",
+                "Measurement cancelled. No load was started"
             );
             print!(
                 "{}",
@@ -201,7 +201,7 @@ fn main() -> anyhow::Result<()> {
         Command::Report { format } => {
             let root = std::path::Path::new("/");
             if matches!(format, Format::Text) {
-                print!("{}", report::render_plan("отчёт", &scan_host(), &[]));
+                print!("{}", report::render_plan("report", &scan_host(), &[]));
             }
             match tw_engine::bench::load_pair(root) {
                 Ok((before, after)) => match format {
@@ -219,9 +219,9 @@ fn main() -> anyhow::Result<()> {
                     }
                 },
                 Err(_) if matches!(format, Format::Text) => {
-                    println!("Нет пары базового и повторного замеров.")
+                    println!("There is no baseline/repeat measurement pair.")
                 }
-                Err(e) => anyhow::bail!("Нет пары замеров для экспорта — {e}"),
+                Err(e) => anyhow::bail!("There is no measurement pair to export — {e}"),
             }
         }
         Command::Apply { profile } => {
@@ -230,7 +230,7 @@ fn main() -> anyhow::Result<()> {
             let baseline = tw_engine::bench::load_baseline(std::path::Path::new("/"))?;
             anyhow::ensure!(
                 tw_engine::bench::matches_host(&baseline, &scan),
-                "Базовый замер относится к другой конфигурации; сначала выполните `sudo tw bench`"
+                "The baseline belongs to a different configuration; run `sudo tw bench` first"
             );
             let profile = profiles::load(
                 &profile,
@@ -238,24 +238,27 @@ fn main() -> anyhow::Result<()> {
             )?;
             let plan = build_plan(&profile, &scan);
             print!("{}", report::render_profile(&profile, &scan, &plan));
-            anyhow::ensure!(!plan.is_empty(), "План пуст; применять нечего");
-            println!("Для подтверждения введите ПРИМЕНИТЬ:");
+            anyhow::ensure!(
+                !plan.is_empty(),
+                "The plan is empty; there is nothing to apply"
+            );
+            println!("To confirm, type APPLY:");
             let mut answer = String::new();
             std::io::stdin().read_line(&mut answer)?;
             anyhow::ensure!(
-                answer.trim() == "ПРИМЕНИТЬ",
-                "Подтверждение не совпало; изменений нет"
+                answer.trim() == "APPLY",
+                "Confirmation did not match; no changes made"
             );
             let reboot = plan.iter().any(|item| item.reboot_required);
             if reboot {
                 println!(
-                    "Для части настроек потребуется ручная перезагрузка. Автоматической перезагрузки не будет. Для согласия введите С ПЕРЕЗАГРУЗКОЙ"
+                    "Some settings need a manual reboot. There will be no automatic reboot. To agree, type WITH REBOOT"
                 );
                 answer.clear();
                 std::io::stdin().read_line(&mut answer)?;
                 anyhow::ensure!(
-                    answer.trim() == "С ПЕРЕЗАГРУЗКОЙ",
-                    "Нет отдельного согласия. Изменений нет"
+                    answer.trim() == "WITH REBOOT",
+                    "No separate consent. No changes made"
                 );
             }
             let id = tw_engine::apply::apply_confirmed(
@@ -267,18 +270,18 @@ fn main() -> anyhow::Result<()> {
             )?;
             if plan.iter().any(|item| item.key.starts_with("net.")) {
                 println!(
-                    "Настройки временно применены; эффект ещё не подтверждён замером. Проверьте доступ по SSH в течение 2 минут: sudo tw confirm {id}. Если последующий замер завершится ошибкой, откатите настройки: sudo tw rollback {id}. Без подтверждения SSH Tunewright автоматически отменит сетевое изменение."
+                    "Settings are applied temporarily; the effect is not yet confirmed by a measurement. Check SSH access within 2 minutes: sudo tw confirm {id}. If the later measurement fails, roll back: sudo tw rollback {id}. Without SSH confirmation Tunewright will cancel the network change automatically."
                 );
             } else {
                 println!(
-                    "Настройки применены, но их эффект ещё не подтверждён замером. Для возврата исходных значений выполните: sudo tw rollback {id}."
+                    "Settings are applied, but their effect is not yet confirmed by a measurement. To restore the original values, run: sudo tw rollback {id}."
                 );
             }
         }
         Command::Rollback { transaction } => {
             require_root()?;
             let id = tw_engine::apply::rollback(std::path::Path::new("/"), &transaction)?;
-            println!("Транзакция {id} отменена; прежние значения восстановлены.");
+            println!("Transaction {id} was cancelled; the previous values were restored.");
         }
         Command::Confirm { transaction } => {
             require_root()?;
@@ -287,7 +290,7 @@ fn main() -> anyhow::Result<()> {
                 &transaction,
                 &tw_engine::network_guard::SystemdGuard,
             )?;
-            println!("Доступ подтверждён; автоматический откат для {id} отменён.");
+            println!("Access confirmed; the automatic rollback for {id} was cancelled.");
         }
         Command::RollbackGuard { transaction } => {
             require_root()?;
@@ -296,7 +299,7 @@ fn main() -> anyhow::Result<()> {
                 &transaction,
                 &tw_engine::network_guard::SystemdGuard,
             )? {
-                println!("Неподтверждённая транзакция {transaction} автоматически отменена.");
+                println!("Unconfirmed transaction {transaction} was cancelled automatically.");
             }
         }
     }
@@ -307,7 +310,7 @@ fn require_root() -> anyhow::Result<()> {
     #[cfg(unix)]
     anyhow::ensure!(
         unsafe { libc::geteuid() } == 0,
-        "Команда требует root; запустите через sudo"
+        "This command needs root; run it through sudo"
     );
     Ok(())
 }

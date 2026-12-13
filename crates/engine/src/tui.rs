@@ -49,6 +49,8 @@ pub fn run() -> anyhow::Result<()> {
     let mut pending_measure: Option<bool> = None;
     let mut measured_after = false;
     let mut finished = false;
+    let mut charts: Option<(crate::bench::ChartData, String, String)> = None;
+    let mut charts_hidden = false;
     let options = crate::bench::Options::default();
     let warning = options.warning()?;
     let mut scroll = 0u16;
@@ -78,52 +80,61 @@ pub fn run() -> anyhow::Result<()> {
                 .split(frame.area());
             frame.render_widget(Paragraph::new(progress(step_now).replace('\n', "  ·  "))
                 .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
-                .block(Block::default().borders(Borders::ALL).title("Tunewright · мастер настройки сервера")), areas[0]);
+                .block(Block::default().borders(Borders::ALL).title("Tunewright · server tuning wizard")), areas[0]);
             if pending_measure.is_some() {
-                frame.render_widget(Paragraph::new("Идёт замер. Сервер сейчас нагружен, программа ждёт и почти ничего не делает. Не нажимайте клавиши.").wrap(Wrap{trim:true}).block(Block::default().borders(Borders::ALL).title("Замер")), areas[1]);
+                frame.render_widget(Paragraph::new("Measuring. The server is under load now; the program just waits. Do not press keys.").wrap(Wrap{trim:true}).block(Block::default().borders(Borders::ALL).title("Measurement")), areas[1]);
             } else if confirm_measure {
-                frame.render_widget(Paragraph::new(format!("{warning}\nНажмите M для запуска или любую другую клавишу для отмены.")).wrap(Wrap{trim:true}),areas[1]);
+                frame.render_widget(Paragraph::new(format!("{warning}\nPress M to start or any other key to cancel.")).wrap(Wrap{trim:true}),areas[1]);
             } else if confirm_reboot {
-                frame.render_widget(Paragraph::new("План требует ручной перезагрузки. Программа сама сервер не перезагрузит. Нажмите R для отдельного согласия или любую другую клавишу для отмены.").wrap(Wrap{trim:true}), areas[1]);
+                frame.render_widget(Paragraph::new("The plan needs a manual reboot. The program will not reboot the server itself. Press R to give separate consent or any other key to cancel.").wrap(Wrap{trim:true}), areas[1]);
             } else if confirm_apply {
-                frame.render_widget(Paragraph::new(format!("{}\n\nИзменения обратимы командой `tw rollback ID`. Сетевые изменения получат таймер автоотката.\nЧтобы продолжить, нажмите !. Esc отменяет применение.", plan_preview))
-                    .wrap(Wrap { trim: true }).scroll((scroll,0)).block(Block::default().borders(Borders::ALL).title("Подтвердите применение")), areas[1]);
-                frame.render_widget(Paragraph::new("↑/↓ прокрутка · ! применить · Esc отменить"), areas[2]);
+                frame.render_widget(Paragraph::new(format!("{}\n\nChanges can be undone with `tw rollback ID`. Network changes get an auto-rollback timer.\nPress ! to continue. Esc cancels the apply.", plan_preview))
+                    .wrap(Wrap { trim: true }).scroll((scroll,0)).block(Block::default().borders(Borders::ALL).title("Confirm apply")), areas[1]);
+                frame.render_widget(Paragraph::new("↑/↓ scroll · ! apply · Esc cancel"), areas[2]);
             } else if let Some(text) = &result {
-                frame.render_widget(Paragraph::new(text.as_str()).wrap(Wrap { trim: false })
-                    .scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title("Проверка и план")), areas[1]);
-                let hint = if applied_id.is_some() {
-                    if needs_ssh_confirm { "m замер после · c подтвердить SSH · r откатить · p другая задача · ↑/↓ прокрутка · q выход" }
-                    else { "m замер после · k оставить · r откатить · p другая задача · ↑/↓ прокрутка · q выход" }
+                let chart_view = charts.as_ref().filter(|(_, shown_for, _)| !charts_hidden && shown_for == text);
+                if let Some((data, _, analysis)) = chart_view {
+                    let panes = Layout::default().direction(Direction::Horizontal)
+                        .constraints([Constraint::Percentage(62), Constraint::Percentage(38)]).split(areas[1]);
+                    frame.render_widget(Paragraph::new(crate::chart_view::lines(data, panes[0].width))
+                        .scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title("Charts")), panes[0]);
+                    frame.render_widget(Paragraph::new(analysis.as_str()).wrap(Wrap { trim: false })
+                        .scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title("Analysis")), panes[1]);
                 } else {
-                    "m базовый замер · a посмотреть подтверждение · p назад · ↑/↓ прокрутка · q выход"
+                    frame.render_widget(Paragraph::new(text.as_str()).wrap(Wrap { trim: false })
+                        .scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title("Check and plan")), areas[1]);
+                }
+                let hint = if applied_id.is_some() {
+                    if needs_ssh_confirm { "m measure after · c confirm SSH · r roll back · p other task · ↑/↓ scroll · q quit" }
+                    else { "m measure after · k keep · r roll back · v charts/text · p other task · ↑/↓ scroll · q quit" }
+                } else {
+                    "m baseline measurement · a review and confirm · v charts/text · p back · ↑/↓ scroll · q quit"
                 };
                 frame.render_widget(Paragraph::new(hint).style(Style::default().fg(Color::Gray)), areas[2]);
             } else {
                 let items: Vec<_> = PURPOSES.iter().map(|(title, _)| ListItem::new(*title)).collect();
                 let list = List::new(items).highlight_style(Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD))
-                    .highlight_symbol("› ").block(Block::default().borders(Borders::ALL).title("Для чего сервер?"));
+                    .highlight_symbol("› ").block(Block::default().borders(Borders::ALL).title("What is the server for?"));
                 let mut state = ratatui::widgets::ListState::default(); state.select(Some(selected));
                 frame.render_stateful_widget(list, areas[1], &mut state);
-                frame.render_widget(Paragraph::new("↑/↓ выбор · Enter проверить сервер · q выход"), areas[2]);
+                frame.render_widget(Paragraph::new("↑/↓ choose · Enter check the server · q quit"), areas[2]);
             }
         })?;
         if let Some(after) = pending_measure.take() {
-            result = Some(
-                match ensure_root()
-                    .and_then(|_| crate::bench::run_approved(Path::new("/"), &options, after))
-                {
-                    Ok(text) => {
-                        if after {
-                            measured_after = true;
-                        }
-                        format!(
-                            "{text}\nНажмите r, чтобы откатить, или k, чтобы оставить изменения."
-                        )
+            let outcome = ensure_root()
+                .and_then(|_| crate::bench::run_approved(Path::new("/"), &options, after));
+            match outcome {
+                Ok(text) => {
+                    if after {
+                        measured_after = true;
                     }
-                    Err(error) => format!("Замер не выполнен: {error:#}"),
-                },
-            );
+                    let shown = format!("{text}\nPress r to roll back or k to keep the changes.");
+                    charts = chart_screen(after, &shown);
+                    charts_hidden = false;
+                    result = Some(shown);
+                }
+                Err(error) => result = Some(format!("Measurement failed: {error:#}")),
+            }
             scroll = 0;
             continue;
         }
@@ -165,11 +176,11 @@ pub fn run() -> anyhow::Result<()> {
                             needs_ssh_confirm = ssh;
                             result = Some(if ssh {
                                 format!(
-                                    "Настройки временно применены; результат ещё не подтверждён замером. Проверьте SSH и нажмите c в течение 2 минут. Если замер завершится ошибкой, выполните sudo tw rollback {tx}. Без подтверждения SSH таймер вернёт настройки автоматически."
+                                    "Settings are applied temporarily; the result is not yet confirmed by a measurement. Check SSH and press c within 2 minutes. If the measurement fails, run sudo tw rollback {tx}. Without SSH confirmation the timer restores the settings automatically."
                                 )
                             } else {
                                 format!(
-                                    "Изменения внесены; их эффект ещё не подтверждён замером. Нажмите m для проверки. Если замер завершится ошибкой или результат вас не устроит, выполните sudo tw rollback {tx}."
+                                    "Changes were made; their effect is not yet confirmed by a measurement. Press m to check. If the measurement fails or you do not like the result, run sudo tw rollback {tx}."
                                 )
                             });
                             scroll = 0;
@@ -181,13 +192,13 @@ pub fn run() -> anyhow::Result<()> {
                                 planned = fresh_plan;
                                 plan_preview = fresh_preview;
                                 result = Some(format!(
-                                    "План изменился после предварительного просмотра: {error:#}\nПроверьте обновлённый план и нажмите a для нового подтверждения."
+                                    "The plan changed after the preview: {error:#}\nReview the updated plan and press a to confirm again."
                                 ));
                                 scroll = 0;
                                 continue;
                             }
                             result = Some(format!(
-                                "Не удалось применить: {error:#}\nПроверьте сообщения выше. Чтобы изменить план, нажмите p."
+                                "Could not apply: {error:#}\nCheck the messages above. To change the plan, press p."
                             ))
                         }
                     }
@@ -225,8 +236,7 @@ pub fn run() -> anyhow::Result<()> {
                 KeyCode::Char('m') if result.is_some() => {
                     if needs_ssh_confirm {
                         result = Some(
-                            "Сначала проверьте доступ по SSH и нажмите c. Для отката нажмите r."
-                                .into(),
+                            "First check SSH access and press c. To roll back, press r.".into(),
                         );
                         scroll = 0;
                     } else {
@@ -235,7 +245,7 @@ pub fn run() -> anyhow::Result<()> {
                 }
                 KeyCode::Char('a') if result.is_some() && applied_id.is_none() => {
                     if planned.is_empty() {
-                        result = Some(format!("Подходящих изменений нет.\n{plan_preview}"));
+                        result = Some(format!("There are no suitable changes.\n{plan_preview}"));
                     } else {
                         confirm_apply = true;
                     }
@@ -251,22 +261,23 @@ pub fn run() -> anyhow::Result<()> {
                             Ok(_) => {
                                 needs_ssh_confirm = false;
                                 result = Some(format!(
-                                    "SSH подтверждён. Таймер отменён. Откат вручную: sudo tw rollback {id}. Нажмите m для замера после изменений."
+                                    "SSH confirmed. The timer was cancelled. Manual rollback: sudo tw rollback {id}. Press m to measure after the changes."
                                 ));
                             }
                             Err(error) => {
                                 result = Some(format!(
-                                    "Подтверждение не удалось: {error:#}. Таймер автоотката оставлен активным."
+                                    "Confirmation failed: {error:#}. The auto-rollback timer stays active."
                                 ))
                             }
                         }
                     }
                 }
+                KeyCode::Char('v') if charts.is_some() => charts_hidden = !charts_hidden,
                 KeyCode::Char('k') if applied_id.is_some() && !needs_ssh_confirm => {
                     if let Some(id) = applied_id.as_deref() {
                         finished = true;
                         result = Some(format!(
-                            "Изменения оставлены. Откат в любой момент: sudo tw rollback {id}"
+                            "Changes kept. Roll back at any time: sudo tw rollback {id}"
                         ));
                         scroll = 0;
                     }
@@ -275,14 +286,13 @@ pub fn run() -> anyhow::Result<()> {
                     if let Some(id) = applied_id.as_deref() {
                         match crate::apply::rollback(Path::new("/"), id) {
                             Ok(_) => {
-                                result = Some(format!(
-                                    "Исходные значения восстановлены (транзакция {id})."
-                                ));
+                                result =
+                                    Some(format!("Original values restored (transaction {id})."));
                                 applied_id = None;
                                 needs_ssh_confirm = false;
                                 finished = true;
                             }
-                            Err(error) => result = Some(format!("Откат не выполнен: {error:#}")),
+                            Err(error) => result = Some(format!("Rollback failed: {error:#}")),
                         }
                     }
                 }
@@ -316,17 +326,17 @@ fn apply_profile(
     let baseline = crate::bench::load_baseline(Path::new("/"))?;
     anyhow::ensure!(
         crate::bench::matches_host(&baseline, &host),
-        "Сначала нажмите m для базового замера на этом сервере"
+        "First press m for a baseline measurement on this server"
     );
     let profile = wizard_profile(id)?;
     let plan = build_plan(&profile, &host);
     anyhow::ensure!(
         plan == expected_plan,
-        "состояние сервера изменилось после просмотра плана"
+        "the server state changed after the plan was shown"
     );
     anyhow::ensure!(
         !plan.is_empty(),
-        "Подходящих изменений нет; ничего не менялось"
+        "There are no suitable changes; nothing was changed"
     );
     let ssh = plan.iter().any(|item| item.key.starts_with("net."));
     let tx = crate::apply::apply_confirmed(
@@ -343,7 +353,24 @@ fn ensure_root() -> anyhow::Result<()> {
     #[cfg(unix)]
     anyhow::ensure!(
         unsafe { libc::geteuid() } == 0,
-        "Для замеров и применения запустите мастер через sudo tw"
+        "To measure and apply, run the wizard through sudo tw"
     );
     Ok(())
+}
+
+/// Builds the chart view for the measurement that was just stored. Failure just means "text only".
+fn chart_screen(after: bool, shown: &str) -> Option<(crate::bench::ChartData, String, String)> {
+    let root = Path::new("/");
+    let virtualized = scan_host().virtualization.is_some();
+    let baseline = crate::bench::load_baseline(root).ok()?;
+    if after {
+        let (before, after) = crate::bench::load_pair(root).ok()?;
+        let data = crate::bench::chart_data(&before, &after);
+        let text = crate::bench::analysis(&before, Some(&after), &data, virtualized);
+        Some((data, shown.to_string(), text))
+    } else {
+        let data = crate::bench::baseline_data(&baseline);
+        let text = crate::bench::analysis(&baseline, None, &data, virtualized);
+        Some((data, shown.to_string(), text))
+    }
 }

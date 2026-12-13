@@ -15,6 +15,6 @@ pub struct KernelBuildResult {
 pub struct UnsupportedKernelBuilder;
 impl KernelBuilder for UnsupportedKernelBuilder {
     fn build(&self, _request: &KernelBuildRequest) -> anyhow::Result<KernelBuildResult> {
-        anyhow::bail!("Пересборка ядра не поддерживается в Tunewright v1")
+        anyhow::bail!("Kernel rebuilds are not supported in Tunewright v1")
     }
 }

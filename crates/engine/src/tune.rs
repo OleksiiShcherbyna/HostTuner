@@ -36,7 +36,7 @@ pub fn validate_action(action: &Action) -> anyhow::Result<()> {
         {
             Ok(())
         }
-        _ => anyhow::bail!("Недопустимое действие настройки"),
+        _ => anyhow::bail!("Invalid setting action"),
     }
 }
 

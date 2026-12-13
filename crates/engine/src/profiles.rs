@@ -65,7 +65,7 @@ pub fn builtin(id: &str) -> anyhow::Result<Profile> {
         "low-latency" => include_str!("../../../profiles/low-latency.toml"),
         "files" => include_str!("../../../profiles/files.toml"),
         "unknown" | "common" => include_str!("../../../profiles/common.toml"),
-        _ => anyhow::bail!("Неизвестный профиль: {id}"),
+        _ => anyhow::bail!("Unknown profile: {id}"),
     };
     parse_profile(raw)
 }
@@ -78,17 +78,17 @@ pub fn load(id: &str, directories: &[std::path::PathBuf]) -> anyhow::Result<Prof
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
-        anyhow::bail!("Недопустимое имя профиля");
+        anyhow::bail!("Invalid profile name");
     }
     for directory in directories {
         let path = directory.join(format!("{id}.toml"));
         match std::fs::read_to_string(&path) {
             Ok(contents) => {
-                anyhow::ensure!(contents.len() <= 256 * 1024, "Профиль слишком большой");
+                anyhow::ensure!(contents.len() <= 256 * 1024, "Profile is too large");
                 return parse_profile(&contents);
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => anyhow::bail!("Не удалось прочитать профиль {}: {error}", path.display()),
+            Err(error) => anyhow::bail!("Could not read profile {}: {error}", path.display()),
         }
     }
     builtin(id)
@@ -97,11 +97,11 @@ pub fn load(id: &str, directories: &[std::path::PathBuf]) -> anyhow::Result<Prof
 fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
     let p: Profile = toml::from_str(raw)?;
     if !matches!(p.version, 1 | 2) {
-        anyhow::bail!("Неподдерживаемая версия профиля");
+        anyhow::bail!("Unsupported profile version");
     }
     let mut ids = std::collections::HashSet::new();
     for r in &p.rules {
-        anyhow::ensure!(ids.insert(&r.id), "Повтор настройки {}", r.id);
+        anyhow::ensure!(ids.insert(&r.id), "Duplicate setting {}", r.id);
         if p.version == 2 {
             validate_details(
                 &r.id,
@@ -121,7 +121,7 @@ fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
             _ => false,
         };
         if !valid {
-            anyhow::bail!("Недопустимый ключ настройки: {}", r.key);
+            anyhow::bail!("Invalid setting key: {}", r.key);
         }
         crate::tune::validate_action(&crate::tune::Action::Sysctl {
             key: r.key.clone(),
@@ -132,13 +132,13 @@ fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
     for check in &p.checks {
         anyhow::ensure!(
             ids.insert(&check.id) && interfaces.insert(&check.interface),
-            "Повтор проверки {}",
+            "Duplicate check {}",
             check.id
         );
         if matches!(check.interface.as_str(), "cpu-governor" | "io-scheduler") {
             anyhow::ensure!(
                 check.id == check.interface,
-                "Идентификатор не совпадает с интерфейсом"
+                "ID does not match the interface"
             );
             if check.interface == "cpu-governor" {
                 crate::tune::validate_action(&crate::tune::Action::CpuGovernor {
@@ -146,7 +146,7 @@ fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
                     value: check.target.clone(),
                 })?;
             } else {
-                anyhow::ensure!(check.target == "auto", "Для планировщика требуется auto");
+                anyhow::ensure!(check.target == "auto", "The scheduler check requires auto");
             }
             if p.version == 2 {
                 validate_details(
@@ -166,7 +166,7 @@ fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
             check.interface.as_str(),
             "cpu-governor" | "irq" | "hugepages" | "io-scheduler" | "network" | "swappiness"
         ) {
-            anyhow::bail!("Недопустимая проверка профиля: {}", check.interface);
+            anyhow::bail!("Invalid profile check: {}", check.interface);
         }
     }
     Ok(p)
@@ -175,7 +175,7 @@ fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
 fn validate_details(id: &str, fields: [&str; 6]) -> anyhow::Result<()> {
     anyhow::ensure!(
         fields.iter().all(|v| !v.trim().is_empty()),
-        "Неполное описание настройки {id}"
+        "Incomplete description of setting {id}"
     );
     Ok(())
 }
