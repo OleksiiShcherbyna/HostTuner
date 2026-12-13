@@ -610,8 +610,8 @@ mod tests {
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect();
         assert!(
-            text[0].contains("1 problems")
-                && text[0].contains("1 warnings")
+            text[0].contains("1 problem")
+                && text[0].contains("1 warning")
                 && text[0].contains("1 ok")
         );
         let problem = text.iter().position(|l| l.contains("PROBLEM")).unwrap();
