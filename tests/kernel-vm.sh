@@ -27,7 +27,7 @@ running=$(uname -r); echo "$running" >/var/tmp/kernel-old
 if [[ $(. /etc/os-release; echo $ID) == ubuntu ]]; then
   cand=$(apt-cache search --names-only '^linux-image-[0-9][0-9.]*-[0-9]+-generic$' | awk '{print $1}' | sed 's/^linux-image-//' | grep -vx "$running" | sort -V | head -1)
 else
-  cand=$(apt-cache search --names-only '^linux-image-[0-9][0-9.]*-[0-9]*-amd64$' | awk '{print $1}' | sed 's/^linux-image-//' | grep -vx "$running" | sort -V | head -1)
+  cand=$(apt-cache search --names-only '^linux-image-[0-9][0-9.]*\+deb[0-9]+-amd64$' | awk '{print $1}' | sed 's/^linux-image-//' | grep -vx "$running" | sort -V | head -1)
 fi
 [[ -n $cand ]] || fail "no second kernel found in the archive"
 echo "old=$running candidate=$cand"

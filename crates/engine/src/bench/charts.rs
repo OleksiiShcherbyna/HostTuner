@@ -282,6 +282,7 @@ mod tests {
 
     fn sample(ops: u64) -> Measurement {
         Measurement {
+            kernel_trial: false,
             created_unix: 1,
             baseline_id: "b".into(),
             cpu_runs: vec![ops; 5],

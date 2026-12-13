@@ -42,6 +42,9 @@ pub struct Measurement {
     pub settings: SettingsSnapshot,
     #[serde(default)]
     pub tools: Vec<ToolSample>,
+    /// Set on the "after" run of a kernel trial: a different kernel is expected there.
+    #[serde(default)]
+    pub kernel_trial: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -98,6 +101,7 @@ pub fn measure(scan: &HostScan) -> Measurement {
     let mut sorted = scores.clone();
     sorted.sort_unstable();
     Measurement {
+        kernel_trial: false,
         created_unix: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -269,6 +273,7 @@ fn run_with(
     };
     let mut result = measure(&host);
     result.tools = series::collect(options);
+    result.kernel_trial = kernel_may_differ;
     if let Some(before) = before {
         result.baseline_id = before.baseline_id.clone();
         store(root, "after.json", &result)?;
@@ -323,7 +328,7 @@ pub fn matches_host(measurement: &Measurement, scan: &HostScan) -> bool {
 
 pub fn compare(before: &Measurement, after: &Measurement) -> Comparison {
     if before.architecture != after.architecture
-        || before.kernel != after.kernel
+        || (before.kernel != after.kernel && !after.kernel_trial)
         || before.cpu_model != after.cpu_model
     {
         return Comparison::Inconclusive;
@@ -678,6 +683,7 @@ mod tests {
     use super::*;
     fn sample(score: u64) -> Measurement {
         Measurement {
+            kernel_trial: false,
             created_unix: 1,
             baseline_id: "test".into(),
             cpu_runs: vec![score; 5],
@@ -881,5 +887,16 @@ mod tests {
         });
         let report = render_comparison(&before, &after);
         assert!(!report.contains("RESULT NOT CONFIRMED"));
+    }
+
+    #[test]
+    fn a_different_kernel_is_comparable_only_for_a_kernel_trial() {
+        let mut before = sample(1000);
+        before.kernel = Some("6.8.0-old".into());
+        let mut after = sample(1100);
+        after.kernel = Some("6.12.3-tw-low-latency".into());
+        assert_eq!(compare(&before, &after), Comparison::Inconclusive);
+        after.kernel_trial = true;
+        assert_eq!(compare(&before, &after), Comparison::Better);
     }
 }
