@@ -56,7 +56,7 @@ before=$(grub-editenv list | grep ^saved_entry= || true)
 echo "$before" >/var/tmp/saved-before
 if echo NO | tw kernel trial "$cand" >/dev/null 2>&1; then fail "armed without TRIAL BOOT"; fi
 echo 'TRIAL BOOT' | tw kernel trial "$cand" || fail "trial"
-grub-editenv list | grep -q '^next_entry=' || fail "next_entry not set"
+grub-editenv list | grep -q '^next_entry=.' || fail "next_entry not set"
 test "$(grub-editenv list | grep ^saved_entry= || true)" = "$before" || fail "default changed by trial"
 GUEST
 ssh_guest 'sudo systemctl reboot' || true
@@ -65,7 +65,7 @@ ssh_guest 'sudo bash -s' <<'GUEST'
 set -uo pipefail
 fail() { echo "FAIL: $*"; exit 1; }
 test "$(uname -r)" = "$(cat /var/tmp/kernel-new)" || fail "did not boot the candidate: $(uname -r)"
-grub-editenv list | grep -q '^next_entry=' && fail "next_entry still set after the trial boot"
+grub-editenv list | grep -q '^next_entry=.' && fail "next_entry still set after the trial boot"
 tw kernel status
 echo "PASS booted the candidate once"
 GUEST
@@ -117,7 +117,7 @@ if [[ $(cat /var/tmp/promoted) == 1 ]]; then
   echo "PASS revert restored the previous default"
 else
   tw kernel abandon
-  grub-editenv list | grep -q '^next_entry=' && fail "abandon left next_entry"
+  grub-editenv list | grep -q '^next_entry=.' && fail "abandon left next_entry"
   echo "PASS abandon"
 fi
 GUEST

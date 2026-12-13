@@ -208,8 +208,23 @@ pub fn run(
     writeln!(out, "{}\n", progress(0))?;
     let host = crate::scan_host();
     write!(out, "{}", report::render_plan("server check", &host, &[]))?;
-    for finding in crate::audit::findings(&host) {
-        writeln!(out, "• {finding}")?;
+    let facts = crate::audit::gather(&settings.root);
+    let items = crate::audit::audit(&host, &facts);
+    let notable: Vec<_> = items
+        .iter()
+        .filter(|i| i.severity >= crate::audit::Severity::Warn)
+        .collect();
+    if notable.is_empty() {
+        writeln!(out, "Security audit: nothing notable found.")?;
+    } else {
+        writeln!(
+            out,
+            "Security audit ({} item(s) need attention; details: tw audit):",
+            notable.len()
+        )?;
+        for item in notable.iter().take(8) {
+            writeln!(out, "• [{}] {}", item.area, item.text)?;
+        }
     }
     anyhow::ensure!(
         host.supported_platform,

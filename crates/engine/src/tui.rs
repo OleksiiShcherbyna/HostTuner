@@ -366,6 +366,24 @@ fn current_plan(id: &str) -> anyhow::Result<(Vec<crate::Recommendation>, String)
             crate::node::live_report(&node)
         ));
     }
+    let items = crate::audit::audit(&host, &crate::audit::gather(Path::new("/")));
+    let notable: Vec<_> = items
+        .iter()
+        .filter(|i| i.severity >= crate::audit::Severity::Warn)
+        .collect();
+    if !notable.is_empty() {
+        preview.push_str(
+            "\nSECURITY AUDIT (read-only; fixes are made with `tw fix`, outside this wizard)\n",
+        );
+        for item in notable.iter().take(10) {
+            let tag = if item.severity == crate::audit::Severity::Problem {
+                "PROBLEM"
+            } else {
+                "WARNING"
+            };
+            preview.push_str(&format!("  [{tag}] {}: {}\n", item.area, item.text));
+        }
+    }
     preview.push_str(&glossary_for(&preview));
     Ok((plan, preview))
 }
