@@ -3,6 +3,7 @@ pub mod audit;
 pub mod bench;
 pub mod chart_view;
 pub mod conflicts;
+pub mod fixes;
 pub mod kernel_builder;
 pub mod network_guard;
 pub mod node;

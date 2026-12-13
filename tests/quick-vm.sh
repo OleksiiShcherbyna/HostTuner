@@ -110,6 +110,10 @@ if [[ ${2:-} == show ]]; then
   source tests/show-vm.sh
   exit 0
 fi
+if [[ ${2:-} == fix ]]; then
+  source tests/fix-vm.sh
+  exit 0
+fi
 if [[ ${2:-} == node ]]; then
   source tests/node-vm.sh
   exit 0

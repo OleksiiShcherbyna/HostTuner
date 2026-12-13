@@ -14,9 +14,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-struct OperationLock(fs::File);
+pub(crate) struct OperationLock(fs::File);
 impl OperationLock {
-    fn acquire(root: &Path) -> anyhow::Result<Self> {
+    pub(crate) fn acquire(root: &Path) -> anyhow::Result<Self> {
         let directory = root.join("var/lib/tunewright");
         fs::create_dir_all(&directory)?;
         #[cfg(unix)]

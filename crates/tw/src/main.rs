@@ -93,6 +93,28 @@ enum Command {
     RollbackGuard {
         transaction: String,
     },
+    /// Security fixes, one at a time, each with a preview and an automatic undo.
+    Fix {
+        #[command(subcommand)]
+        action: FixAction,
+    },
+    #[command(hide = true)]
+    FixGuard {
+        id: String,
+    },
+}
+#[derive(Subcommand)]
+enum FixAction {
+    /// List the available fixes.
+    List,
+    /// Show exactly what a fix would change. Changes nothing.
+    Preview { id: String },
+    /// Apply one fix. Undone automatically unless confirmed from a NEW session.
+    Apply { id: String },
+    /// Keep a fix. Run it from a NEW session so it proves you can still log in.
+    Confirm { id: String },
+    /// Undo a fix now.
+    Rollback { id: String },
 }
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum Network {
@@ -338,6 +360,72 @@ fn main() -> anyhow::Result<()> {
                 &tw_engine::network_guard::SystemdGuard,
             )?;
             println!("Access confirmed; the automatic rollback for {id} was cancelled.");
+        }
+        Command::Fix { action } => {
+            use tw_engine::{fixes, network_guard::SystemdFixGuard};
+            let root = std::path::Path::new("/");
+            let ask = |prompt: &str, word: &str| -> anyhow::Result<()> {
+                println!("{prompt}");
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                anyhow::ensure!(
+                    answer.trim() == word,
+                    "Confirmation did not match; no changes made"
+                );
+                Ok(())
+            };
+            match action {
+                FixAction::List => print!("{}", fixes::render_list()),
+                FixAction::Preview { id } => {
+                    print!("{}", fixes::preview(root, &id, &fixes::RealSsh)?)
+                }
+                FixAction::Apply { id } => {
+                    require_root()?;
+                    print!("{}", fixes::preview(root, &id, &fixes::RealSsh)?);
+                    ask("To confirm, type APPLY:", "APPLY")?;
+                    if id == "ssh-password-off" {
+                        ask(
+                            "Passwords will stop working. Type KEY LOGIN OK only if you logged in with your SSH key from a separate session and it worked:",
+                            "KEY LOGIN OK",
+                        )?;
+                    }
+                    let tx = fixes::apply(root, &id, true, &fixes::RealSsh, &SystemdFixGuard)?;
+                    println!(
+                        "Applied. Do NOT close this session yet.\nOpen a NEW terminal and log in to this server.\nIf that works, run there within {} minutes: sudo tw fix confirm {tx}\nIf you do nothing, the change is undone automatically. Undo now: sudo tw fix rollback {tx}",
+                        fixes::CONFIRM_WINDOW / 60
+                    );
+                }
+                FixAction::Confirm { id } => {
+                    require_root()?;
+                    ask(
+                        "Type ACCESS OK if you reached this server through a NEW session:",
+                        "ACCESS OK",
+                    )?;
+                    let fix = fixes::confirm(root, &id, &SystemdFixGuard)?;
+                    println!(
+                        "Kept: {fix}. The automatic undo was cancelled. To undo later: sudo tw fix rollback {id}"
+                    );
+                }
+                FixAction::Rollback { id } => {
+                    require_root()?;
+                    let fix = fixes::rollback(root, &id, &fixes::RealSsh, &SystemdFixGuard)?;
+                    println!("Undone: {fix}. The previous sshd settings are active again.");
+                }
+            }
+        }
+        Command::FixGuard { id } => {
+            require_root()?;
+            if tw_engine::fixes::guard_tick(
+                std::path::Path::new("/"),
+                &id,
+                &tw_engine::fixes::RealSsh,
+                &tw_engine::network_guard::SystemdFixGuard,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_secs(),
+            )? {
+                println!("Unconfirmed fix {id} was undone automatically.");
+            }
         }
         Command::RollbackGuard { transaction } => {
             require_root()?;
