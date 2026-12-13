@@ -114,6 +114,14 @@ if [[ ${2:-} == fix ]]; then
   source tests/fix-vm.sh
   exit 0
 fi
+if [[ ${2:-} == kernel ]]; then
+  source tests/kernel-vm.sh
+  exit 0
+fi
+if [[ ${2:-} == release ]]; then
+  source tests/release-vm.sh
+  exit 0
+fi
 if [[ ${2:-} == node ]]; then
   source tests/node-vm.sh
   exit 0

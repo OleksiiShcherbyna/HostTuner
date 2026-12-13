@@ -233,12 +233,34 @@ fn store(root: &Path, name: &str, measurement: &Measurement) -> anyhow::Result<(
 }
 
 pub fn run_approved(root: &Path, options: &Options, after: bool) -> anyhow::Result<String> {
+    run_with(root, options, after, false)
+}
+
+/// The "after" run for a kernel trial: the kernel differs from the baseline on purpose.
+pub fn run_for_kernel(root: &Path, options: &Options) -> anyhow::Result<String> {
+    run_with(root, options, true, true)
+}
+
+fn run_with(
+    root: &Path,
+    options: &Options,
+    after: bool,
+    kernel_may_differ: bool,
+) -> anyhow::Result<String> {
     options.warning()?;
     let host = crate::scan_host();
     let before = if after {
         let b = load_baseline(root)?;
+        let same_host = if kernel_may_differ {
+            Measurement {
+                kernel: host.kernel.clone(),
+                ..b.clone()
+            }
+        } else {
+            b.clone()
+        };
         anyhow::ensure!(
-            matches_host(&b, &host) && !b.baseline_id.is_empty(),
+            matches_host(&same_host, &host) && !b.baseline_id.is_empty(),
             "There is no compatible baseline measurement. Repeat the baseline measurement"
         );
         Some(b)

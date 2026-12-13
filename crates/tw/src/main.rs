@@ -1,3 +1,4 @@
+use anyhow::Context;
 use clap::{Parser, Subcommand};
 use tw_engine::{audit, build_plan, profiles, report, scan_host};
 
@@ -98,10 +99,59 @@ enum Command {
         #[command(subcommand)]
         action: FixAction,
     },
+    /// Custom kernel workflow: build elsewhere, install beside the old kernel, try once, then decide.
+    Kernel {
+        #[command(subcommand)]
+        action: KernelAction,
+    },
     #[command(hide = true)]
     FixGuard {
         id: String,
     },
+}
+#[derive(Subcommand)]
+enum KernelAction {
+    /// Read-only checks before anything else, and what automatic fallback cannot cover.
+    Check,
+    /// Show the kernel configuration template for a profile.
+    Template { profile: String },
+    /// Write a build script for a SEPARATE machine. Tunewright never builds a kernel itself.
+    BuildScript {
+        profile: String,
+        #[arg(long)]
+        kernel: String,
+        #[arg(long, default_value = "build-kernel.sh")]
+        out: std::path::PathBuf,
+    },
+    /// Copy this server's kernel config to a file for the build machine.
+    ExportConfig {
+        #[arg(long, default_value = "target-kernel.config")]
+        out: std::path::PathBuf,
+    },
+    /// Install a built package next to the current kernel. The default boot entry is not changed.
+    Install {
+        deb: std::path::PathBuf,
+        /// You signed the kernel and enrolled your key for Secure Boot.
+        #[arg(long)]
+        secure_boot_signed: bool,
+    },
+    /// Boot the candidate once. You reboot yourself; the next boot only uses it.
+    Trial { release: String },
+    /// Measure on the candidate and compare with the baseline taken on the old kernel.
+    Measure {
+        #[arg(long)]
+        cpu_only: bool,
+        #[arg(long)]
+        iperf_peer: Option<String>,
+    },
+    /// Make the candidate the default. Only after a good trial, a clean measurement and consent.
+    Promote,
+    /// Go back to the previous default kernel.
+    Revert,
+    /// Cancel a pending trial boot.
+    Abandon,
+    /// Where the candidate is in the process.
+    Status,
 }
 #[derive(Subcommand)]
 enum FixAction {
@@ -129,6 +179,12 @@ enum Format {
 }
 
 fn main() -> anyhow::Result<()> {
+    // `tw audit | head` must end quietly instead of panicking on a closed pipe.
+    // No code here writes to a child's stdin, so the default action is safe.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     let cli = Cli::parse();
     let Some(command) = cli.command else {
         return tw_engine::tui::run();
@@ -411,6 +467,140 @@ fn main() -> anyhow::Result<()> {
                     let fix = fixes::rollback(root, &id, &fixes::RealSsh, &SystemdFixGuard)?;
                     println!("Undone: {fix}. The previous sshd settings are active again.");
                 }
+            }
+        }
+        Command::Kernel { action } => {
+            use tw_engine::kernel;
+            let root = std::path::Path::new("/");
+            let ask = |prompt: &str, word: &str| -> anyhow::Result<()> {
+                println!("{prompt}");
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                anyhow::ensure!(
+                    answer.trim() == word,
+                    "Confirmation did not match; no changes made"
+                );
+                Ok(())
+            };
+            match action {
+                KernelAction::Check => {
+                    println!("KERNEL CHECK (read-only)");
+                    for line in kernel::findings(&kernel::gather(root)) {
+                        println!("  {line}");
+                    }
+                    println!("\n{}", kernel::LIMITS);
+                }
+                KernelAction::Template { profile } => {
+                    print!("{}", kernel::render_template(&profile))
+                }
+                KernelAction::BuildScript {
+                    profile,
+                    kernel: version,
+                    out,
+                } => {
+                    let script = kernel::build_script(&profile, &version)?;
+                    anyhow::ensure!(
+                        !out.exists(),
+                        "{} already exists; choose another --out",
+                        out.display()
+                    );
+                    std::fs::write(&out, script)?;
+                    println!(
+                        "Wrote {}. Copy it to a SEPARATE build machine; do not run it on this server.",
+                        out.display()
+                    );
+                }
+                KernelAction::ExportConfig { out } => {
+                    let release = kernel::gather(root).running;
+                    let source = std::path::PathBuf::from(format!("/boot/config-{release}"));
+                    anyhow::ensure!(
+                        !out.exists(),
+                        "{} already exists; choose another --out",
+                        out.display()
+                    );
+                    std::fs::copy(&source, &out)
+                        .with_context(|| format!("could not read {}", source.display()))?;
+                    println!("Copied {} to {}.", source.display(), out.display());
+                }
+                KernelAction::Install {
+                    deb,
+                    secure_boot_signed,
+                } => {
+                    require_root()?;
+                    let pre = kernel::gather(root);
+                    for line in kernel::findings(&pre) {
+                        println!("  {line}");
+                    }
+                    ask(
+                        "This installs a kernel NEXT TO the current one. The default boot entry stays unchanged. Type INSTALL KERNEL:",
+                        "INSTALL KERNEL",
+                    )?;
+                    let release = kernel::install(
+                        root,
+                        &deb,
+                        secure_boot_signed,
+                        &pre,
+                        &kernel::RealKernelSystem,
+                    )?;
+                    println!("Installed {release}. Next: sudo tw kernel trial {release}");
+                }
+                KernelAction::Trial { release } => {
+                    require_root()?;
+                    let pre = kernel::gather(root);
+                    ask(
+                        "The NEXT boot (only) will use the candidate kernel; Tunewright does not reboot. Make sure you have console access. Type TRIAL BOOT:",
+                        "TRIAL BOOT",
+                    )?;
+                    let entry = kernel::trial(root, &release, &pre, &kernel::RealKernelSystem)?;
+                    println!(
+                        "Trial armed ({entry}). Reboot yourself when ready. If the kernel fails to start, the next boot uses the old kernel.\nAfter it boots: sudo tw kernel measure"
+                    );
+                }
+                KernelAction::Measure {
+                    cpu_only,
+                    iperf_peer,
+                } => {
+                    require_root()?;
+                    let options = tw_engine::bench::Options {
+                        cpu_only,
+                        iperf_peer,
+                        ..Default::default()
+                    };
+                    eprintln!("{}", options.warning()?);
+                    ask("To start, type MEASURE:", "MEASURE")?;
+                    print!("{}", tw_engine::bench::run_for_kernel(root, &options)?);
+                }
+                KernelAction::Promote => {
+                    require_root()?;
+                    let running = kernel::gather(root).running;
+                    let blockers = kernel::promote_blockers(root, &running);
+                    anyhow::ensure!(
+                        blockers.is_empty(),
+                        "Refused:\n  - {}",
+                        blockers.join("\n  - ")
+                    );
+                    ask(
+                        "Tests passed. Make the candidate the DEFAULT kernel? Type MAKE DEFAULT:",
+                        "MAKE DEFAULT",
+                    )?;
+                    let entry = kernel::promote(root, &running, &kernel::RealKernelSystem)?;
+                    println!("Default boot entry is now {entry}. Undo with: sudo tw kernel revert");
+                }
+                KernelAction::Revert => {
+                    require_root()?;
+                    ask("Type REVERT KERNEL:", "REVERT KERNEL")?;
+                    let prev = kernel::revert(root, &kernel::RealKernelSystem)?;
+                    println!("Default boot entry restored to {prev}. Reboot to use it.");
+                }
+                KernelAction::Abandon => {
+                    require_root()?;
+                    kernel::abandon(root, &kernel::RealKernelSystem)?;
+                    println!("Pending trial boot cancelled.");
+                }
+                KernelAction::Status => print!(
+                    "{}",
+                    kernel::render_status(root, &kernel::gather(root).running)
+                ),
             }
         }
         Command::FixGuard { id } => {

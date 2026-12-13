@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.1.0 (not published yet)
+
+First release candidate.
+
+- Read-only: `tw scan`, `tw plan`, `tw audit` (SSH, firewall, updates, permissions, open ports, services), `tw node`, `tw kernel check`.
+- Guided wizard (`sudo tw`) and `sudo tw run`: nine steps with typed consent, charts and a text analysis of before/after measurements.
+- Profiles: `web`, `low-latency`, `database`, `files`, `validator-base`, `ethereum-node`, `common`. Settings that need evidence (swap pressure, NVMe, a running database or file service, bare metal) stay off without it.
+- Transactional apply with a journal, rollback, an auto-rollback timer for network settings and a lock against parallel runs.
+- Benchmarks: five runs, median and range, p95/p99, a 3% "no difference" band, JSON and Markdown export.
+- Ethereum node scan: read-only, loopback-only RPC, never reads keys or keystores, never starts or stops clients.
+- `tw fix`: SSH root login off and SSH password login off, each with a preview, a persistent rollback timer and confirmation from a NEW session. Password login is never turned off before a key login is seen in the log.
+- `tw kernel`: build script for a separate machine, side-by-side install, one trial boot, measurement on the candidate, promote and revert. Tunewright never builds a kernel or reboots the server.
+- Static `x86_64-unknown-linux-musl` binary with a SHA256 checksum.
+
+Known limits: see the "Limits" section of the README.

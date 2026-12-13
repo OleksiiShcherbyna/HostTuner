@@ -1,6 +1,79 @@
 # Tunewright (`tw`)
 
-One Rust binary for checking and carefully tuning Ubuntu 24.04 and Debian 13 x86-64 servers. The current version covers diagnostics, the low-latency profile (v0.2), the web queue profile, repeated benchmarks with reports, and a guided wizard. Later stages are described in [ROADMAP.md](ROADMAP.md).
+One Rust binary for checking and carefully tuning Ubuntu 24.04 and Debian 13 x86-64 servers. It checks, measures, tunes, proves the effect with before/after charts, and rolls back. It covers diagnostics, profiles (web, low-latency, database, file server, Ethereum node), a security audit with one-at-a-time fixes, repeated benchmarks with reports, a guided wizard, and a careful custom-kernel workflow. Later stages are described in [ROADMAP.md](ROADMAP.md).
+
+## Install (released binary)
+
+Download the static binary and `SHA256SUMS` from the release page, then:
+
+```sh
+sha256sum -c SHA256SUMS            # must print: OK
+sudo install -m 0755 tw-*-x86_64-linux-musl /usr/local/bin/tw
+tw --version
+```
+
+The binary is static: no Rust, no libraries. A SHA256 sum proves the file was not damaged or changed after publishing; it does not prove who made it. Take both files from the same trusted place.
+
+## First commands (nothing changes yet)
+
+```sh
+tw scan                 # what this server is
+tw audit                # security audit, read-only
+tw plan low-latency     # what a profile would do and why, with risks
+sudo tw                 # the guided wizard; it asks before every step
+```
+
+Nothing is changed until you type the word `APPLY` (or press `!` in the wizard). **Roll back** at any time with `sudo tw rollback latest`, or with the ID printed at apply time. Security fixes have their own undo: `sudo tw fix rollback ID`.
+
+## Security audit and fixes
+
+`tw audit` is read-only. It checks SSH settings, the firewall, automatic updates, pending security updates, file permissions, open ports and risky services. Where an automatic fix exists it prints the command.
+
+```sh
+tw fix list
+tw fix preview ssh-password-off     # shows the exact file, effect and risk
+sudo tw fix apply ssh-password-off  # asks APPLY, then KEY LOGIN OK
+sudo tw fix confirm ID              # run it from a NEW SSH session; asks ACCESS OK
+sudo tw fix rollback ID
+```
+
+- Each fix is one small file in `/etc/ssh/sshd_config.d/`. Tunewright never edits the main `sshd_config` and never overwrites a file it did not write.
+- The configuration is checked with `sshd -t`, the running sshd reloads it, and `sshd -T` must show the new value. If an earlier setting wins, the fix is undone at once.
+- A persistent systemd timer undoes the change after 5 minutes unless you confirm from a NEW session. Your current session stays open throughout.
+- Password login is not turned off until an SSH key exists in `authorized_keys` and the log shows a successful key login in the last 7 days. Both password and keyboard-interactive logins are turned off together.
+- Root login is not turned off when no other account has sudo rights.
+- Firewall rules are not changed by Tunewright. Enable one yourself and keep SSH allowed.
+
+## Custom kernel (advanced, optional)
+
+Only the `low-latency` profile has a kernel template; for the other purposes a stock kernel is enough and Tunewright says so.
+
+```sh
+tw kernel check                                   # read-only; also lists what fallback cannot cover
+tw kernel template low-latency
+tw kernel export-config                           # copy this server's config for the build machine
+tw kernel build-script low-latency --kernel 6.12.3   # writes a script; run it on ANOTHER machine
+sudo tw kernel install linux-image-6.12.3-tw-low-latency_*.deb   # beside the old kernel
+sudo tw kernel trial 6.12.3-tw-low-latency        # arms ONE boot; you reboot yourself
+sudo tw kernel measure                            # after the trial boot
+sudo tw kernel promote                            # only after a clean measurement and MAKE DEFAULT
+sudo tw kernel revert
+```
+
+Tunewright never compiles a kernel and never reboots. The build script downloads the source from kernel.org and stops if the PGP signature check fails. The kernel gets the suffix `-tw-<profile>` and installs next to the old one. The old kernel stays the default until `promote`, so a kernel that fails to start falls back to it on the next boot. Install checks free space in `/boot`, `update-initramfs`, Secure Boot (an unsigned kernel is refused at boot) and lists DKMS modules (they need the headers package from the same build).
+
+**What this fallback does not cover:** a kernel that starts and later hangs; one that boots without a working network or SSH; a damaged boot loader; an initramfs missing your disk or encryption drivers; a server you cannot reach with a console or rescue mode. Do not try a custom kernel without console access.
+
+## Limits
+
+- Ubuntu 24.04 and Debian 13 on x86-64 only. Other systems get diagnostics, not changes.
+- Tunewright is tested in QEMU virtual machines. A virtual machine does not show real CPU governor, IRQ, disk controller or network behaviour. Charts from a VM prove the program works, not that your hardware gets faster. The program says so when it detects a hypervisor.
+- A measurement error, a timeout or a different target means "unconfirmed"; the program then recommends a rollback.
+- Settings that need evidence (swap pressure, NVMe, a running database or file service, bare metal) stay off without it.
+- Reboot-dependent settings need separate consent; Tunewright never reboots the server.
+- Ethereum nodes: Tunewright never reads, copies or prints keys, keystores or passwords and never starts, stops or restarts clients or validators. Testnet is the default; mainnet needs a separate typed confirmation.
+- The auto-rollback timer protects network and SSH changes. It cannot help when the server hangs or the machine is unreachable at the network level.
+- Not covered yet: firewall changes, other bootloaders than GRUB, non-Debian-family systems, ARM.
 
 ```sh
 cargo build --release -p tw
@@ -93,6 +166,8 @@ For every metric the report shows the median and the range from minimum to maxim
 If there is an error, a timeout, an incomplete series or a different target, the report says "unconfirmed" and suggests a rollback. A missing optional program on both sides is shown as skipped. If a missing tool is requested explicitly, it is an error. A local network test, a temporary file system and QEMU do not prove a speedup on real hardware or in an application.
 
 ## Testing
+
+More VM modes: `tests/quick-vm.sh <distro> fix` (SSH fixes with a real rollback timer), `kernel` (trial boot, fallback, promote and revert with a second distribution kernel), `release` (the released static file in a clean guest without Rust), `node`, `show` (records the TUI for screenshots).
 
 Unit and mutation tests of apply and rollback run in CI on a disposable file fixture. QEMU e2e runs real Ubuntu 24.04 and Debian 13 guests and compares the state before and after rollback. Apply and rollback are never exercised on a working host.
 
