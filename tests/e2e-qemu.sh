@@ -326,8 +326,12 @@ for p in glob.glob("/var/tmp/tw-iperf-diagnostics/after-settings-client-*.exit")
  if code != 0 and os.path.basename(p) not in bad: bad.append(os.path.basename(p))
 print(" ".join(bad))
 PY')
-if [[ -n "$failed_iperf" || "$bench_iperf_failed" == 1 ]]; then
+if [[ -n "$failed_iperf" || "$bench_iperf_failed" == 1 || "${TW_E2E_ISOLATE_ALL_SETTINGS:-0}" == 1 ]]; then
+  if [[ -n "$failed_iperf" || "$bench_iperf_failed" == 1 ]]; then
   echo "iperf3 failure reproduced after applying profile; testing each active setting disabled individually: $failed_iperf" | tee -a "$LOG"
+  else
+    echo "Five-run batches were clean; explicitly requested per-setting isolation will still run to compare each control." | tee -a "$LOG"
+  fi
   ssh_vm "sudo cat /var/lib/tunewright/transactions/$id.json" >"$DIAG_HOST/transaction-$DISTRO.json"
   mapfile -t applied_settings < <(python3 - "$DIAG_HOST/transaction-$DISTRO.json" <<'PY'
 import json,sys

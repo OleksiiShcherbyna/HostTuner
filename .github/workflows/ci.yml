@@ -9,6 +9,11 @@ on:
         type: boolean
         required: false
         default: false
+      isolate_all_settings:
+        description: Test each applied runtime setting in isolation even when the five-run batch is clean
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   test:
@@ -50,6 +55,7 @@ jobs:
         env:
           TW_E2E_ARTIFACT_DIR: ${{ runner.temp }}/tunewright-e2e
           TW_E2E_IPERF_ONLY: ${{ inputs.iperf_diagnostics_only && '1' || '0' }}
+          TW_E2E_ISOLATE_ALL_SETTINGS: ${{ inputs.isolate_all_settings && '1' || '0' }}
         run: bash tests/e2e-qemu.sh "${{ matrix.distro }}"
       - if: always()
         uses: actions/upload-artifact@v4
