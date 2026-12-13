@@ -42,6 +42,9 @@ DATA
   rm -f "$dir/known_hosts"
 else
   boot=(-loadvm clean)
+  if [[ ${2:-} == bench ]] && qemu-img snapshot -l "$dir/disk.qcow2" | awk '$2=="bench"{found=1} END{exit !found}'; then
+    boot=(-loadvm bench)
+  fi
 fi
 accel=tcg
 [[ -r /dev/kvm && -w /dev/kvm ]] && accel=kvm
@@ -54,15 +57,8 @@ qemu-system-x86_64 -machine "accel=$accel" -cpu max -m 1536 -smp 2 \
   -serial "file:$dir/serial.log" "${boot[@]}" &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
-ssh_guest() { ssh -i "$dir/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" -o ConnectTimeout=10 twtest@127.0.0.1 "$@"; }
-if [[ ! -f $dir/ready ]]; then
-  for i in {1..90}; do
-    kill -0 "$pid"
-    if ssh_guest true 2>/dev/null; then break; fi
-    sleep 1
-  done
-  ssh_guest 'cloud-init status --wait || test $? = 2'
-  python3 - "$dir/qmp" <<'PY'
+save_snapshot() {
+  python3 - "$dir/qmp" "$1" <<'PY'
 import json, socket, sys
 with socket.socket(socket.AF_UNIX) as sock:
     sock.settimeout(120)
@@ -70,7 +66,7 @@ with socket.socket(socket.AF_UNIX) as sock:
     stream = sock.makefile('rb')
     json.loads(stream.readline())
     for request in ({"execute":"qmp_capabilities"},
-                    {"execute":"human-monitor-command","arguments":{"command-line":"savevm clean"}}):
+                    {"execute":"human-monitor-command","arguments":{"command-line":"savevm "+sys.argv[2]}}):
         sock.sendall(json.dumps(request).encode()+b'\n')
         while True:
             reply=json.loads(stream.readline())
@@ -79,7 +75,32 @@ with socket.socket(socket.AF_UNIX) as sock:
         if reply.get('return') not in ({}, ''):
             sys.exit(str(reply))
 PY
+}
+ssh_guest() { ssh -i "$dir/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" -o ConnectTimeout=10 twtest@127.0.0.1 "$@"; }
+if [[ ! -f $dir/ready ]]; then
+  for i in {1..90}; do
+    kill -0 "$pid"
+    if ssh_guest true 2>/dev/null; then break; fi
+    sleep 1
+  done
+  ssh_guest 'cloud-init status --wait || test $? = 2'
+  save_snapshot clean
   touch "$dir/ready"
+fi
+if [[ ${2:-} == bench ]]; then
+  for i in {1..100}; do
+    kill -0 "$pid"
+    [[ -S $dir/qmp ]] && break
+    sleep 0.1
+  done
+  ssh_guest "sudo date -s @$(date +%s)"
+  if [[ ${boot[1]:-} != bench ]]; then
+    ssh_guest 'sudo env TW_DISPOSABLE_GUEST=1 bash -s' <tests/bench-setup.sh
+    save_snapshot bench
+  fi
+  ssh_guest 'cat >/tmp/newtw && sudo install /tmp/newtw /usr/local/bin/tw' <target/release/tw
+  ssh_guest 'sudo env TW_DISPOSABLE_GUEST=1 bash -s' <tests/bench-guest.sh
+  exit 0
 fi
 if [[ ${2:-} == profiles ]]; then
   source tests/profile-vm.sh
@@ -93,12 +114,12 @@ cat > /tmp/tw
 sudo install /tmp/tw /usr/local/bin/tw
 sudo sysctl -w vm.swappiness=60
 sudo tw scan >/dev/null
-sudo tw bench >/dev/null
+echo ЗАМЕР | sudo tw bench --cpu-only >/dev/null
 sudo tw plan low-latency | grep 'vm.swappiness: 60 → 10'
 id=$(printf 'ПРИМЕНИТЬ\n' | sudo tw apply low-latency | sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\1/p' | tail -1)
 test -n "$id"
 test "$(sudo sysctl -n vm.swappiness)" = 10
-sudo tw bench --after >/dev/null
+echo ЗАМЕР | sudo tw bench --cpu-only --after >/dev/null
 sudo tw rollback "$id"
 test "$(sudo sysctl -n vm.swappiness)" = 60
 test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf

@@ -171,7 +171,7 @@ ssh_vm 'sudo install -o root -g root -m 0644 /tmp/hold.py /usr/local/lib/tw-e2e/
 ssh_vm 'sudo install -o root -g root -m 0644 /tmp/hold-sysctl-write.so /usr/local/lib/tw-e2e/hold-sysctl-write.so; sudo install -o root -g root -m 0755 /tmp/snapshot-v02.py /usr/local/sbin/tw-e2e-snapshot-v02'
 # Install optional benchmark tools only in the disposable guest and provide an explicit local iperf3 peer.
 ssh_vm 'sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fio sysbench iperf3 rt-tests && sudo systemd-run --quiet --unit=tw-e2e-iperf --collect /usr/bin/iperf3 -s -p 5201'
-ssh_vm 'sudo sysctl -w net.core.somaxconn=128 vm.swappiness=60; test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf; sudo tw bench --iperf-peer 127.0.0.1 --fio-scratch'
+ssh_vm 'sudo sysctl -w net.core.somaxconn=128 vm.swappiness=60; test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf; echo ЗАМЕР | sudo tw bench --iperf-peer 127.0.0.1 --fio-scratch'
 
 stop_pressure() { ssh_vm 'sudo systemctl stop tw-e2e-pressure.service tw-e2e-hold.service >/dev/null 2>&1 || true'; sleep 1; }
 start_pressure() {
@@ -256,7 +256,7 @@ stop_pressure
 # v0.2 low-latency sysctl/sysfs application and exact rollback.
 DIAG_HOST="$ARTIFACT_DIR/iperf-diagnostics/$DISTRO"
 mkdir -p "$DIAG_HOST"
-ssh_vm 'sudo systemd-run --quiet --unit=tw-e2e-iperf --collect /usr/bin/iperf3 -s -p 5201; sleep 1; sudo systemctl is-active --quiet tw-e2e-iperf.service; sudo mkdir -p /var/tmp/tw-iperf-diagnostics; sudo sysctl -w vm.swappiness=60 >/dev/null; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-before.json; sudo tw bench --iperf-peer 127.0.0.1 --fio-scratch'
+ssh_vm 'sudo systemd-run --quiet --unit=tw-e2e-iperf --collect /usr/bin/iperf3 -s -p 5201; sleep 1; sudo systemctl is-active --quiet tw-e2e-iperf.service; sudo mkdir -p /var/tmp/tw-iperf-diagnostics; sudo sysctl -w vm.swappiness=60 >/dev/null; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-before.json; echo ЗАМЕР | sudo tw bench --iperf-peer 127.0.0.1 --fio-scratch'
 
 run_iperf_repeats() {
   local phase=$1
@@ -307,7 +307,7 @@ id=$(ssh_vm "printf 'ПРИМЕНИТЬ\\n' | sudo /usr/local/bin/tw apply low-l
 [[ -n "$id" ]] || fail low-latency-apply
 echo "low-latency transaction: $id"
 run_iperf_repeats after-settings
-after_output=$(ssh_vm 'sudo tw bench --after --iperf-peer 127.0.0.1 --fio-scratch')
+after_output=$(ssh_vm 'echo ЗАМЕР | sudo tw bench --after --iperf-peer 127.0.0.1 --fio-scratch')
 printf '%s\n' "$after_output" | tee -a "$LOG"
 grep -q 'vm.swappiness: 60 → 10' <<<"$after_output" || fail low-latency-after-bench
 bench_iperf_failed=0
@@ -359,7 +359,7 @@ fi
 ssh_vm 'sudo sh -c "sysctl -a > /var/tmp/tw-iperf-diagnostics/sysctl-after-settings-final.txt 2>/var/tmp/tw-iperf-diagnostics/sysctl-after-settings-final.stderr; journalctl -k -b --no-pager > /var/tmp/tw-iperf-diagnostics/kernel-journal-final.txt 2>&1; journalctl -b --no-pager > /var/tmp/tw-iperf-diagnostics/journal-final.txt 2>&1"'
 ssh_vm "sudo tar -C /var/tmp -czf /tmp/tw-iperf-diagnostics-final.tgz tw-iperf-diagnostics; sudo chmod 0644 /tmp/tw-iperf-diagnostics-final.tgz"
 "${SCP[@]}" twtest@127.0.0.1:/tmp/tw-iperf-diagnostics-final.tgz "$DIAG_HOST/"
-grep -Eq 'cyclictest: до \[максимальная задержка: [0-9]+ мкс \([1-9][0-9]* циклов\)\], после \[максимальная задержка: [0-9]+ мкс \([1-9][0-9]* циклов\)\]' <<<"$after_output" || fail cyclictest-measurement
+grep -Eq 'cyclictest: до \[5 прогонов, .*p95 .*p99 .*\], после \[5 прогонов, .*p95 .*p99 .*\]' <<<"$after_output" || fail cyclictest-measurement
 if ! ssh_vm "set -e; test \"\$(sudo sysctl -n vm.swappiness)\" = 10; test \"\$(sudo cat /etc/sysctl.d/91-tunewright-low-latency.conf)\" = 'vm.swappiness = 10'; sudo tw rollback $id; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-after.json; cmp -s /tmp/tw-v02-before.json /tmp/tw-v02-after.json; test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf"; then
   ssh_vm "sudo python3 -c 'import json; t=json.load(open(\"/var/lib/tunewright/transactions/$id.json\")); print(json.dumps(t,indent=2))'; sudo find /sys/block -maxdepth 3 -path '*/queue/scheduler' -print -exec cat {} \\;"
   fail low-latency-apply-rollback

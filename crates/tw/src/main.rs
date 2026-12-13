@@ -22,14 +22,26 @@ enum Command {
     Bench {
         #[arg(long)]
         after: bool,
-        /// Explicit remote iperf3 server; the benchmark sends network traffic for five seconds.
+        /// Адрес разрешённого сервера iperf3.
         #[arg(long)]
         iperf_peer: Option<String>,
-        /// Opt in to writing and reading a 16 MiB temporary scratch file for fio.
+        /// Разрешить fio временные файлы по 16 МиБ.
         #[arg(long)]
         fio_scratch: bool,
+        /// Только встроенный тест CPU.
+        #[arg(long)]
+        cpu_only: bool,
+        /// Имя подготовленной локальной тестовой БД PostgreSQL.
+        #[arg(long)]
+        pgbench_db: Option<String>,
+        /// Адрес тестовой страницы для GET-запросов.
+        #[arg(long)]
+        wrk_url: Option<String>,
     },
-    Report,
+    Report {
+        #[arg(long, value_enum, default_value = "text")]
+        format: Format,
+    },
     Apply {
         profile: String,
     },
@@ -45,6 +57,13 @@ enum Command {
         transaction: String,
     },
 }
+#[derive(Clone, clap::ValueEnum)]
+enum Format {
+    Text,
+    Json,
+    Markdown,
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let Some(command) = cli.command else {
@@ -119,52 +138,57 @@ fn main() -> anyhow::Result<()> {
             after,
             iperf_peer,
             fio_scratch,
+            cpu_only,
+            pgbench_db,
+            wrk_url,
         } => {
             require_root()?;
-            let scan = scan_host();
-            let mut measurement = tw_engine::bench::measure(&scan);
-            measurement.tools =
-                tw_engine::bench::run_optional_tools(iperf_peer.as_deref(), fio_scratch);
-            let dir = std::path::Path::new("/var/lib/tunewright/benchmarks");
-            if after {
-                let before = tw_engine::bench::load_baseline(std::path::Path::new("/"))?;
-                anyhow::ensure!(
-                    tw_engine::bench::matches_host(&before, &scan),
-                    "Хост изменился после базового замера; выполните `sudo tw bench` заново"
-                );
-                std::fs::create_dir_all(dir)?;
-                std::fs::write(
-                    dir.join("after.json"),
-                    serde_json::to_vec_pretty(&measurement)?,
-                )?;
-                print!(
-                    "{}",
-                    tw_engine::bench::render_comparison(&before, &measurement)
-                );
-            } else {
-                tw_engine::bench::store_baseline(std::path::Path::new("/"), &measurement)?;
-                println!(
-                    "Базовый замер сохранён: {} операций/с. Он короткий и синтетический; прирост приложений не гарантируется.",
-                    measurement.operations_per_second
-                );
-                for tool in &measurement.tools {
-                    println!("{}: {}", tool.tool, tool.result);
-                }
-            }
+            let options = tw_engine::bench::Options {
+                iperf_peer,
+                fio_scratch,
+                cpu_only,
+                pgbench_db,
+                wrk_url,
+            };
+            eprintln!(
+                "{}\nДля запуска введите ЗАМЕР. Другой ответ отменит тест.",
+                options.warning()?
+            );
+            let mut input = String::new();
+            std::io::stdin().read_line(&mut input)?;
+            anyhow::ensure!(
+                input.trim() == "ЗАМЕР",
+                "Замер отменён. Нагрузка не запускалась"
+            );
+            print!(
+                "{}",
+                tw_engine::bench::run_approved(std::path::Path::new("/"), &options, after)?
+            );
         }
-        Command::Report => {
-            let s = scan_host();
-            print!("{}", report::render_plan("отчёт", &s, &[]));
-            let dir = std::path::Path::new("/var/lib/tunewright/benchmarks");
-            if let (Ok(before), Ok(after)) = (
-                tw_engine::bench::load_baseline(std::path::Path::new("/")),
-                std::fs::read(dir.join("after.json")).and_then(|bytes| {
-                    serde_json::from_slice(&bytes).map_err(std::io::Error::other)
-                }),
-            ) {
-                print!("{}", tw_engine::bench::render_comparison(&before, &after));
-            } else {
-                println!("Нет пары базового и повторного замеров.");
+        Command::Report { format } => {
+            let root = std::path::Path::new("/");
+            if matches!(format, Format::Text) {
+                print!("{}", report::render_plan("отчёт", &scan_host(), &[]));
+            }
+            match tw_engine::bench::load_pair(root) {
+                Ok((before, after)) => match format {
+                    Format::Text => {
+                        print!("{}", tw_engine::bench::render_comparison(&before, &after))
+                    }
+                    Format::Json => println!(
+                        "{}",
+                        serde_json::to_string_pretty(&tw_engine::bench::export_json(
+                            &before, &after
+                        ))?
+                    ),
+                    Format::Markdown => {
+                        print!("{}", tw_engine::bench::export_markdown(&before, &after))
+                    }
+                },
+                Err(_) if matches!(format, Format::Text) => {
+                    println!("Нет пары базового и повторного замеров.")
+                }
+                Err(e) => anyhow::bail!("Нет пары замеров для экспорта — {e}"),
             }
         }
         Command::Apply { profile } => {

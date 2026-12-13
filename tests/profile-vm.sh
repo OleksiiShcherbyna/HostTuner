@@ -12,7 +12,7 @@ mkdir -p /var/lib/tw-test
 cd /var/lib/tw-test
 cat /proc/sys/kernel/random/boot_id | tee boot
 sysctl -w net.core.somaxconn=128 vm.swappiness=60
-tw bench >/dev/null
+echo ЗАМЕР | tw bench --cpu-only >/dev/null
 # Keep one listener full without accepting connections. Only loopback is used.
 cat >pressure.py <<'PY'
 import socket,time
@@ -68,7 +68,7 @@ ssh_guest 'sudo bash -se' <<'CHECK'
 set -o pipefail
 cd /var/lib/tw-test
 sysctl -w vm.swappiness=60
-tw bench >/dev/null
+echo ЗАМЕР | tw bench --cpu-only >/dev/null
 file=/etc/sysctl.d/91-tunewright-low-latency.conf
 other=/etc/sysctl.d/98-other.conf
 test ! -e "$file" && test ! -e "$other" || exit 1

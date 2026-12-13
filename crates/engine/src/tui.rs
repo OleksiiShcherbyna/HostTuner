@@ -52,6 +52,9 @@ pub fn run() -> anyhow::Result<()> {
     let mut needs_ssh_confirm = false;
     let mut confirm_apply = false;
     let mut confirm_reboot = false;
+    let mut confirm_measure = false;
+    let options = crate::bench::Options::default();
+    let warning = options.warning()?;
     let mut scroll = 0u16;
     loop {
         terminal.draw(|frame| {
@@ -61,7 +64,9 @@ pub fn run() -> anyhow::Result<()> {
             frame.render_widget(Paragraph::new("Tunewright · мастер настройки сервера")
                 .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
                 .block(Block::default().borders(Borders::ALL).title("Шаги: задача → проверка → замер → подтверждение → откат")), areas[0]);
-            if confirm_reboot {
+            if confirm_measure {
+                frame.render_widget(Paragraph::new(format!("{warning}\nНажмите M для запуска или любую другую клавишу для отмены.")).wrap(Wrap{trim:true}),areas[1]);
+            } else if confirm_reboot {
                 frame.render_widget(Paragraph::new("План требует ручной перезагрузки. Программа сама сервер не перезагрузит. Нажмите R для отдельного согласия или любую другую клавишу для отмены.").wrap(Wrap{trim:true}), areas[1]);
             } else if confirm_apply {
                 frame.render_widget(Paragraph::new(format!("{}\n\nИзменения обратимы командой `tw rollback ID`. Сетевые изменения получат таймер автоотката.\nЧтобы продолжить, нажмите !. Esc отменяет применение.", plan_preview))
@@ -87,6 +92,22 @@ pub fn run() -> anyhow::Result<()> {
             }
         })?;
         if let Event::Key(key) = event::read()? {
+            if confirm_measure {
+                confirm_measure = false;
+                if key.code == KeyCode::Char('M') {
+                    let after = applied_id.is_some();
+                    result = Some(
+                        match ensure_root().and_then(|_| {
+                            crate::bench::run_approved(Path::new("/"), &options, after)
+                        }) {
+                            Ok(text) => text,
+                            Err(error) => format!("Замер не выполнен: {error:#}"),
+                        },
+                    );
+                    scroll = 0;
+                }
+                continue;
+            }
             if confirm_apply || confirm_reboot {
                 if confirm_apply && matches!(key.code, KeyCode::Up | KeyCode::Down) {
                     scroll = if key.code == KeyCode::Up {
@@ -173,12 +194,15 @@ pub fn run() -> anyhow::Result<()> {
                     scroll = 0;
                 }
                 KeyCode::Char('m') if result.is_some() => {
-                    let after = applied_id.is_some();
-                    match benchmark(after) {
-                        Ok(text) => result = Some(text),
-                        Err(error) => result = Some(format!("Замер не выполнен: {error:#}")),
+                    if needs_ssh_confirm {
+                        result = Some(
+                            "Сначала проверьте доступ по SSH и нажмите c. Для отката нажмите r."
+                                .into(),
+                        );
+                        scroll = 0;
+                    } else {
+                        confirm_measure = true;
                     }
-                    scroll = 0;
                 }
                 KeyCode::Char('a') if result.is_some() && applied_id.is_none() => {
                     if planned.is_empty() {
@@ -276,39 +300,6 @@ fn apply_profile(
         &crate::network_guard::SystemdGuard,
     )?;
     Ok((tx, ssh))
-}
-
-fn benchmark(after: bool) -> anyhow::Result<String> {
-    ensure_root()?;
-    let host = scan_host();
-    let mut measurement = crate::bench::measure(&host);
-    measurement.tools = crate::bench::run_optional_tools(None, false);
-    let root = Path::new("/");
-    if after {
-        let before = crate::bench::load_baseline(root)?;
-        anyhow::ensure!(
-            crate::bench::matches_host(&before, &host),
-            "Сервер или ядро изменилось; базовый замер больше несопоставим"
-        );
-        std::fs::create_dir_all("/var/lib/tunewright/benchmarks")?;
-        std::fs::write(
-            "/var/lib/tunewright/benchmarks/after.json",
-            serde_json::to_vec_pretty(&measurement)?,
-        )?;
-        Ok(crate::bench::render_comparison(&before, &measurement))
-    } else {
-        crate::bench::store_baseline(root, &measurement)?;
-        let tools = measurement
-            .tools
-            .iter()
-            .map(|s| format!("{}: {}", s.tool, s.result))
-            .collect::<Vec<_>>()
-            .join("\n");
-        Ok(format!(
-            "Базовый замер сохранён. Теперь нажмите a, чтобы посмотреть план и подтвердить применение.\n{}",
-            tools
-        ))
-    }
 }
 
 fn ensure_root() -> anyhow::Result<()> {
