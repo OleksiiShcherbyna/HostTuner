@@ -1,0 +1,479 @@
+//! Disposable QEMU guests for end-to-end tests. Nothing here touches the host system:
+//! every test boots a throw-away overlay disk and restores a clean snapshot.
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    os::{fd::AsRawFd, unix::net::UnixStream},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy)]
+pub struct Distro {
+    pub name: &'static str,
+    url: &'static str,
+    image: &'static str,
+    sum_tool: &'static str,
+    default_port: u16,
+}
+
+pub fn distro(name: &str) -> Result<Distro> {
+    Ok(match name {
+        "ubuntu-24.04" => Distro {
+            name: "ubuntu-24.04",
+            url: "https://cloud-images.ubuntu.com/noble/current",
+            image: "noble-server-cloudimg-amd64.img",
+            sum_tool: "sha256sum",
+            default_port: 2231,
+        },
+        "debian-13" => Distro {
+            name: "debian-13",
+            url: "https://cloud.debian.org/images/cloud/trixie/latest",
+            image: "debian-13-generic-amd64.qcow2",
+            sum_tool: "sha512sum",
+            default_port: 2232,
+        },
+        other => bail!("unknown distro `{other}` (ubuntu-24.04 or debian-13)"),
+    })
+}
+
+/// Result of a command in the guest.
+#[derive(Debug, Clone)]
+pub struct Out {
+    pub status: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Out {
+    pub fn text(&self) -> String {
+        format!("{}{}", self.stdout, self.stderr)
+    }
+    pub fn ok(&self) -> bool {
+        self.status == 0
+    }
+}
+
+pub struct Vm {
+    pub distro: Distro,
+    dir: PathBuf,
+    port: u16,
+    child: Child,
+    _lock: fs::File,
+    pub booted: String,
+}
+
+fn cache_root() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .unwrap_or_else(|| PathBuf::from(".cache"))
+        .join("tw-vm")
+}
+
+fn run_checked(program: &str, args: &[&str]) -> Result<()> {
+    let out = Command::new(program)
+        .args(args)
+        .output()
+        .with_context(|| format!("could not run {program}"))?;
+    ensure!(
+        out.status.success(),
+        "{program} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(())
+}
+
+fn snapshots(disk: &Path) -> Vec<String> {
+    Command::new("qemu-img")
+        .args(["snapshot", "-l"])
+        .arg(disk)
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter_map(|l| l.split_whitespace().nth(1).map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+impl Vm {
+    /// Boots the guest. `prefer` names a snapshot to use when it exists (for example `bench`).
+    pub fn boot(name: &str, prefer: Option<&str>) -> Result<Vm> {
+        let d = distro(name)?;
+        let cache = cache_root();
+        let dir = cache.join(d.name);
+        fs::create_dir_all(&dir)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("lock"))?;
+        ensure!(
+            unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
+            "another test is already using the {name} guest"
+        );
+        let port: u16 = std::env::var("TW_E2E_SSH_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(d.default_port);
+        let image = cache.join(d.image);
+        if !image.exists() {
+            Self::download(&d, &cache, &image)?;
+        }
+        let ready = dir.join("ready");
+        let disk = dir.join("disk.qcow2");
+        let mut load: Option<String> = None;
+        if !ready.exists() {
+            Self::first_time_setup(&d, &dir, &image)?;
+        } else {
+            let have = snapshots(&disk);
+            load = Some(match prefer {
+                Some(p) if have.iter().any(|s| s == p) => p.to_owned(),
+                _ => "clean".to_owned(),
+            });
+        }
+        let accel = if fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/kvm")
+            .is_ok()
+        {
+            "kvm"
+        } else {
+            "tcg"
+        };
+        println!(
+            "{} {accel} {}",
+            d.name,
+            load.as_deref()
+                .map(|l| format!("-loadvm {l}"))
+                .unwrap_or_default()
+        );
+        let mut cmd = Command::new("qemu-system-x86_64");
+        cmd.args([
+            "-machine",
+            &format!("accel={accel}"),
+            "-cpu",
+            "max",
+            "-m",
+            "1536",
+            "-smp",
+            "2",
+        ])
+        .args([
+            "-drive",
+            &format!("file={},if=virtio,format=qcow2", disk.display()),
+        ])
+        .args([
+            "-drive",
+            &format!(
+                "file={},if=virtio,format=raw,readonly=on",
+                dir.join("seed.iso").display()
+            ),
+        ])
+        .args([
+            "-netdev",
+            &format!("user,id=n,hostfwd=tcp:127.0.0.1:{port}-:22"),
+            "-device",
+            "virtio-net-pci,netdev=n",
+        ])
+        .args(["-display", "none", "-monitor", "none"])
+        .args([
+            "-qmp",
+            &format!("unix:{},server=on,wait=off", dir.join("qmp").display()),
+        ])
+        .args([
+            "-serial",
+            &format!("file:{}", dir.join("serial.log").display()),
+        ]);
+        if let Some(l) = &load {
+            cmd.args(["-loadvm", l]);
+        }
+        let _ = fs::remove_file(dir.join("qmp"));
+        let child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .context("could not start qemu-system-x86_64")?;
+        let mut vm = Vm {
+            distro: d,
+            dir: dir.clone(),
+            port,
+            child,
+            _lock: lock,
+            booted: load.clone().unwrap_or_else(|| "fresh".into()),
+        };
+        for _ in 0..100 {
+            if vm.child.try_wait()?.is_some() {
+                bail!(
+                    "qemu exited early; see {}",
+                    dir.join("serial.log").display()
+                );
+            }
+            if dir.join("qmp").exists() {
+                break;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        if !ready.exists() {
+            vm.wait_ssh(90)?;
+            vm.run_plain("cloud-init status --wait || test $? = 2")?;
+            vm.save_snapshot("clean")?;
+            fs::write(&ready, "")?;
+        }
+        Ok(vm)
+    }
+
+    fn download(d: &Distro, cache: &Path, image: &Path) -> Result<()> {
+        let sums = cache.join(format!("{}S", d.sum_tool.to_uppercase()));
+        let part = cache.join(format!("{}.part", d.image));
+        run_checked(
+            "curl",
+            &[
+                "-fsSL",
+                &format!("{}/{}S", d.url, d.sum_tool.to_uppercase()),
+                "-o",
+                &sums.to_string_lossy(),
+            ],
+        )?;
+        run_checked(
+            "curl",
+            &[
+                "-fsSL",
+                &format!("{}/{}", d.url, d.image),
+                "-o",
+                &part.to_string_lossy(),
+            ],
+        )?;
+        fs::rename(part, image)?;
+        Ok(())
+    }
+
+    fn first_time_setup(d: &Distro, dir: &Path, image: &Path) -> Result<()> {
+        let sums = fs::read_to_string(
+            image
+                .parent()
+                .unwrap()
+                .join(format!("{}S", d.sum_tool.to_uppercase())),
+        )?;
+        let hash = sums
+            .lines()
+            .find_map(|l| {
+                let mut p = l.split_whitespace();
+                let (h, f) = (p.next()?, p.next()?);
+                (f.trim_start_matches('*') == d.image).then(|| h.to_owned())
+            })
+            .context("image not listed in the checksum file")?;
+        let mut child = Command::new(d.sum_tool)
+            .arg("-c")
+            .arg("-")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        writeln!(child.stdin.take().unwrap(), "{hash}  {}", image.display())?;
+        ensure!(child.wait()?.success(), "image checksum mismatch");
+        if !dir.join("key").exists() {
+            run_checked(
+                "ssh-keygen",
+                &[
+                    "-q",
+                    "-t",
+                    "ed25519",
+                    "-N",
+                    "",
+                    "-f",
+                    &dir.join("key").to_string_lossy(),
+                ],
+            )?;
+        }
+        let key = fs::read_to_string(dir.join("key.pub"))?;
+        fs::write(
+            dir.join("user-data"),
+            format!(
+                "#cloud-config\nusers:\n  - name: twtest\n    shell: /bin/bash\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    ssh_authorized_keys: [{}]\nssh_pwauth: false\n",
+                key.trim()
+            ),
+        )?;
+        fs::write(
+            dir.join("meta-data"),
+            format!("instance-id: tw-quick-{}\n", d.name),
+        )?;
+        run_checked(
+            "cloud-localds",
+            &[
+                &dir.join("seed.iso").to_string_lossy(),
+                &dir.join("user-data").to_string_lossy(),
+                &dir.join("meta-data").to_string_lossy(),
+            ],
+        )?;
+        run_checked(
+            "qemu-img",
+            &[
+                "create",
+                "-f",
+                "qcow2",
+                "-F",
+                "qcow2",
+                "-b",
+                &image.to_string_lossy(),
+                &dir.join("disk.qcow2").to_string_lossy(),
+                "8G",
+            ],
+        )?;
+        let _ = fs::remove_file(dir.join("known_hosts"));
+        Ok(())
+    }
+
+    fn ssh_command(&self) -> Command {
+        let mut c = Command::new("ssh");
+        c.args(["-i", &self.dir.join("key").to_string_lossy()])
+            .args(["-p", &self.port.to_string()])
+            .args([
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=accept-new",
+            ])
+            .args([
+                "-o",
+                &format!(
+                    "UserKnownHostsFile={}",
+                    self.dir.join("known_hosts").display()
+                ),
+            ])
+            .args(["-o", "ConnectTimeout=10", "twtest@127.0.0.1"]);
+        c
+    }
+
+    pub fn ssh_ok(&self) -> bool {
+        self.ssh_command()
+            .arg("true")
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    pub fn wait_ssh(&self, tries: u32) -> Result<()> {
+        for _ in 0..tries {
+            if self.ssh_ok() {
+                return Ok(());
+            }
+            sleep(Duration::from_secs(1));
+        }
+        bail!("the guest did not accept SSH logins")
+    }
+
+    fn exec(&self, remote: &str, stdin: &[u8]) -> Result<Out> {
+        let mut child = self
+            .ssh_command()
+            .arg(remote)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().unwrap();
+        let data = stdin.to_vec();
+        let writer = std::thread::spawn(move || {
+            let _ = input.write_all(&data);
+        });
+        let out = child.wait_with_output()?;
+        let _ = writer.join();
+        Ok(Out {
+            status: out.status.code().unwrap_or(255),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+
+    /// Runs a script as the unprivileged guest user.
+    pub fn run_plain(&self, script: &str) -> Result<Out> {
+        self.exec("bash -s", script.as_bytes())
+    }
+
+    /// Runs a script as root in the guest (`set -uo pipefail` is on; `set -e` is not).
+    pub fn sudo(&self, script: &str) -> Result<Out> {
+        self.exec(
+            "sudo bash -s",
+            format!("set -uo pipefail\n{script}\n").as_bytes(),
+        )
+    }
+
+    /// Copies a host file into the guest (as root, so any path works).
+    pub fn push(&self, local: &Path, remote: &str, mode: &str) -> Result<()> {
+        let data =
+            fs::read(local).with_context(|| format!("could not read {}", local.display()))?;
+        let out = self.exec(
+            &format!("sudo install -D -m {mode} /dev/stdin '{remote}'"),
+            &data,
+        )?;
+        ensure!(out.ok(), "copy to {remote} failed: {}", out.text());
+        Ok(())
+    }
+
+    pub fn sync_time(&self) -> Result<()> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs();
+        ensure!(
+            self.sudo(&format!("date -s @{now} >/dev/null"))?.ok(),
+            "could not set the guest clock"
+        );
+        Ok(())
+    }
+
+    /// Asks the guest to reboot and waits until SSH works again (the QEMU process stays up).
+    pub fn reboot_and_wait(&self) -> Result<()> {
+        let _ = self.exec("sudo systemctl reboot", b"");
+        sleep(Duration::from_secs(25));
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(900) {
+            if self.ssh_ok() {
+                return Ok(());
+            }
+            sleep(Duration::from_secs(3));
+        }
+        bail!("the guest did not come back after the reboot")
+    }
+
+    pub fn save_snapshot(&self, tag: &str) -> Result<()> {
+        let mut sock = UnixStream::connect(self.dir.join("qmp"))?;
+        sock.set_read_timeout(Some(Duration::from_secs(120)))?;
+        let mut reader = BufReader::new(sock.try_clone()?);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let requests = [
+            serde_json::json!({"execute": "qmp_capabilities"}),
+            serde_json::json!({"execute": "human-monitor-command", "arguments": {"command-line": format!("savevm {tag}")}}),
+        ];
+        for request in requests {
+            writeln!(sock, "{request}")?;
+            loop {
+                line.clear();
+                reader.read_line(&mut line)?;
+                let reply: serde_json::Value = serde_json::from_str(&line)?;
+                if reply.get("event").is_some() {
+                    continue;
+                }
+                let ret = reply.get("return");
+                ensure!(
+                    ret == Some(&serde_json::json!({})) || ret == Some(&serde_json::json!("")),
+                    "QMP error: {reply}"
+                );
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Vm {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
