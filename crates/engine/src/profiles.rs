@@ -105,6 +105,65 @@ pub fn load(id: &str, directories: &[std::path::PathBuf]) -> anyhow::Result<Prof
     builtin(id)
 }
 
+/// Parses and fully validates profile text exactly as `tw plan` would, for `tw profile check`.
+pub fn check_text(raw: &str) -> anyhow::Result<Profile> {
+    anyhow::ensure!(raw.len() <= 256 * 1024, "Profile is too large");
+    parse_profile(raw)
+}
+
+/// Says what each rule and check does on this host, without changing anything.
+pub fn explain(p: &Profile, scan: &crate::HostScan) -> String {
+    let mut out = format!(
+        "Profile `{}` ({}), version {}{}\n",
+        p.id,
+        p.title,
+        p.version,
+        p.extends
+            .as_ref()
+            .map(|b| format!(", extends `{b}`"))
+            .unwrap_or_default()
+    );
+    out.push_str(&format!(
+        "{} rules, {} checks, {} sources\n\n",
+        p.rules.len(),
+        p.checks.len(),
+        p.sources.len()
+    ));
+    let state = |requires: &[String]| {
+        let unmet = scan.unmet_evidence(requires);
+        if unmet.is_empty() {
+            "can apply here".to_owned()
+        } else {
+            format!("inactive here: needs {}", unmet.join(", "))
+        }
+    };
+    for r in &p.rules {
+        out.push_str(&format!(
+            "  rule  {:<28} {} = {}  [{}]\n",
+            r.id,
+            r.key,
+            r.value,
+            state(&r.requires)
+        ));
+    }
+    for c in &p.checks {
+        out.push_str(&format!(
+            "  check {:<28} {} -> {}  [{}]\n",
+            c.id,
+            c.interface,
+            c.target,
+            state(&c.requires)
+        ));
+    }
+    if p.sources.is_empty() {
+        out.push_str("\nNote: the profile lists no sources. A setting without a source is hard to justify.\n");
+    }
+    if builtin(&p.id).is_ok() && p.extends.is_none() {
+        out.push_str("\nNote: this id is a built-in profile; a file in /etc/tunewright/profiles/ replaces it.\n");
+    }
+    out
+}
+
 fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
     let mut p: Profile = toml::from_str(raw)?;
     if let Some(base) = p.extends.clone() {
@@ -275,5 +334,29 @@ mod tests {
         let profile = load("custom", &[dir.path().to_owned()]).unwrap();
         assert_eq!(profile.id, "custom");
         assert!(load("../custom", &[dir.path().to_owned()]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    #[test]
+    fn check_accepts_builtins_and_rejects_unknown_keys_and_evidence() {
+        let raw = include_str!("../../../profiles/low-latency.toml");
+        assert!(check_text(raw).is_ok());
+        assert!(check_text("version = 2\nid = \"x\"\ntitle = \"X\"\nfoo = 1\n").is_err());
+        let bad = raw.replace("rules = [", "rules = [\n  { id = \"x.y\", key = \"vm.dirty_ratio\", value = \"5\", summary = \"s\", expected_effect = \"e\", risk = \"r\" },");
+        assert!(
+            check_text(&bad).is_err(),
+            "a key outside the allow-list is refused"
+        );
+    }
+
+    #[test]
+    fn explain_names_inactive_rules() {
+        let p = builtin("low-latency").unwrap();
+        let text = explain(&p, &crate::HostScan::default());
+        assert!(text.contains("rule") && text.contains("low-latency.swappiness"));
     }
 }

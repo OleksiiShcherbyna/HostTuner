@@ -22,6 +22,11 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Work with profile files.
+    Profile {
+        #[command(subcommand)]
+        action: ProfileAction,
+    },
     Audit,
     /// Read-only latency review: CPU isolation, interrupts, idle states, memory, network card, time.
     Latency {
@@ -182,6 +187,12 @@ enum KernelAction {
     Status,
 }
 #[derive(Subcommand)]
+enum ProfileAction {
+    /// Validate a profile file (or a built-in name) and show what it would do on this host.
+    Check { file_or_name: String },
+}
+
+#[derive(Subcommand)]
 enum FixAction {
     /// List the available fixes.
     List,
@@ -298,6 +309,22 @@ fn main() -> anyhow::Result<()> {
                 "{}",
                 lowlat::render(&l, &lowlat::findings(&l, wanted.as_deref()))
             );
+        }
+        Command::Profile {
+            action: ProfileAction::Check { file_or_name },
+        } => {
+            let path = std::path::Path::new(&file_or_name);
+            let profile = if path.is_file() {
+                profiles::check_text(&std::fs::read_to_string(path)?)
+                    .map_err(|e| anyhow::anyhow!("{} is not valid: {e:#}", path.display()))?
+            } else {
+                profiles::load(
+                    &file_or_name,
+                    &[std::path::PathBuf::from("/etc/tunewright/profiles")],
+                )?
+            };
+            print!("{}", profiles::explain(&profile, &scan_host()));
+            println!("\nThe profile is valid.");
         }
         Command::Audit => {
             let s = scan_host();

@@ -461,6 +461,107 @@ fn fix(vm: &Vm, log: &mut Log) -> Result<()> {
     }
     need_has(&last, "final-key-login-ok", "final key login")?;
     log.pass("manual rollback restores the original");
+
+    log.step(
+        "6 firewall: apply, keep access, confirm, undo; then the timer undoes an unconfirmed one",
+    );
+    let have = vm.sudo("test -x /usr/sbin/ufw || (apt-get install -y -q ufw >/dev/null 2>&1; test -x /usr/sbin/ufw)")?;
+    if !have.ok() {
+        log.line("SKIPPED: ufw is not installed in the guest and could not be installed");
+    } else {
+        need(
+            &vm.sudo("ufw --force reset >/dev/null; ufw disable >/dev/null; ufw status | grep -q inactive")?,
+            "start with ufw off",
+        )?;
+        need_has(
+            &vm.sudo("tw fix preview firewall-ufw")?,
+            "allow 22/tcp",
+            "preview lists SSH",
+        )?;
+        need_fail(
+            &vm.sudo("echo NO | tw fix apply firewall-ufw")?,
+            "apply without APPLY",
+        )?;
+        let out = vm.sudo("echo APPLY | tw fix apply firewall-ufw")?;
+        need(&out, "apply firewall")?;
+        let f = id_after(&out.stdout, "tw fix confirm ")?;
+        need(
+            &vm.sudo("ufw status | grep -q 'Status: active'")?,
+            "ufw is active",
+        )?;
+        need_has(
+            &vm.run_plain("echo ssh-through-firewall-ok")?,
+            "ssh-through-firewall-ok",
+            "a NEW ssh login works with the firewall on",
+        )?;
+        need(
+            &vm.sudo(&format!("echo 'ACCESS OK' | tw fix confirm {f}"))?,
+            "confirm firewall",
+        )?;
+        need(
+            &vm.sudo(&format!("tw fix rollback {f}"))?,
+            "rollback firewall",
+        )?;
+        need(
+            &vm.sudo("ufw status | grep -q inactive")?,
+            "ufw off after rollback",
+        )?;
+        need(
+            &vm.sudo("ufw show added | grep -q 'allow 22/tcp'; test $? -ne 0")?,
+            "added rules removed",
+        )?;
+        // Unconfirmed: the timer must switch it off by itself.
+        need(
+            &vm.sudo("echo APPLY | tw fix apply firewall-ufw")?,
+            "apply firewall again",
+        )?;
+        let start = Instant::now();
+        while vm.sudo("ufw status | grep -q 'Status: active'")?.ok()
+            && start.elapsed() < Duration::from_secs(480)
+        {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        need(
+            &vm.sudo("ufw status | grep -q inactive")?,
+            "the timer switched ufw off",
+        )?;
+        need_has(
+            &vm.run_plain("echo ssh-after-timer-ok")?,
+            "ssh-after-timer-ok",
+            "ssh after the timer",
+        )?;
+        log.pass("firewall fix: access kept, confirm, rollback and timer undo");
+    }
+
+    log.step("7 automatic security updates fix");
+    let have = vm.sudo("test -x /usr/bin/unattended-upgrade || (apt-get install -y -q unattended-upgrades >/dev/null 2>&1; test -x /usr/bin/unattended-upgrade)")?;
+    if !have.ok() {
+        log.line(
+            "SKIPPED: unattended-upgrades is not installed in the guest and could not be installed",
+        );
+    } else {
+        need(&vm.sudo("rm -f /etc/apt/apt.conf.d/20auto-upgrades; printf 'APT::Periodic::Unattended-Upgrade \"0\";\n' >/etc/apt/apt.conf.d/20auto-upgrades")?, "start with updates off")?;
+        let out = vm.sudo("echo APPLY | tw fix apply auto-updates-on")?;
+        need(&out, "apply auto-updates")?;
+        let u = id_after(&out.stdout, "tw fix rollback ")?;
+        need(
+            &vm.sudo("apt-config dump | grep -q 'APT::Periodic::Unattended-Upgrade \"1\"'")?,
+            "apt really uses the new value",
+        )?;
+        need(
+            &vm.sudo(&format!("tw fix rollback {u}"))?,
+            "rollback auto-updates",
+        )?;
+        need(
+            &vm.sudo("test ! -e /etc/apt/apt.conf.d/52tunewright-auto-upgrades")?,
+            "file removed",
+        )?;
+        need(
+            &vm.sudo("rm -f /etc/apt/apt.conf.d/20auto-upgrades")?,
+            "cleanup",
+        )?;
+        log.pass("automatic updates fix applies and rolls back");
+    }
     Ok(())
 }
 
