@@ -283,9 +283,14 @@ fn fix(vm: &Vm, log: &mut Log) -> Result<()> {
         &vm.sudo("rm -rf /var/lib/tunewright /etc/ssh/sshd_config.d/00-tunewright-* /etc/ssh/sshd_config.d/00-aaa.conf; printf 'PermitRootLogin yes\\nPasswordAuthentication yes\\nKbdInteractiveAuthentication yes\\n' >/etc/ssh/sshd_config.d/10-test.conf; systemctl reload ssh 2>/dev/null || systemctl reload sshd")?,
         "prepare",
     )?;
+    let (root_now, pass_now) = (
+        sshd(vm, "permitrootlogin")?,
+        sshd(vm, "passwordauthentication")?,
+    );
     ensure!(
-        sshd(vm, "permitrootlogin")? == "yes" && sshd(vm, "passwordauthentication")? == "yes",
-        "weak settings not active"
+        root_now == "yes" && pass_now == "yes",
+        "weak settings not active: permitrootlogin={root_now:?} passwordauthentication={pass_now:?}; drop-ins: {}",
+        vm.sudo("ls -l /etc/ssh/sshd_config.d/; grep -rn 'Permit\\|PasswordAuth' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/ 2>&1 | head -20")?.text()
     );
     let audit = vm.sudo("tw audit")?;
     need_has(
@@ -445,11 +450,16 @@ fn fix(vm: &Vm, log: &mut Log) -> Result<()> {
         "manual rollback did not restore"
     );
     need(&vm.sudo(&format!("test ! -e {pw_file}; rm -f /etc/ssh/sshd_config.d/10-test.conf; systemctl reload ssh 2>/dev/null || systemctl reload sshd"))?, "cleanup")?;
-    need_has(
-        &vm.run_plain("echo final-key-login-ok")?,
-        "final-key-login-ok",
-        "final key login",
-    )?;
+    // sshd was just reloaded; the first connection can be reset while it settles.
+    let mut last = vm.run_plain("echo final-key-login-ok")?;
+    for _ in 0..5 {
+        if last.text().contains("final-key-login-ok") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        last = vm.run_plain("echo final-key-login-ok")?;
+    }
+    need_has(&last, "final-key-login-ok", "final key login")?;
     log.pass("manual rollback restores the original");
     Ok(())
 }

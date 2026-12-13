@@ -368,7 +368,29 @@ impl Vm {
         bail!("the guest did not accept SSH logins")
     }
 
+    /// Retries only when SSH itself could not connect (the script never started).
     fn exec(&self, remote: &str, stdin: &[u8]) -> Result<Out> {
+        let mut out = self.exec_once(remote, stdin)?;
+        for _ in 0..8 {
+            let refused = out.status == 255
+                && [
+                    "kex_exchange_identification",
+                    "Connection reset",
+                    "Connection refused",
+                    "Connection timed out",
+                ]
+                .iter()
+                .any(|m| out.stderr.contains(m));
+            if !refused {
+                break;
+            }
+            sleep(Duration::from_secs(3));
+            out = self.exec_once(remote, stdin)?;
+        }
+        Ok(out)
+    }
+
+    fn exec_once(&self, remote: &str, stdin: &[u8]) -> Result<Out> {
         let mut child = self
             .ssh_command()
             .arg(remote)
