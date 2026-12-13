@@ -60,6 +60,11 @@ pub struct Latency {
     pub time_services: Vec<String>,
     pub chrony: Option<String>,
     pub irqbalance_active: bool,
+    /// Soft limit of open files for this process, as a default hint for services.
+    pub nofile_soft: Option<u64>,
+    /// Real file systems mounted without `noatime`/`relatime` (strict access times).
+    pub strict_atime_mounts: Vec<String>,
+    pub tcp_congestion: Option<String>,
     pub nics: Vec<Nic>,
 }
 
@@ -242,6 +247,21 @@ pub fn gather(root: &Path, virtualized: bool, run: Runner) -> Latency {
     }
     l.irqbalance_active =
         run("/usr/bin/systemctl", &["is-active", "irqbalance"]).is_some_and(|s| s == "active");
+    l.nofile_soft = read(proc_.join("self/limits")).and_then(|t| {
+        t.lines()
+            .find(|l| l.starts_with("Max open files"))
+            .and_then(|l| l.split_whitespace().nth(3).and_then(|v| v.parse().ok()))
+    });
+    for line in read(proc_.join("mounts")).unwrap_or_default().lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() >= 4
+            && matches!(f[2], "ext4" | "xfs" | "btrfs" | "f2fs")
+            && !f[3].split(',').any(|o| o == "noatime" || o == "relatime")
+        {
+            l.strict_atime_mounts.push(f[1].to_owned());
+        }
+    }
+    l.tcp_congestion = read(proc_.join("sys/net/ipv4/tcp_congestion_control"));
     // Network cards and their interrupts.
     let names = interrupt_names(&proc_);
     let mut ifs: Vec<String> = fs::read_dir(sys.join("class/net"))
@@ -571,6 +591,39 @@ pub fn findings(l: &Latency, isolate: Option<&[usize]>) -> Vec<Finding> {
             "nmi_watchdog=0 on the command line, if you accept that.",
         );
     }
+    // Limits, mounts, TCP.
+    if let Some(n) = l.nofile_soft.filter(|n| *n < 65536) {
+        add(
+            "Limits",
+            Level::Info,
+            format!(
+                "The open-file limit of this shell is {n}. A busy server (many connections, a node's database) can hit it; the limit that matters is the one of the service itself."
+            ),
+            "Set LimitNOFILE= in the service's systemd unit (systemctl edit NAME), then restart that service yourself. Tunewright does not restart services.",
+        );
+    }
+    if !l.strict_atime_mounts.is_empty() {
+        add(
+            "Disk",
+            Level::Info,
+            format!(
+                "Access times are written on every read on: {}. noatime avoids those writes.",
+                l.strict_atime_mounts.join(", ")
+            ),
+            "Add noatime to the mount options in /etc/fstab and remount; check that no program needs access times first (a few mail and backup tools do).",
+        );
+    }
+    if let Some(cc) = &l.tcp_congestion
+        && cc != "bbr"
+        && cc != "cubic"
+    {
+        add(
+            "Network",
+            Level::Info,
+            format!("TCP congestion control is {cc}, which is not the usual default (cubic)."),
+            "",
+        );
+    }
     // Time.
     match l.clocksource.as_deref() {
         Some("tsc") | None => {}
@@ -778,6 +831,16 @@ mod tests {
     fn host() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
         let r = d.path();
+        put(
+            r,
+            "proc/self/limits",
+            "Max open files            1024                 524288               files     \n",
+        );
+        put(
+            r,
+            "proc/mounts",
+            "/dev/sda1 / ext4 rw 0 0\n/dev/sdb1 /data xfs rw,relatime 0 0\ntmpfs /run tmpfs rw 0 0\n",
+        );
         for c in 0..8 {
             let sib = format!("{},{}", c % 4, c % 4 + 4);
             put(
@@ -871,6 +934,11 @@ mod tests {
         assert!(text.contains("Transparent Huge Pages") && text.contains("KSM"));
         assert!(text.contains("irqbalance") && text.contains("adaptive interrupt coalescing"));
         assert!(text.contains("clock source is hpet"));
+        assert!(
+            text.contains("open-file limit of this shell is 1024"),
+            "{text}"
+        );
+        assert!(text.contains("on: /.") && !text.contains("/data"), "{text}");
     }
 
     #[test]
