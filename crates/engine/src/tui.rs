@@ -88,7 +88,7 @@ pub fn run() -> anyhow::Result<()> {
             1
         };
         terminal.draw(|frame| {
-            use crate::tui_theme::{ACCENT, DIM, GOOD, WARN, alert, header, highlight, hints, panel, purpose_info};
+            use crate::tui_theme::{ACCENT, DIM, GOOD, WARN, alert, header, highlight, hints, panel, purpose_icon, purpose_info};
             use ratatui::text::{Line, Span};
             let areas = Layout::default().direction(Direction::Vertical)
                 .constraints([Constraint::Length(4), Constraint::Min(5), Constraint::Length(1)])
@@ -178,10 +178,8 @@ pub fn run() -> anyhow::Result<()> {
             } else {
                 let panes = Layout::default().direction(Direction::Horizontal)
                     .constraints([Constraint::Percentage(38), Constraint::Percentage(62)]).split(areas[1]);
-                let items: Vec<_> = PURPOSES.iter().enumerate().map(|(i, (title, id))| {
-                    let icon = match *id { "web" => "◆", "database" => "■", "blockchain" => "◇", "low-latency" => "▲", "files" => "●", _ => "○" };
-                    let mark = if i == selected && tick % 8 < 4 { icon } else if i == selected { "◈" } else { icon };
-                    ListItem::new(Line::from(vec![Span::styled(format!("{mark}  "), Style::default().fg(ACCENT)), Span::raw(*title)]))
+                let items: Vec<_> = PURPOSES.iter().map(|(title, id)| {
+                    ListItem::new(Line::from(vec![Span::raw(format!("{} ", crate::tui_theme::purpose_icon(id))), Span::raw(*title)]))
                 }).collect();
                 let list = List::new(items)
                     .highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))
@@ -191,7 +189,7 @@ pub fn run() -> anyhow::Result<()> {
                 let (id_title, id) = PURPOSES[selected];
                 let (about, changes) = purpose_info(id);
                 let mut info = vec![
-                    Line::from(Span::styled(id_title, Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
+                    Line::from(Span::styled(format!("{} {id_title}", purpose_icon(id)), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
                     Line::from(about),
                     Line::from(""),
                     Line::from(Span::styled("What Tunewright looks at", Style::default().add_modifier(Modifier::BOLD))),

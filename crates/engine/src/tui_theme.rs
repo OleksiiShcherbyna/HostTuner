@@ -35,73 +35,113 @@ pub fn alert(title: &str, color: Color) -> Block<'static> {
         ))
 }
 
-/// Two lines: "Step N of 9 · name" with a progress bar, and the colored stepper.
+/// Emoji icons with a default emoji presentation (two cells wide everywhere).
+pub const STEP_ICONS: [&str; 9] = ["🔍", "🎯", "📏", "📋", "✅", "🔧", "🔐", "📊", "🔁"];
+
+pub fn purpose_icon(id: &str) -> &'static str {
+    match id {
+        "web" => "🌐",
+        "database" => "💾",
+        "blockchain" => "🔗",
+        "low-latency" => "⚡",
+        "files" => "📁",
+        _ => "🔍",
+    }
+}
+
+fn lerp(a: u8, b: u8, t: f64) -> u8 {
+    (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round() as u8
+}
+
+/// Smooth progress bar: eighth-block precision, a cyan-to-green gradient and a moving glint
+/// on the leading edge. `fraction` is 0.0..=1.0.
+pub fn smooth_bar(fraction: f64, width: usize, tick: usize) -> Vec<Span<'static>> {
+    const EIGHTHS: [&str; 8] = ["█", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
+    let exact = fraction.clamp(0.0, 1.0) * width as f64;
+    let full = exact.floor() as usize;
+    let part = ((exact - full as f64) * 8.0).round() as usize % 8;
+    let glint = (tick / 2) % (full + 6).max(1);
+    let mut spans = Vec::with_capacity(width);
+    for i in 0..width {
+        let t = if width > 1 {
+            i as f64 / (width - 1) as f64
+        } else {
+            0.0
+        };
+        let base = Color::Rgb(lerp(0, 40, t), lerp(190, 235, t), lerp(255, 120, t));
+        let (text, style) = if i < full {
+            let bright = i.abs_diff(glint) <= 1;
+            let c = if bright {
+                Color::Rgb(210, 255, 245)
+            } else {
+                base
+            };
+            ("█", Style::default().fg(c))
+        } else if i == full && part > 0 {
+            (
+                EIGHTHS[part],
+                Style::default().fg(base).bg(Color::Rgb(45, 50, 58)),
+            )
+        } else {
+            ("█", Style::default().fg(Color::Rgb(45, 50, 58)))
+        };
+        spans.push(Span::styled(text, style));
+    }
+    spans
+}
+
+/// Two lines: a gauge with the step name, and the stepper with icons.
 pub fn header(step: usize, width: u16, tick: usize) -> Vec<Line<'static>> {
     let total = STEPS.len();
     let pulse = tick % 8 < 4;
-    let mut stepper = Vec::new();
-    for (i, name) in STEPS.iter().enumerate() {
-        let (mark, style) = match i.cmp(&step) {
-            std::cmp::Ordering::Less => ("✓", Style::default().fg(GOOD)),
-            std::cmp::Ordering::Equal => (
-                if pulse { "●" } else { "◉" },
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            ),
-            std::cmp::Ordering::Greater => ("○", Style::default().fg(DIM)),
-        };
-        if i > 0 {
-            stepper.push(Span::styled(" › ", Style::default().fg(DIM)));
-        }
-        stepper.push(Span::styled(format!("{mark} {name}"), style));
-    }
-    let full: usize = STEPS.iter().map(|n| n.chars().count() + 5).sum();
-    if full > usize::from(width).saturating_sub(2) {
-        // Narrow terminal: dots for all steps, names only for the previous, current and next.
-        stepper.clear();
-        for (i, name) in STEPS.iter().enumerate() {
-            let near = i + 1 >= step && i <= step + 1;
-            let (mark, style) = match i.cmp(&step) {
-                std::cmp::Ordering::Less => ("✓", Style::default().fg(GOOD)),
-                std::cmp::Ordering::Equal => (
-                    "●",
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-                ),
-                std::cmp::Ordering::Greater => ("○", Style::default().fg(DIM)),
-            };
-            let text = if near {
-                format!("{mark} {name}")
-            } else {
-                mark.to_owned()
-            };
-            if i > 0 {
-                stepper.push(Span::styled(" ", Style::default().fg(DIM)));
-            }
-            stepper.push(Span::styled(text, style));
-        }
-    }
-    let mut gauge = vec![Span::styled(
-        format!("Step {} of {total}  ", step + 1),
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-    )];
-    for i in 0..total {
-        let (glyph, style) = match i.cmp(&step) {
-            std::cmp::Ordering::Less => ("▰", Style::default().fg(GOOD)),
-            std::cmp::Ordering::Equal => (
-                if pulse { "▰" } else { "▱" },
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            ),
-            std::cmp::Ordering::Greater => ("▱", Style::default().fg(DIM)),
-        };
-        gauge.push(Span::styled(glyph, style));
-    }
+    let bar_w = (width as usize).saturating_sub(58).clamp(12, 40);
+    // Finished steps count fully; the current step counts as half done.
+    let fraction = (step as f64 + 0.5) / total as f64;
+    let mut gauge = vec![
+        Span::styled(
+            format!(" {} ", STEP_ICONS[step]),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("Step {} of {total}  ", step + 1),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+    ];
+    gauge.extend(smooth_bar(fraction, bar_w, tick));
     gauge.push(Span::styled(
-        format!("  {}%  ", step * 100 / total),
+        format!("  {:>3}%  ", (fraction * 100.0).round() as usize),
         Style::default().fg(GOOD).add_modifier(Modifier::BOLD),
     ));
     gauge.push(Span::styled(
         STEPS[step],
         Style::default().add_modifier(Modifier::BOLD),
     ));
+    let full: usize = STEPS.iter().map(|n| n.chars().count() + 7).sum();
+    let compact = full > usize::from(width).saturating_sub(4);
+    let mut stepper = vec![Span::raw(" ")];
+    for (i, name) in STEPS.iter().enumerate() {
+        if i > 0 {
+            stepper.push(Span::styled(" › ", Style::default().fg(DIM)));
+        }
+        let icon = STEP_ICONS[i];
+        let (lead, style) = match i.cmp(&step) {
+            std::cmp::Ordering::Less => ("✔ ", Style::default().fg(GOOD)),
+            std::cmp::Ordering::Equal => (
+                "",
+                Style::default()
+                    .fg(if pulse { ACCENT } else { Color::White })
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            ),
+            std::cmp::Ordering::Greater => ("", Style::default().fg(DIM)),
+        };
+        let show_name = !compact || i == step;
+        let text = if show_name {
+            format!("{lead}{icon} {name}")
+        } else {
+            format!("{lead}{icon}")
+        };
+        stepper.push(Span::styled(text, style));
+    }
     vec![Line::from(gauge), Line::from(stepper)]
 }
 
@@ -231,5 +271,57 @@ pub fn purpose_info(id: &str) -> (&'static str, &'static [&'static str]) {
                 "Nothing is applied in this mode",
             ],
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(spans: &[Span]) -> String {
+        spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn smooth_bar_fills_proportionally_with_partial_cells() {
+        assert_eq!(
+            text(&smooth_bar(0.0, 10, 0))
+                .chars()
+                .filter(|c| *c == '█')
+                .count(),
+            10,
+            "track is drawn"
+        );
+        let half = smooth_bar(0.5, 10, 0);
+        assert_eq!(half.len(), 10);
+        let bright = |s: &Span| s.style.fg != Some(Color::Rgb(45, 50, 58));
+        assert_eq!(half.iter().filter(|s| bright(s)).count(), 5);
+        let part = smooth_bar(0.55, 10, 0);
+        assert!(
+            text(&part).contains('▌') || text(&part).contains('▍'),
+            "a partial cell: {}",
+            text(&part)
+        );
+    }
+
+    #[test]
+    fn header_shows_percent_icon_and_stays_compact_on_narrow_terminals() {
+        let wide = header(3, 220, 0);
+        assert!(
+            wide[0]
+                .spans
+                .iter()
+                .any(|s| s.content.contains("Step 4 of 9"))
+        );
+        assert!(wide[0].spans.iter().any(|s| s.content.contains('%')));
+        let wide_text: String = wide[1].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(wide_text.contains("Measure before") && wide_text.contains("Keep or roll back"));
+        let narrow: String = header(3, 80, 0)[1]
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(narrow.contains("Plan") && !narrow.contains("Keep or roll back"));
+        assert_eq!(STEP_ICONS.len(), STEPS.len());
     }
 }
