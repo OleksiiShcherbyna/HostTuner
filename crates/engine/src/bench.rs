@@ -252,19 +252,30 @@ fn run_bounded(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    // Drain both pipes while the benchmark runs. Either pipe can block the child.
+    fn drain(
+        mut pipe: impl std::io::Read + Send + 'static,
+    ) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            pipe.read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })
+    }
     let deadline = Instant::now() + Duration::from_secs(limit_secs);
+    let stdout = drain(child.stdout.take().expect("piped stdout"));
+    let stderr = drain(child.stderr.take().expect("piped stderr"));
     loop {
-        if let Some(status) = child.try_wait()? {
-            let mut stdout = Vec::new();
-            let mut stderr = Vec::new();
-            if let Some(mut pipe) = child.stdout.take() {
-                use std::io::Read;
-                pipe.read_to_end(&mut stdout)?;
-            }
-            if let Some(mut pipe) = child.stderr.take() {
-                use std::io::Read;
-                pipe.read_to_end(&mut stderr)?;
-            }
+        if let Some(status) = child
+            .try_wait()?
+            .filter(|_| stdout.is_finished() && stderr.is_finished())
+        {
+            let stdout = stdout
+                .join()
+                .map_err(|_| std::io::Error::other("stdout reader failed"))??;
+            let stderr = stderr
+                .join()
+                .map_err(|_| std::io::Error::other("stderr reader failed"))??;
             return Ok((
                 status,
                 std::process::Output {
@@ -461,7 +472,11 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
     } else {
         "не подтверждено"
     };
-    let network = compare_network(&before.network, &after.network);
+    let network = if failed_tools.is_empty() {
+        compare_network(&before.network, &after.network)
+    } else {
+        "не подтверждено"
+    };
     let mut output = String::new();
     if !failed_tools.is_empty() {
         output.push_str("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН: один или несколько замеров после применения завершились ошибкой. Не считайте изменение успешным. Проверьте причину; для возврата выполните `sudo tw rollback latest`.\n");
@@ -652,6 +667,28 @@ mod tests {
     }
 
     #[test]
+    fn bounded_command_handles_output_larger_than_pipe_capacity() {
+        let (_, output) = run_bounded(
+            Path::new("/bin/sh"),
+            &[
+                "-c",
+                "head -c 2097152 /dev/zero && head -c 2097152 /dev/zero >&2",
+            ],
+            2,
+        )
+        .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), 2097152);
+        assert_eq!(output.stderr.len(), 2097152);
+    }
+
+    #[test]
+    fn bounded_command_still_times_out() {
+        let error = run_bounded(Path::new("/bin/sleep"), &["5"], 1).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    #[test]
     fn failed_post_apply_iperf_is_unconfirmed_and_offers_rollback() {
         let before = sample(100);
         let mut after = sample(110);
@@ -663,6 +700,8 @@ mod tests {
         assert!(report.contains("РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН"));
         assert!(report.contains("sudo tw rollback latest"));
         assert!(report.contains("iperf3"));
+        assert!(report.contains("CPU-тест: не подтверждено"));
+        assert!(report.contains("Эффект на TCP backlog: не подтверждено"));
     }
 
     #[test]
