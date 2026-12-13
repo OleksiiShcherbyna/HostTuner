@@ -38,6 +38,17 @@ enum Command {
         #[arg(long)]
         wrk_url: Option<String>,
     },
+    /// Полный путь: проверка, замер, план, согласие, применение, замер после, итог.
+    Run {
+        #[arg(long)]
+        profile: String,
+        /// Адрес разрешённого сервера iperf3.
+        #[arg(long)]
+        iperf_peer: Option<String>,
+        /// Только встроенный тест CPU.
+        #[arg(long)]
+        cpu_only: bool,
+    },
     Report {
         #[arg(long, value_enum, default_value = "text")]
         format: Format,
@@ -164,6 +175,28 @@ fn main() -> anyhow::Result<()> {
                 "{}",
                 tw_engine::bench::run_approved(std::path::Path::new("/"), &options, after)?
             );
+        }
+        Command::Run {
+            profile,
+            iperf_peer,
+            cpu_only,
+        } => {
+            let options = tw_engine::bench::Options {
+                iperf_peer,
+                cpu_only,
+                ..Default::default()
+            };
+            let settings = tw_engine::wizard::Settings {
+                root: "/".into(),
+                options,
+                require_root: true,
+            };
+            tw_engine::wizard::run(
+                &profile,
+                &settings,
+                &mut std::io::stdin().lock(),
+                &mut std::io::stdout(),
+            )?;
         }
         Command::Report { format } => {
             let root = std::path::Path::new("/");

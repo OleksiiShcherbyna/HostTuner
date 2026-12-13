@@ -10,6 +10,7 @@ pub mod rollback;
 pub mod scan;
 pub mod tui;
 pub mod tune;
+pub mod wizard;
 
 pub use profiles::{Profile, Rule};
 pub use scan::{HostScan, scan_host};

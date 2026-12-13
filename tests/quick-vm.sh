@@ -106,6 +106,10 @@ if [[ ${2:-} == profiles ]]; then
   source tests/profile-vm.sh
   exit 0
 fi
+if [[ ${2:-} == run ]]; then
+  source tests/run-vm.sh
+  exit 0
+fi
 # Use one SSH connection for both the new executable and the smoke test.
 guest_test=$(cat <<'GUEST'
 set -eo pipefail

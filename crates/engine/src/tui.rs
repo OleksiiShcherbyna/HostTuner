@@ -1,4 +1,4 @@
-use crate::{build_plan, profiles, report, scan_host};
+use crate::{build_plan, report, scan_host};
 use crossterm::{
     event::{self, Event, KeyCode},
     execute,
@@ -16,14 +16,7 @@ use std::{
     path::Path,
 };
 
-const PURPOSES: [(&str, &str); 6] = [
-    ("Веб-сайт", "web"),
-    ("База данных", "database"),
-    ("Блокчейн-нода", "blockchain"),
-    ("Малая задержка", "low-latency"),
-    ("Файловое хранилище", "files"),
-    ("Не знаю", "common"),
-];
+use crate::wizard::{PURPOSES, glossary_for, progress};
 
 struct TerminalGuard;
 impl TerminalGuard {
@@ -53,18 +46,42 @@ pub fn run() -> anyhow::Result<()> {
     let mut confirm_apply = false;
     let mut confirm_reboot = false;
     let mut confirm_measure = false;
+    let mut pending_measure: Option<bool> = None;
+    let mut measured_after = false;
+    let mut finished = false;
     let options = crate::bench::Options::default();
     let warning = options.warning()?;
     let mut scroll = 0u16;
     loop {
+        let step_now = if pending_measure.is_some() {
+            if applied_id.is_some() { 7 } else { 2 }
+        } else if finished {
+            8
+        } else if confirm_apply || confirm_reboot {
+            4
+        } else if confirm_measure {
+            if applied_id.is_some() { 7 } else { 2 }
+        } else if needs_ssh_confirm {
+            6
+        } else if measured_after {
+            8
+        } else if applied_id.is_some() {
+            7
+        } else if result.is_some() {
+            3
+        } else {
+            1
+        };
         terminal.draw(|frame| {
             let areas = Layout::default().direction(Direction::Vertical)
                 .constraints([Constraint::Length(3), Constraint::Min(5), Constraint::Length(3)])
                 .split(frame.area());
-            frame.render_widget(Paragraph::new("Tunewright · мастер настройки сервера")
+            frame.render_widget(Paragraph::new(progress(step_now).replace('\n', "  ·  "))
                 .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
-                .block(Block::default().borders(Borders::ALL).title("Шаги: задача → проверка → замер → подтверждение → откат")), areas[0]);
-            if confirm_measure {
+                .block(Block::default().borders(Borders::ALL).title("Tunewright · мастер настройки сервера")), areas[0]);
+            if pending_measure.is_some() {
+                frame.render_widget(Paragraph::new("Идёт замер. Сервер сейчас нагружен, программа ждёт и почти ничего не делает. Не нажимайте клавиши.").wrap(Wrap{trim:true}).block(Block::default().borders(Borders::ALL).title("Замер")), areas[1]);
+            } else if confirm_measure {
                 frame.render_widget(Paragraph::new(format!("{warning}\nНажмите M для запуска или любую другую клавишу для отмены.")).wrap(Wrap{trim:true}),areas[1]);
             } else if confirm_reboot {
                 frame.render_widget(Paragraph::new("План требует ручной перезагрузки. Программа сама сервер не перезагрузит. Нажмите R для отдельного согласия или любую другую клавишу для отмены.").wrap(Wrap{trim:true}), areas[1]);
@@ -77,7 +94,7 @@ pub fn run() -> anyhow::Result<()> {
                     .scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title("Проверка и план")), areas[1]);
                 let hint = if applied_id.is_some() {
                     if needs_ssh_confirm { "m замер после · c подтвердить SSH · r откатить · p другая задача · ↑/↓ прокрутка · q выход" }
-                    else { "m замер после · r откатить · p другая задача · ↑/↓ прокрутка · q выход" }
+                    else { "m замер после · k оставить · r откатить · p другая задача · ↑/↓ прокрутка · q выход" }
                 } else {
                     "m базовый замер · a посмотреть подтверждение · p назад · ↑/↓ прокрутка · q выход"
                 };
@@ -91,20 +108,30 @@ pub fn run() -> anyhow::Result<()> {
                 frame.render_widget(Paragraph::new("↑/↓ выбор · Enter проверить сервер · q выход"), areas[2]);
             }
         })?;
+        if let Some(after) = pending_measure.take() {
+            result = Some(
+                match ensure_root()
+                    .and_then(|_| crate::bench::run_approved(Path::new("/"), &options, after))
+                {
+                    Ok(text) => {
+                        if after {
+                            measured_after = true;
+                        }
+                        format!(
+                            "{text}\nНажмите r, чтобы откатить, или k, чтобы оставить изменения."
+                        )
+                    }
+                    Err(error) => format!("Замер не выполнен: {error:#}"),
+                },
+            );
+            scroll = 0;
+            continue;
+        }
         if let Event::Key(key) = event::read()? {
             if confirm_measure {
                 confirm_measure = false;
                 if key.code == KeyCode::Char('M') {
-                    let after = applied_id.is_some();
-                    result = Some(
-                        match ensure_root().and_then(|_| {
-                            crate::bench::run_approved(Path::new("/"), &options, after)
-                        }) {
-                            Ok(text) => text,
-                            Err(error) => format!("Замер не выполнен: {error:#}"),
-                        },
-                    );
-                    scroll = 0;
+                    pending_measure = Some(applied_id.is_some());
                 }
                 continue;
             }
@@ -180,6 +207,8 @@ pub fn run() -> anyhow::Result<()> {
                     plan_preview.clear();
                     applied_id = None;
                     needs_ssh_confirm = false;
+                    measured_after = false;
+                    finished = false;
                     scroll = 0;
                 }
                 KeyCode::Enter if result.is_none() => {
@@ -233,6 +262,15 @@ pub fn run() -> anyhow::Result<()> {
                         }
                     }
                 }
+                KeyCode::Char('k') if applied_id.is_some() && !needs_ssh_confirm => {
+                    if let Some(id) = applied_id.as_deref() {
+                        finished = true;
+                        result = Some(format!(
+                            "Изменения оставлены. Откат в любой момент: sudo tw rollback {id}"
+                        ));
+                        scroll = 0;
+                    }
+                }
                 KeyCode::Char('r') if applied_id.is_some() => {
                     if let Some(id) = applied_id.as_deref() {
                         match crate::apply::rollback(Path::new("/"), id) {
@@ -242,6 +280,7 @@ pub fn run() -> anyhow::Result<()> {
                                 ));
                                 applied_id = None;
                                 needs_ssh_confirm = false;
+                                finished = true;
                             }
                             Err(error) => result = Some(format!("Откат не выполнен: {error:#}")),
                         }
@@ -255,17 +294,15 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 fn wizard_profile(id: &str) -> anyhow::Result<crate::Profile> {
-    if id == "common" {
-        return profiles::builtin(id);
-    }
-    profiles::load(id, &["/etc/tunewright/profiles".into()])
+    crate::wizard::load_profile(id)
 }
 
 fn current_plan(id: &str) -> anyhow::Result<(Vec<crate::Recommendation>, String)> {
     let host = scan_host();
     let profile = wizard_profile(id)?;
     let plan = build_plan(&profile, &host);
-    let preview = report::render_profile(&profile, &host, &plan);
+    let mut preview = report::render_profile(&profile, &host, &plan);
+    preview.push_str(&glossary_for(&preview));
     Ok((plan, preview))
 }
 
