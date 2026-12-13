@@ -51,6 +51,7 @@ pub fn run() -> anyhow::Result<()> {
     let mut applied_id: Option<String> = None;
     let mut needs_ssh_confirm = false;
     let mut confirm_apply = false;
+    let mut confirm_reboot = false;
     let mut scroll = 0u16;
     loop {
         terminal.draw(|frame| {
@@ -60,10 +61,12 @@ pub fn run() -> anyhow::Result<()> {
             frame.render_widget(Paragraph::new("Tunewright · мастер настройки сервера")
                 .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
                 .block(Block::default().borders(Borders::ALL).title("Шаги: задача → проверка → замер → подтверждение → откат")), areas[0]);
-            if confirm_apply {
-                frame.render_widget(Paragraph::new(format!("{}\n\nИзменения обратимы командой `tw rollback ID`. Сетевые изменения получат таймер автоотката.\nЧтобы продолжить, нажмите !. Любая другая клавиша отменит применение.", plan_preview))
-                    .wrap(Wrap { trim: true }).block(Block::default().borders(Borders::ALL).title("Подтвердите применение")), areas[1]);
-                frame.render_widget(Paragraph::new("! применить · Esc отменить"), areas[2]);
+            if confirm_reboot {
+                frame.render_widget(Paragraph::new("План требует ручной перезагрузки. Программа сама сервер не перезагрузит. Нажмите R для отдельного согласия или любую другую клавишу для отмены.").wrap(Wrap{trim:true}), areas[1]);
+            } else if confirm_apply {
+                frame.render_widget(Paragraph::new(format!("{}\n\nИзменения обратимы командой `tw rollback ID`. Сетевые изменения получат таймер автоотката.\nЧтобы продолжить, нажмите !. Esc отменяет применение.", plan_preview))
+                    .wrap(Wrap { trim: true }).scroll((scroll,0)).block(Block::default().borders(Borders::ALL).title("Подтвердите применение")), areas[1]);
+                frame.render_widget(Paragraph::new("↑/↓ прокрутка · ! применить · Esc отменить"), areas[2]);
             } else if let Some(text) = &result {
                 frame.render_widget(Paragraph::new(text.as_str()).wrap(Wrap { trim: false })
                     .scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title("Проверка и план")), areas[1]);
@@ -84,13 +87,31 @@ pub fn run() -> anyhow::Result<()> {
             }
         })?;
         if let Event::Key(key) = event::read()? {
-            if confirm_apply {
+            if confirm_apply || confirm_reboot {
+                if confirm_apply && matches!(key.code, KeyCode::Up | KeyCode::Down) {
+                    scroll = if key.code == KeyCode::Up {
+                        scroll.saturating_sub(1)
+                    } else {
+                        scroll.saturating_add(1)
+                    };
+                    continue;
+                }
+                scroll = 0;
+                let reboot = confirm_reboot;
                 confirm_apply = false;
-                if key.code == KeyCode::Char('!') {
+                confirm_reboot = false;
+                if !reboot
+                    && key.code == KeyCode::Char('!')
+                    && planned.iter().any(|r| r.reboot_required)
+                {
+                    confirm_reboot = true;
+                    continue;
+                }
+                if key.code == KeyCode::Char(if reboot { 'R' } else { '!' }) {
                     let Some(id) = profile_id.as_deref() else {
                         continue;
                     };
-                    match apply_profile(id, &planned) {
+                    match apply_profile(id, &planned, reboot) {
                         Ok((tx, ssh)) => {
                             applied_id = Some(tx.clone());
                             needs_ssh_confirm = ssh;
@@ -160,7 +181,12 @@ pub fn run() -> anyhow::Result<()> {
                     scroll = 0;
                 }
                 KeyCode::Char('a') if result.is_some() && applied_id.is_none() => {
-                    confirm_apply = true;
+                    if planned.is_empty() {
+                        result = Some(format!("Подходящих изменений нет.\n{plan_preview}"));
+                    } else {
+                        confirm_apply = true;
+                    }
+                    scroll = 0;
                 }
                 KeyCode::Char('c') if needs_ssh_confirm => {
                     if let Some(id) = applied_id.as_deref() {
@@ -204,9 +230,16 @@ pub fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn wizard_profile(id: &str) -> anyhow::Result<crate::Profile> {
+    if id == "common" {
+        return profiles::builtin(id);
+    }
+    profiles::load(id, &["/etc/tunewright/profiles".into()])
+}
+
 fn current_plan(id: &str) -> anyhow::Result<(Vec<crate::Recommendation>, String)> {
     let host = scan_host();
-    let profile = profiles::builtin(id)?;
+    let profile = wizard_profile(id)?;
     let plan = build_plan(&profile, &host);
     let preview = report::render_profile(&profile, &host, &plan);
     Ok((plan, preview))
@@ -215,6 +248,7 @@ fn current_plan(id: &str) -> anyhow::Result<(Vec<crate::Recommendation>, String)
 fn apply_profile(
     id: &str,
     expected_plan: &[crate::Recommendation],
+    reboot: bool,
 ) -> anyhow::Result<(String, bool)> {
     ensure_root()?;
     let host = scan_host();
@@ -223,7 +257,7 @@ fn apply_profile(
         crate::bench::matches_host(&baseline, &host),
         "Сначала нажмите m для базового замера на этом сервере"
     );
-    let profile = profiles::builtin(id)?;
+    let profile = wizard_profile(id)?;
     let plan = build_plan(&profile, &host);
     anyhow::ensure!(
         plan == expected_plan,
@@ -234,7 +268,13 @@ fn apply_profile(
         "Подходящих изменений нет; ничего не менялось"
     );
     let ssh = plan.iter().any(|item| item.key.starts_with("net."));
-    let tx = crate::apply::apply(Path::new("/"), &plan, true)?;
+    let tx = crate::apply::apply_confirmed(
+        Path::new("/"),
+        &plan,
+        true,
+        reboot,
+        &crate::network_guard::SystemdGuard,
+    )?;
     Ok((tx, ssh))
 }
 

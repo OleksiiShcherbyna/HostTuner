@@ -1,10 +1,13 @@
-version = 1
+version = 2
 id = "web"
 title = "Веб-сервер"
 sources = ["https://www.kernel.org/doc/html/next/networking/ip-sysctl.html — net.core.somaxconn"]
 
 [[rules]]
 id = "web.listen-backlog"
+source = "https://docs.kernel.org/networking/ip-sysctl.html"
+support = "Есть новые переполнения и заполненная очередь известного процесса на пределе ядра"
+avoid_when = "Приложение ограничивает очередь ниже системного предела"
 key = "net.core.somaxconn"
 value = "4096"
 summary = "Увеличить верхний предел очереди ожидающих соединений только при зарегистрированных переполнениях."

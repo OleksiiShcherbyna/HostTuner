@@ -23,7 +23,17 @@ pub struct ProfileCheck {
     pub target: String,
     pub summary: String,
     pub risk: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub support: String,
+    #[serde(default)]
+    pub avoid_when: String,
     pub vm_note: String,
+    #[serde(default)]
+    pub expected_effect: String,
+    #[serde(default)]
+    pub reboot_required: bool,
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +44,12 @@ pub struct Rule {
     pub summary: String,
     pub expected_effect: String,
     pub risk: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub support: String,
+    #[serde(default)]
+    pub avoid_when: String,
     #[serde(default)]
     pub reboot_required: bool,
     #[serde(default)]
@@ -80,10 +96,25 @@ pub fn load(id: &str, directories: &[std::path::PathBuf]) -> anyhow::Result<Prof
 
 fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
     let p: Profile = toml::from_str(raw)?;
-    if p.version != 1 {
+    if !matches!(p.version, 1 | 2) {
         anyhow::bail!("Неподдерживаемая версия профиля");
     }
+    let mut ids = std::collections::HashSet::new();
     for r in &p.rules {
+        anyhow::ensure!(ids.insert(&r.id), "Повтор настройки {}", r.id);
+        if p.version == 2 {
+            validate_details(
+                &r.id,
+                [
+                    &r.summary,
+                    &r.expected_effect,
+                    &r.risk,
+                    &r.source,
+                    &r.support,
+                    &r.avoid_when,
+                ],
+            )?;
+        }
         let valid = match r.key.as_str() {
             "net.core.somaxconn" => r.id == "web.listen-backlog" && r.requires_listen_overflow,
             "vm.swappiness" => r.id == "low-latency.swappiness" && !r.requires_listen_overflow,
@@ -97,7 +128,40 @@ fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
             value: r.value.clone(),
         })?;
     }
+    let mut interfaces = std::collections::HashSet::new();
     for check in &p.checks {
+        anyhow::ensure!(
+            ids.insert(&check.id) && interfaces.insert(&check.interface),
+            "Повтор проверки {}",
+            check.id
+        );
+        if matches!(check.interface.as_str(), "cpu-governor" | "io-scheduler") {
+            anyhow::ensure!(
+                check.id == check.interface,
+                "Идентификатор не совпадает с интерфейсом"
+            );
+            if check.interface == "cpu-governor" {
+                crate::tune::validate_action(&crate::tune::Action::CpuGovernor {
+                    cpu: "cpu0".into(),
+                    value: check.target.clone(),
+                })?;
+            } else {
+                anyhow::ensure!(check.target == "auto", "Для планировщика требуется auto");
+            }
+            if p.version == 2 {
+                validate_details(
+                    &check.id,
+                    [
+                        &check.summary,
+                        &check.expected_effect,
+                        &check.risk,
+                        &check.source,
+                        &check.support,
+                        &check.avoid_when,
+                    ],
+                )?;
+            }
+        }
         if !matches!(
             check.interface.as_str(),
             "cpu-governor" | "irq" | "hugepages" | "io-scheduler" | "network" | "swappiness"
@@ -106,6 +170,14 @@ fn parse_profile(raw: &str) -> anyhow::Result<Profile> {
         }
     }
     Ok(p)
+}
+
+fn validate_details(id: &str, fields: [&str; 6]) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        fields.iter().all(|v| !v.trim().is_empty()),
+        "Неполное описание настройки {id}"
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -124,6 +196,22 @@ mod tests {
             builtin(id).unwrap();
         }
     }
+    #[test]
+    fn v2_requires_descriptions_and_rejects_duplicates() {
+        let raw = include_str!("../../../profiles/web.toml");
+        assert!(parse_profile(&raw.replace("support =", "unknown =")).is_err());
+        assert!(
+            parse_profile(&raw.replace(
+                "source = \"https://docs.kernel.org/networking/ip-sysctl.html\"",
+                "source = \"\""
+            ))
+            .is_err()
+        );
+        let (_, rule) = raw.split_once("[[rules]]").unwrap();
+        assert!(parse_profile(&format!("{raw}\n[[rules]]{rule}")).is_err());
+        assert!(parse_profile(&raw.replace("version = 2", "version = 1")).is_ok());
+    }
+
     #[test]
     fn rejects_unknown_fields() {
         assert!(toml::from_str::<Profile>("version=1\nid='x'\ntitle='x'\ncommand='rm'\n").is_err());

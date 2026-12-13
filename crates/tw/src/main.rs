@@ -189,7 +189,25 @@ fn main() -> anyhow::Result<()> {
                 answer.trim() == "ПРИМЕНИТЬ",
                 "Подтверждение не совпало; изменений нет"
             );
-            let id = tw_engine::apply::apply(std::path::Path::new("/"), &plan, true)?;
+            let reboot = plan.iter().any(|item| item.reboot_required);
+            if reboot {
+                println!(
+                    "Для части настроек потребуется ручная перезагрузка. Автоматической перезагрузки не будет. Для согласия введите С ПЕРЕЗАГРУЗКОЙ"
+                );
+                answer.clear();
+                std::io::stdin().read_line(&mut answer)?;
+                anyhow::ensure!(
+                    answer.trim() == "С ПЕРЕЗАГРУЗКОЙ",
+                    "Нет отдельного согласия. Изменений нет"
+                );
+            }
+            let id = tw_engine::apply::apply_confirmed(
+                std::path::Path::new("/"),
+                &plan,
+                true,
+                reboot,
+                &tw_engine::network_guard::SystemdGuard,
+            )?;
             if plan.iter().any(|item| item.key.starts_with("net.")) {
                 println!(
                     "Настройки временно применены; эффект ещё не подтверждён замером. Проверьте доступ по SSH в течение 2 минут: sudo tw confirm {id}. Если последующий замер завершится ошибкой, откатите настройки: sudo tw rollback {id}. Без подтверждения SSH Tunewright автоматически отменит сетевое изменение."

@@ -64,6 +64,8 @@ impl Drop for OperationLock {
     }
 }
 
+pub(crate) const SWAP_FILE: &str = "91-tunewright-low-latency.conf";
+pub(crate) const WEB_FILE: &str = "90-tunewright-web-listen-backlog.conf";
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -81,6 +83,10 @@ struct Entry {
     old_config: Option<Vec<u8>>,
     old_config_mode: Option<u32>,
     config_existed: bool,
+    #[serde(default)]
+    installed: Option<String>,
+    #[serde(default)]
+    inode: Option<u64>,
 }
 
 pub fn apply(
@@ -97,6 +103,20 @@ pub fn apply_with_guard(
     confirmed: bool,
     guard: &dyn RollbackGuard,
 ) -> anyhow::Result<String> {
+    apply_confirmed(root, recommendations, confirmed, false, guard)
+}
+
+pub fn apply_confirmed(
+    root: &Path,
+    recommendations: &[Recommendation],
+    confirmed: bool,
+    reboot_consent: bool,
+    guard: &dyn RollbackGuard,
+) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        reboot_consent || !recommendations.iter().any(|r| r.reboot_required),
+        "Требуется отдельное согласие на настройки с перезагрузкой"
+    );
     anyhow::ensure!(confirmed, "Изменения требуют явного подтверждения");
     anyhow::ensure!(!recommendations.is_empty(), "В плане нет изменений");
     let _lock = OperationLock::acquire(root)?;
@@ -119,94 +139,119 @@ pub fn apply_with_guard(
         entries: Vec::new(),
     };
 
+    let conflicts = crate::conflicts::Conflicts::inspect(root);
+    let mut keys = std::collections::HashSet::new();
+
     for item in recommendations {
-        let action = action_for(&item.key, &item.proposed)?;
-        validate_action(&action)?;
-        let config = config_path(root, &item.id)?;
+        anyhow::ensure!(keys.insert(&item.key), "Повтор настройки {}", item.key);
+        validate_action(&action_for(&item.key, &item.proposed)?)?;
+        let expected_id = match item.key.as_str() {
+            "vm.swappiness" => "low-latency.swappiness".into(),
+            "net.core.somaxconn" => "web.listen-backlog".into(),
+            key if key.starts_with("cpu:") => format!("low-latency.cpu-governor.{}", &key[4..]),
+            key => format!("low-latency.io-scheduler.{}", &key[6..]),
+        };
+        anyhow::ensure!(item.id == expected_id, "Несовместимые ключ и правило");
         let old_runtime = read_runtime(root, &item.key)?;
-        let old_config = match config.as_ref().map(fs::read).transpose() {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
-        };
-        let old_config_mode = if old_config.is_some() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                Some(fs::metadata(config.as_ref().unwrap())?.permissions().mode())
-            }
-            #[cfg(not(unix))]
-            {
-                None
-            }
-        } else {
-            None
-        };
+        if old_runtime.trim() == item.proposed {
+            anyhow::ensure!(
+                recommendations.len() == 1,
+                "План изменился. Проверьте его заново"
+            );
+            anyhow::bail!("Настройки уже применены; изменений не требуется");
+        }
+        anyhow::ensure!(
+            old_runtime.trim() == item.current,
+            "Значение {} изменилось. Проверьте план заново",
+            item.key
+        );
+        if let Some(reason) = conflicts.reason(&item.key) {
+            anyhow::bail!("{} — {reason}", item.key);
+        }
+        let config = config_path(root, &item.id)?;
+        if let Some(path) = &config {
+            anyhow::ensure!(
+                !path.try_exists()? && !path.is_symlink(),
+                "Файл {} уже занят",
+                path.display()
+            );
+        }
         tx.entries.push(Entry {
             rule_id: item.id.clone(),
             key: item.key.clone(),
             old_runtime,
-            config_existed: old_config.is_some(),
-            old_config,
-            old_config_mode,
+            config_existed: false,
+            old_config: None,
+            old_config_mode: None,
+            inode: None,
+            installed: config.map(|_| format!("{} = {}\n", item.key, item.proposed)),
         });
     }
-    let pending: Vec<_> = recommendations
-        .iter()
-        .filter(|item| {
-            let config = config_path(root, &item.id);
-            let desired = format!("{} = {}\n", item.key, item.proposed);
-            read_runtime(root, &item.key)
-                .map(|value| value.trim() != item.proposed)
-                .unwrap_or(true)
-                || match config {
-                    Ok(Some(path)) => fs::read_to_string(path)
-                        .map(|value| value != desired)
-                        .unwrap_or(true),
-                    Ok(None) => false,
-                    Err(_) => true,
-                }
-        })
-        .collect();
-    if pending.is_empty() {
-        anyhow::bail!("Настройки уже применены; изменений не требуется");
-    }
-    tx.entries
-        .retain(|entry| pending.iter().any(|item| item.id == entry.rule_id));
     save_transaction(&tx_dir, &tx)?;
-    let needs_guard = pending.iter().any(|item| item.key.starts_with("net."));
-    if needs_guard {
-        guard.arm(&id)?;
-    }
-
+    let needs_guard = recommendations
+        .iter()
+        .any(|item| item.key.starts_with("net."));
+    let mut started = 0;
     let result = (|| {
-        for item in &pending {
+        if needs_guard {
+            guard.arm(&id)?;
+        }
+        for (index, item) in recommendations.iter().enumerate() {
             if let Some(config) = config_path(root, &item.id)? {
-                atomic_write(
-                    &config,
-                    format!("{} = {}\n", item.key, item.proposed).as_bytes(),
-                )?;
+                use std::os::unix::fs::MetadataExt;
+                // A hard link publishes the complete file only if the destination is absent.
+                let staged = config.with_file_name(format!(".tw-{id}-{index}.tmp"));
+                fs::create_dir_all(config.parent().unwrap())?;
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&staged)?;
+                let publish = (|| -> anyhow::Result<()> {
+                    file.write_all(tx.entries[index].installed.as_ref().unwrap().as_bytes())?;
+                    tx.entries[index].inode = Some(file.metadata()?.ino());
+                    save_transaction(&tx_dir, &tx)?;
+                    file.sync_all()?;
+                    fs::hard_link(&staged, &config)?;
+                    started = index + 1;
+                    Ok(())
+                })();
+                let removed = fs::remove_file(&staged);
+                publish?;
+                removed?;
+                sync_dir(config.parent().unwrap())?;
             }
+            started = index + 1;
             write_runtime(root, &item.key, &item.proposed)?;
+            if root == Path::new("/") {
+                anyhow::ensure!(
+                    read_runtime(root, &item.key)?.trim() == item.proposed,
+                    "Ядро не сохранило {}",
+                    item.key
+                );
+            }
         }
         tx.state = "applied".into();
         save_transaction(&tx_dir, &tx)
     })();
     if let Err(error) = result {
+        tx.entries.truncate(started);
         let rollback_result = restore(root, &tx);
-        if needs_guard {
-            let _ = guard.disarm(&id);
-        }
         tx.state = if rollback_result.is_ok() {
             "rolled_back_after_error"
         } else {
             "rollback_failed"
         }
         .into();
-        let _ = save_transaction(&tx_dir, &tx);
-        return Err(error.context(
-            "применение не завершилось; выполнена попытка восстановить исходное состояние",
-        ));
+        save_transaction(&tx_dir, &tx)?;
+        if let Err(undo) = rollback_result {
+            anyhow::bail!(
+                "{error:#}. Откат не завершён: {undo:#}. Повторите sudo tw rollback {id}"
+            );
+        }
+        if needs_guard {
+            let _ = guard.disarm(&id);
+        }
+        return Err(error.context("Применение прервано. Исходное состояние восстановлено"));
     }
     Ok(id)
 }
@@ -242,13 +287,16 @@ fn rollback_unlocked(
     let mut tx: Transaction = serde_json::from_slice(&bytes)
         .with_context(|| format!("не удалось разобрать журнал транзакции {}", path.display()))?;
     anyhow::ensure!(
-        tx.state == "applied" || tx.state == "prepared" || tx.state == "confirmed",
+        tx.state == "applied"
+            || tx.state == "prepared"
+            || tx.state == "rollback_failed"
+            || tx.state == "confirmed",
         "Транзакция не находится в состоянии, допускающем откат"
     );
+    restore(root, &tx)?;
     if tx.entries.iter().any(|entry| entry.key.starts_with("net.")) {
         let _ = guard.disarm(&id);
     }
-    restore(root, &tx)?;
     tx.state = "rolled_back".into();
     save_transaction(&dir, &tx)?;
     Ok(id)
@@ -308,7 +356,7 @@ fn rollback_guard_at(
     if now < tx.deadline_unix {
         return Ok(false);
     }
-    if tx.state != "applied" && tx.state != "prepared" {
+    if tx.state != "applied" && tx.state != "prepared" && tx.state != "rollback_failed" {
         return Ok(false);
     }
     rollback_unlocked(root, requested, guard)?;
@@ -337,6 +385,25 @@ fn restore(root: &Path, tx: &Transaction) -> anyhow::Result<()> {
             }
         };
         if let Some(original_config) = config {
+            if original_config.parent().is_some_and(Path::is_symlink)
+                || original_config.is_symlink()
+                || (original_config.exists()
+                    && entry.installed.is_some()
+                    && fs::metadata(&original_config)
+                        .map(|m| std::os::unix::fs::MetadataExt::ino(&m))
+                        .ok()
+                        != entry.inode)
+                || (original_config.exists()
+                    && entry.installed.as_ref().is_some_and(|text| {
+                        fs::read_to_string(&original_config).ok().as_ref() != Some(text)
+                    }))
+            {
+                errors.push(format!(
+                    "Файл {} изменён извне и сохранён",
+                    original_config.display()
+                ));
+                continue;
+            }
             if entry.config_existed {
                 if let Err(error) = atomic_write_with_mode(
                     &original_config,
@@ -426,8 +493,8 @@ fn write_runtime(root: &Path, key: &str, value: &str) -> anyhow::Result<()> {
 }
 fn config_path(root: &Path, rule_id: &str) -> anyhow::Result<Option<PathBuf>> {
     let file = match rule_id {
-        "web.listen-backlog" => "90-tunewright-web-listen-backlog.conf",
-        "low-latency.swappiness" => "91-tunewright-low-latency.conf",
+        "web.listen-backlog" => WEB_FILE,
+        "low-latency.swappiness" => SWAP_FILE,
         _ if rule_id.starts_with("low-latency.cpu-governor.cpu")
             || rule_id.starts_with("low-latency.io-scheduler.") =>
         {
@@ -468,7 +535,10 @@ fn latest_id(dir: &Path) -> anyhow::Result<String> {
                 return None;
             }
             let tx: Transaction = serde_json::from_slice(&fs::read(&p).ok()?).ok()?;
-            (tx.state == "applied" || tx.state == "prepared" || tx.state == "confirmed")
+            (tx.state == "applied"
+                || tx.state == "prepared"
+                || tx.state == "rollback_failed"
+                || tx.state == "confirmed")
                 .then_some(tx.id)
         })
         .collect();
@@ -801,6 +871,8 @@ mod tests {
                 old_config: None,
                 old_config_mode: None,
                 config_existed: false,
+                installed: None,
+                inode: None,
             }],
         };
         let tx_dir = root.path().join("var/lib/tunewright/transactions");
@@ -959,6 +1031,64 @@ mod tests {
             output,
         )?;
         Ok(())
+    }
+
+    #[test]
+    fn apply_rechecks_ownership_and_requires_separate_reboot_consent() {
+        if !mutation_tests_enabled() {
+            return;
+        }
+        let (root, mut r) = fixture();
+        r.reboot_required = true;
+        let plan = std::slice::from_ref(&r);
+        assert!(apply_with_guard(root.path(), plan, true, &NoopGuard).is_err());
+        let path = config_path(root.path(), &r.id).unwrap().unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "# administrator").unwrap();
+        assert!(apply_confirmed(root.path(), plan, true, true, &NoopGuard).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# administrator");
+        assert_eq!(read_runtime(root.path(), &r.key).unwrap(), "128\n");
+        fs::remove_file(&path).unwrap();
+        let id = apply_confirmed(root.path(), plan, true, true, &NoopGuard).unwrap();
+        fs::write(&path, "# edited afterwards").unwrap();
+        assert!(rollback_with_guard(root.path(), &id, &NoopGuard).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# edited afterwards");
+        assert_eq!(read_runtime(root.path(), &r.key).unwrap(), "128\n");
+    }
+
+    #[test]
+    fn late_conflict_undoes_first_step_without_overwriting_foreign_file() {
+        if !mutation_tests_enabled() {
+            return;
+        }
+        struct Collision(PathBuf);
+        impl RollbackGuard for Collision {
+            fn arm(&self, _: &str) -> anyhow::Result<()> {
+                fs::create_dir_all(self.0.parent().unwrap())?;
+                fs::write(&self.0, "foreign")?;
+                Ok(())
+            }
+            fn disarm(&self, _: &str) -> anyhow::Result<()> {
+                Ok(())
+            }
+        }
+        let (root, net) = fixture();
+        let swap = Recommendation {
+            id: "low-latency.swappiness".into(),
+            key: "vm.swappiness".into(),
+            current: "60".into(),
+            proposed: "10".into(),
+            ..net.clone()
+        };
+        let swap_path = runtime_path(root.path(), &swap.key).unwrap();
+        fs::create_dir_all(swap_path.parent().unwrap()).unwrap();
+        fs::write(&swap_path, "60\n").unwrap();
+        let guard = Collision(config_path(root.path(), &net.id).unwrap().unwrap());
+        let err = apply_with_guard(root.path(), &[swap, net], true, &guard).unwrap_err();
+        assert!(err.to_string().contains("восстановлено"));
+        assert_eq!(fs::read_to_string(&guard.0).unwrap(), "foreign");
+        assert_eq!(fs::read_to_string(swap_path).unwrap(), "60\n");
+        assert!(!root.path().join("etc/sysctl.d").join(SWAP_FILE).exists());
     }
 
     fn mutation_tests_enabled() -> bool {

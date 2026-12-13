@@ -1,6 +1,7 @@
 pub mod apply;
 pub mod audit;
 pub mod bench;
+pub mod conflicts;
 pub mod kernel_builder;
 pub mod network_guard;
 pub mod profiles;
@@ -14,6 +15,13 @@ pub use profiles::{Profile, Rule};
 pub use scan::{HostScan, scan_host};
 
 pub fn build_plan(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
+    candidates(profile, scan)
+        .into_iter()
+        .filter(|r| scan.conflicts.reason(&r.key).is_none())
+        .collect()
+}
+
+fn candidates(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
     if !scan.supported_platform {
         return Vec::new();
     }
@@ -81,7 +89,7 @@ pub fn build_plan(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
                             format!("cpu:{cpu}"),
                             current.clone(),
                             check.target.clone(),
-                            format!("{cpu}: target is listed in scaling_available_governors"),
+                            format!("{cpu}: режим доступен в scaling_available_governors"),
                         ));
                     }
                 }
@@ -93,7 +101,10 @@ pub fn build_plan(profile: &Profile, scan: &HostScan) -> Vec<Recommendation> {
                     };
                     let target = if *rotational { "mq-deadline" } else { "none" };
                     let current = scan.io_schedulers.get(device).cloned().unwrap_or_default();
-                    if options.iter().any(|v| v == target) && current != target {
+                    if !current.is_empty()
+                        && options.iter().any(|v| v == target)
+                        && current != target
+                    {
                         plan.push(Recommendation::from_check(
                             check,
                             format!("block:{device}"),
@@ -160,9 +171,13 @@ impl Recommendation {
             current,
             proposed,
             summary: check.summary.clone(),
-            expected_effect: check.vm_note.clone(),
+            expected_effect: if check.expected_effect.is_empty() {
+                check.vm_note.clone()
+            } else {
+                check.expected_effect.clone()
+            },
             risk: check.risk.clone(),
-            reboot_required: false,
+            reboot_required: check.reboot_required,
             service_restart: None,
             evidence,
         }

@@ -2,6 +2,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Debug, Clone, Default)]
 pub struct HostScan {
+    pub conflicts: crate::conflicts::Conflicts,
     pub os: Option<String>,
     pub supported_platform: bool,
     pub kernel: Option<String>,
@@ -116,6 +117,7 @@ fn fixed_command(program: &str, args: &[&str]) -> Option<String> {
 
 pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
     let mut s = HostScan {
+        conflicts: crate::conflicts::Conflicts::inspect(root),
         architecture: std::env::consts::ARCH.into(),
         ..Default::default()
     };

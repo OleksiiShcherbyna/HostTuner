@@ -17,6 +17,7 @@ pub fn render_profile(
     items: &[Recommendation],
 ) -> String {
     let mut output = render_plan_with_sources(&profile.id, scan, items, profile.sources.clone());
+    output.push_str(&categories(profile, scan, items));
     for check in &profile.checks {
         let (support, observed) = match check.interface.as_str() {
             "cpu-governor" if scan.cpu_governors.is_empty() => (
@@ -187,6 +188,109 @@ fn render_plan_with_sources(
     }
     for item in items {
         out.push_str(&format!("\n{}\n  {}: {} → {}\n  Зачем: {}\n  Ожидаемый эффект: {}\n  Риск: {}\n  Перезапуск службы: {}\n  Перезагрузка: {}\n  Основание: {}\n", item.id, item.key, item.current, item.proposed, item.summary, item.expected_effect, item.risk, item.service_restart.as_deref().unwrap_or("не требуется"), if item.reboot_required {"да"} else {"нет"}, item.evidence));
+    }
+    out
+}
+
+fn categories(profile: &crate::Profile, scan: &HostScan, items: &[Recommendation]) -> String {
+    let mut groups: [Vec<String>; 4] = Default::default();
+    let mut classify =
+        |key: &str, current: Option<&str>, target: &str, supported: bool, details: [&str; 3]| {
+            let (group, reason) = if !scan.supported_platform || current.is_none() || !supported {
+                (2, "Интерфейс или нужное значение недоступны")
+            } else if current == Some(target) && !scan.conflicts.tuned {
+                (1, "Значение уже установлено")
+            } else if let Some(reason) = scan.conflicts.reason(key) {
+                (3, reason)
+            } else if items.iter().any(|r| r.key == key) {
+                (0, "Условия выполнены")
+            } else {
+                (
+                    3,
+                    "Нет оснований для изменения. Проверьте нагрузку и лимит очереди приложения",
+                )
+            };
+            let mut line = format!("  • {key} ({target}) — {reason}");
+            let [source, support, avoid] = details;
+            if !source.is_empty() {
+                line.push_str(&format!(
+                    "\n    Условия: {support}\n    Не применять: {avoid}\n    Источник: {source}"
+                ));
+            }
+            groups[group].push(line);
+        };
+    for rule in &profile.rules {
+        let current = scan.sysctls.get(&rule.key).map(String::as_str);
+        classify(
+            &rule.key,
+            current,
+            &rule.value,
+            current.is_some_and(|v| v.parse::<u32>().is_ok()),
+            [&rule.source, &rule.support, &rule.avoid_when],
+        );
+    }
+    for check in &profile.checks {
+        let details = [
+            check.source.as_str(),
+            check.support.as_str(),
+            check.avoid_when.as_str(),
+        ];
+        match check.interface.as_str() {
+            "cpu-governor" => {
+                if scan.cpu_governors.is_empty() {
+                    classify("cpu-governor", None, &check.target, false, details);
+                }
+                for (cpu, current) in &scan.cpu_governors {
+                    let supported = scan
+                        .cpu_governor_options
+                        .get(cpu)
+                        .is_some_and(|opts| opts.contains(&check.target));
+                    classify(
+                        &format!("cpu:{cpu}"),
+                        Some(current),
+                        &check.target,
+                        supported,
+                        details,
+                    );
+                }
+            }
+            "io-scheduler" => {
+                if scan.io_scheduler_options.is_empty() {
+                    classify("io-scheduler", None, "auto", false, details);
+                }
+                for (dev, opts) in &scan.io_scheduler_options {
+                    let target = match scan.disk_rotational.get(dev) {
+                        Some(true) => "mq-deadline",
+                        Some(false) => "none",
+                        None => "не определено",
+                    };
+                    classify(
+                        &format!("block:{dev}"),
+                        scan.io_schedulers.get(dev).map(String::as_str),
+                        target,
+                        opts.iter().any(|v| v == target),
+                        details,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = String::new();
+    for (heading, lines) in [
+        "Применить",
+        "Уже настроено",
+        "Не поддерживается",
+        "Опасно — пропущено",
+    ]
+    .into_iter()
+    .zip(groups)
+    {
+        out.push_str(&format!("\n{heading} ({})\n", lines.len()));
+        for line in lines {
+            out.push_str(&line);
+            out.push('\n');
+        }
     }
     out
 }
