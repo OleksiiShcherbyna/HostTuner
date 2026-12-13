@@ -109,6 +109,7 @@ pub fn run(distro: &str, mode: &str) -> Result<()> {
         "smoke" => smoke(&vm, &mut log),
         "release" => release(&vm, &mut log),
         "fix" => fix(&vm, &mut log),
+        "fix-extra" => fix_extra(&vm, &mut log),
         "kernel" => kernel(&vm, &mut log),
         "run" => run_path(&vm, &mut log),
         "profiles" => profiles(&vm, &mut log),
@@ -469,10 +470,16 @@ fn fix(vm: &Vm, log: &mut Log) -> Result<()> {
     need_has(&last, "final-key-login-ok", "final key login")?;
     log.pass("manual rollback restores the original");
 
+    fix_extra(vm, log)
+}
+
+/// The firewall and automatic-updates fixes (also run alone as mode `fix-extra`).
+fn fix_extra(vm: &Vm, log: &mut Log) -> Result<()> {
+    vm.push(Path::new("target/release/tw"), "/usr/local/bin/tw", "0755")?;
     log.step(
         "6 firewall: apply, keep access, confirm, undo; then the timer undoes an unconfirmed one",
     );
-    let have = vm.sudo("test -x /usr/sbin/ufw || (apt-get install -y -q ufw >/dev/null 2>&1; test -x /usr/sbin/ufw)")?;
+    let have = vm.sudo("test -x /usr/sbin/ufw || (apt-get update -q >/dev/null 2>&1; apt-get install -y -q ufw >/dev/null 2>&1; test -x /usr/sbin/ufw)")?;
     if !have.ok() {
         log.line("SKIPPED: ufw is not installed in the guest and could not be installed");
     } else {
@@ -541,7 +548,7 @@ fn fix(vm: &Vm, log: &mut Log) -> Result<()> {
     }
 
     log.step("7 automatic security updates fix");
-    let have = vm.sudo("test -x /usr/bin/unattended-upgrade || (apt-get install -y -q unattended-upgrades >/dev/null 2>&1; test -x /usr/bin/unattended-upgrade)")?;
+    let have = vm.sudo("test -x /usr/bin/unattended-upgrade || (apt-get update -q >/dev/null 2>&1; apt-get install -y -q unattended-upgrades >/dev/null 2>&1; test -x /usr/bin/unattended-upgrade)")?;
     if !have.ok() {
         log.line(
             "SKIPPED: unattended-upgrades is not installed in the guest and could not be installed",
@@ -550,7 +557,10 @@ fn fix(vm: &Vm, log: &mut Log) -> Result<()> {
         need(&vm.sudo("rm -f /etc/apt/apt.conf.d/20auto-upgrades; printf 'APT::Periodic::Unattended-Upgrade \"0\";\n' >/etc/apt/apt.conf.d/20auto-upgrades")?, "start with updates off")?;
         let out = vm.sudo("echo APPLY | tw fix apply auto-updates-on")?;
         need(&out, "apply auto-updates")?;
-        let u = id_after(&out.stdout, "tw fix rollback ")?;
+        let u = id_after(
+            out.stdout.split("Applied.").nth(1).unwrap_or(""),
+            "tw fix rollback ",
+        )?;
         need(
             &vm.sudo("apt-config dump | grep -q 'APT::Periodic::Unattended-Upgrade \"1\"'")?,
             "apt really uses the new value",

@@ -16,8 +16,8 @@ fn main() -> Result<()> {
     {
         ["vm", distro] => scenarios::run(distro, "smoke"),
         ["vm", distro, mode] => match *mode {
-            "smoke" | "release" | "fix" | "kernel" | "run" | "profiles" | "node" | "tui"
-            | "bench" | "show" => scenarios::run(distro, mode),
+            "smoke" | "release" | "fix" | "fix-extra" | "kernel" | "run" | "profiles" | "node"
+            | "tui" | "bench" | "show" => scenarios::run(distro, mode),
             other => bail!("unknown mode `{other}`"),
         },
         _ => bail!(
