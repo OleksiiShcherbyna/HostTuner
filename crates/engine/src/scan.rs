@@ -245,12 +245,10 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
         .lines()
         .find(|l| l.starts_with("MemTotal:"))
         .and_then(|l| l.split_whitespace().nth(1)?.parse().ok());
-    let virt = read(proc_root.join("cpuinfo")).unwrap_or_default();
-    if virt.contains("hypervisor") {
-        s.virtualization = Some("hypervisor detected (exact type unknown)".into());
-    } else if root.join("sys/hypervisor/type").exists() {
-        s.virtualization = read(root.join("sys/hypervisor/type")).map(|x| x.trim().to_owned());
-    }
+    s.virtualization = detect_virtualization(
+        root,
+        &read(proc_root.join("cpuinfo")).unwrap_or_default(),
+    );
     s.mounts = read(proc_root.join("self/mounts"))
         .unwrap_or_default()
         .lines()
@@ -381,6 +379,57 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
     s
 }
 
+/// Hypervisors as they name themselves in DMI (`sys_vendor`, `product_name`, `bios_vendor`).
+const DMI_HYPERVISORS: &[(&str, &str)] = &[
+    ("QEMU", "qemu"),
+    ("KVM", "kvm"),
+    ("VMware", "vmware"),
+    ("VirtualBox", "virtualbox"),
+    ("innotek", "virtualbox"),
+    ("Microsoft Corporation Virtual Machine", "microsoft"),
+    ("Xen", "xen"),
+    ("Parallels", "parallels"),
+    ("Apple Virtualization", "apple"),
+    ("BHYVE", "bhyve"),
+    ("Google Compute Engine", "google"),
+    ("OpenStack", "openstack"),
+    ("Amazon EC2", "amazon"),
+];
+
+/// The `hypervisor` CPU flag exists only on x86. On ARM64 (and when a hypervisor hides the
+/// flag) DMI and the device tree are the remaining evidence; without them a VM would pass for
+/// bare metal and unlock settings that are only safe on physical hardware.
+fn detect_virtualization(root: &Path, cpuinfo: &str) -> Option<String> {
+    if cpuinfo
+        .lines()
+        .any(|l| l.starts_with("flags") && l.split_whitespace().any(|f| f == "hypervisor"))
+    {
+        return Some("hypervisor detected (exact type unknown)".into());
+    }
+    if let Some(t) = read(root.join("sys/hypervisor/type")) {
+        return Some(t.trim().to_owned());
+    }
+    let dmi = |f: &str| read(root.join("sys/class/dmi/id").join(f)).unwrap_or_default();
+    let product = dmi("product_name");
+    // AWS bare-metal instances report "Amazon EC2" with a product such as `m7g.metal`.
+    if !product.trim().ends_with(".metal") {
+        let ids = format!(
+            "{} {} {} {}",
+            dmi("sys_vendor"),
+            product,
+            dmi("bios_vendor"),
+            dmi("board_vendor")
+        );
+        if let Some((_, name)) = DMI_HYPERVISORS.iter().find(|(m, _)| ids.contains(m)) {
+            return Some((*name).to_owned());
+        }
+    }
+    if root.join("proc/device-tree/hypervisor").exists() {
+        return Some("hypervisor detected (device tree)".into());
+    }
+    None
+}
+
 fn read(p: impl AsRef<Path>) -> Option<String> {
     fs::read_to_string(p).ok()
 }
@@ -494,6 +543,32 @@ fn ipv4_from_proc_hex(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn virtualization_is_found_without_the_x86_cpu_flag() {
+        let root = tempfile::tempdir().unwrap();
+        let dmi = root.path().join("sys/class/dmi/id");
+        fs::create_dir_all(&dmi).unwrap();
+        // Bare metal: no flag, a real vendor.
+        fs::write(dmi.join("sys_vendor"), "Ampere Computing\n").unwrap();
+        assert_eq!(detect_virtualization(root.path(), "Features\t: fp asimd\n"), None);
+        // ARM64 guest under QEMU: no `hypervisor` flag in /proc/cpuinfo.
+        fs::write(dmi.join("sys_vendor"), "QEMU\n").unwrap();
+        assert_eq!(
+            detect_virtualization(root.path(), "Features\t: fp asimd\n").as_deref(),
+            Some("qemu")
+        );
+        // A bare-metal cloud instance is not a VM.
+        fs::write(dmi.join("sys_vendor"), "Amazon EC2\n").unwrap();
+        fs::write(dmi.join("product_name"), "m7g.metal\n").unwrap();
+        assert_eq!(detect_virtualization(root.path(), ""), None);
+        fs::write(dmi.join("product_name"), "m7g.large\n").unwrap();
+        assert_eq!(detect_virtualization(root.path(), "").as_deref(), Some("amazon"));
+        // The x86 flag still wins; a word inside another flag does not count.
+        assert!(detect_virtualization(root.path(), "flags\t: fpu hypervisor\n").is_some());
+        fs::write(dmi.join("sys_vendor"), "Dell Inc.\n").unwrap();
+        fs::write(dmi.join("product_name"), "PowerEdge\n").unwrap();
+        assert_eq!(detect_virtualization(root.path(), "flags\t: fpu nohypervisorx\n"), None);
+    }
     #[test]
     fn listener_parser_keeps_only_listening_tcp_and_udp() {
         let d = "sl local_address rem_address st\n0: 00000000:1F90 00000000:0000 0A\n1: 00000000:0050 00000000:0000 01\n";
