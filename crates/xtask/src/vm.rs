@@ -451,10 +451,17 @@ impl Vm {
 
     /// Asks the guest to reboot and waits until SSH works again (the QEMU process stays up).
     pub fn reboot_and_wait(&self) -> Result<()> {
+        // Under software emulation udev can miss the default 90 s for /boot and /boot/efi,
+        // which drops the guest into emergency mode. This has nothing to do with `tw`.
+        ensure!(
+            self.sudo("mkdir -p /etc/systemd/system.conf.d && printf '[Manager]\\nDefaultDeviceTimeoutSec=900s\\n' >/etc/systemd/system.conf.d/90-slow-emulation.conf")?
+                .ok(),
+            "could not raise the guest device timeout"
+        );
         let _ = self.exec("sudo systemctl reboot", b"");
         sleep(Duration::from_secs(25));
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(900) {
+        while start.elapsed() < Duration::from_secs(2400) {
             if self.ssh_ok() {
                 return Ok(());
             }
