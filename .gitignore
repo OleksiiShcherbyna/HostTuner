@@ -1,3 +1,6 @@
 /target/
 artifacts/
 dist/
+__pycache__/
+tunewright-report-*.html
+.claude/worktrees/
