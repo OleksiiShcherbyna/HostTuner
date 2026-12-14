@@ -186,7 +186,7 @@ pub fn send(notify: &Notify, text: &str) -> Result<Vec<&'static str>> {
 }
 
 /// Owned by root and not writable by anyone else, up to the top of the tree.
-fn only_root_can_change(path: &Path) -> Result<()> {
+pub(crate) fn only_root_can_change(path: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     for p in path.ancestors() {
         let m = fs::metadata(p).with_context(|| format!("cannot check {}", p.display()))?;

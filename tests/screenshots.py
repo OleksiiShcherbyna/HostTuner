@@ -108,6 +108,7 @@ class Terminal:
         return False
 
     def key(self, keys, wait=1.0, needle=None):
+        wait = max(wait, 90) if needle else wait
         os.write(self.fd, keys.encode())
         self.pump(wait, needle)
 
@@ -155,6 +156,10 @@ def main():
         term.key("\r", 1)
         term.key("\x1b", 3)
         term.pump(120, "listening ports")
+        term.key("P", needle="PROGRAMS")
+        term.key("a")
+        term.shot("11-programs")
+        term.key("\x1b", 1)
         term.key("H", needle="HISTORY")
         term.shot("06-history")
         term.key("\x1b", 1)

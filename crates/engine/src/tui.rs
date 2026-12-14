@@ -182,7 +182,7 @@ pub fn run() -> anyhow::Result<()> {
                 frame.render_widget(footer(&[("↑/↓", "choose"), ("Tab", "window"), ("Enter", "act"), ("r", "reload"), ("Esc", "back")]), areas[2]);
             } else if let Some(screen) = upgrading.as_mut() {
                 screen.render(frame, areas[1], tick, open);
-                let keys: &[(&str, &str)] = if screen.running() { &[("wait", "apt is working")] } else { &[("a", "all"), ("Space", "tick"), ("Enter", "ticked"), ("r", "refresh"), ("Tab", "window"), ("Esc", "skip")] };
+                let keys: &[(&str, &str)] = if screen.running() { &[("wait", "apt is working")] } else if screen.installing() { &[("Space", "tick"), ("a", "category"), ("Enter", "install"), ("r", "refresh"), ("Tab", "window"), ("Esc", "back")] } else { &[("a", "all"), ("Space", "tick"), ("Enter", "ticked"), ("r", "refresh"), ("Tab", "window"), ("Esc", "skip")] };
                 frame.render_widget(footer(keys), areas[2]);
             } else if let Some(screen) = fixing.as_mut() {
                 screen.render(frame, areas[1], open);
@@ -315,7 +315,7 @@ pub fn run() -> anyhow::Result<()> {
                 }
                 let info = hanging(info, panes[1].width.saturating_sub(FRAME_W));
                 scroll_panel(frame, panes[1], "About this choice", info, &mut scroll, focus == 2);
-                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "plan"), ("Tab", "window"), ("f", "fix"), ("U", "updates"), ("H", "history"), ("D", "diagnose"), ("S", "services"), ("w", "report"), ("?", "help"), ("q", "quit")]), areas[2]);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "plan"), ("Tab", "window"), ("f", "fix"), ("U", "updates"), ("P", "programs"), ("H", "history"), ("D", "diagnose"), ("?", "help"), ("q", "quit")]), areas[2]);
             }
             if saving.is_some() {
                 let lines = vec![Line::from(crate::tui_theme::pulse_bar(48, tick)), Line::from(""), Line::from("Collecting the report. Nothing is changed.")];
@@ -328,6 +328,7 @@ pub fn run() -> anyhow::Result<()> {
                     ("↑ / ↓", "choose or scroll"),
                     ("Tab", "next window (also ← / →)"),
                     ("U", "package updates"),
+                    ("P", "install programs"),
                     ("H / D / S", "history, diagnosis, services"),
                     ("w", "save the report as HTML"),
                     ("f", "fix the problems that were found"),
@@ -599,6 +600,9 @@ pub fn run() -> anyhow::Result<()> {
                         });
                     });
                     saving = Some(rx);
+                }
+                KeyCode::Char('P') if !needs_ssh_confirm => {
+                    upgrading = Some(UpdateScreen::software(UpdateActions::real()));
                 }
                 KeyCode::Char('U') if !needs_ssh_confirm => {
                     if let Some(chk) = &check {
