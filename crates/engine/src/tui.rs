@@ -8,14 +8,14 @@ use ratatui::{
     Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     widgets::{List, ListItem, Paragraph, Wrap},
 };
 use std::{
     io::{self, stdout},
     path::Path,
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::tui_jobs::{self, CheckData, Job, Kind, Output};
@@ -56,7 +56,10 @@ pub fn run() -> anyhow::Result<()> {
     let mut check: Option<CheckData> = None;
     let mut plan_ctx: Option<[usize; 4]> = None;
     let mut has_baseline = false;
-    let mut tick = 0usize;
+    let started = Instant::now();
+    let mut popup: Option<(u8, Instant)> = None;
+    let mut gauge = 0.0f64;
+    let mut job_since: Option<Instant> = None;
     let mut view = 0usize;
     let mut help = false;
     let mut measured_after = false;
@@ -66,6 +69,34 @@ pub fn run() -> anyhow::Result<()> {
     let warning = options.warning()?;
     let mut scroll = 0u16;
     loop {
+        let tick = (started.elapsed().as_millis() / 80) as usize;
+        let shown = if help {
+            Some(1u8)
+        } else if confirm_apply {
+            Some(2)
+        } else if confirm_reboot {
+            Some(3)
+        } else if confirm_measure {
+            Some(4)
+        } else {
+            None
+        };
+        popup = shown.map(|kind| match popup {
+            Some((was, since)) if was == kind => (kind, since),
+            _ => (kind, Instant::now()),
+        });
+        let open = popup.map_or(0.0, |(_, since)| since.elapsed().as_secs_f64() / 0.18);
+        let under_scroll = if confirm_apply { 0 } else { scroll };
+        match &busy {
+            Some(job) => {
+                if job_since != Some(job.started) {
+                    job_since = Some(job.started);
+                    gauge = 0.0;
+                }
+                gauge += (job.fraction() - gauge) * 0.2;
+            }
+            None => job_since = None,
+        }
         let step_now = if let Some(job) = &busy {
             match job.kind {
                 Kind::Check => 0,
@@ -96,51 +127,36 @@ pub fn run() -> anyhow::Result<()> {
             1
         };
         terminal.draw(|frame| {
-            use crate::tui_theme::{ACCENT, DIM, GOOD, WARN, alert, header, highlight, hints, panel, purpose_color, purpose_icon, purpose_info};
+            use crate::tui_theme::{ACCENT, DIM, FRAME_W, GOOD, INK, WARN, banner, hanging, header, highlight, hints, modal, panel, purpose_color, purpose_icon, purpose_info};
             use ratatui::text::{Line, Span};
-            let areas = Layout::default().direction(Direction::Vertical)
-                .constraints([Constraint::Length(4), Constraint::Min(5), Constraint::Length(1)])
+            let areas = Layout::default().direction(Direction::Vertical).horizontal_margin(1)
+                .constraints([Constraint::Length(5), Constraint::Min(5), Constraint::Length(1)])
                 .split(frame.area());
             let (title_left, title_right) = crate::tui_theme::title_parts(&os);
             frame.render_widget(Paragraph::new(header(step_now, areas[0].width, tick))
                 .block(crate::tui_theme::untitled().title(title_left).title_top(title_right)), areas[0]);
             let footer = |pairs: &[(&str, &str)]| Paragraph::new(hints(pairs));
             if let Some(job) = &busy {
-                tui_jobs::render_job(frame, areas[1], job, tick);
+                tui_jobs::render_job(frame, areas[1], job, tick, gauge);
                 frame.render_widget(footer(&[("wait", "working; keys are ignored until it ends")]), areas[2]);
-            } else if confirm_measure {
-                frame.render_widget(Paragraph::new(format!("{warning}\n\nThe test creates real load. Do this only when the server can take it."))
-                    .wrap(Wrap{trim:true}).block(alert("Start the measurement?", WARN)), areas[1]);
-                frame.render_widget(footer(&[("M", "start"), ("any other key", "cancel")]), areas[2]);
-            } else if confirm_reboot {
-                frame.render_widget(Paragraph::new("The plan needs a manual reboot. The program will not reboot the server itself.\n\nGive separate consent to apply these settings?")
-                    .wrap(Wrap{trim:true}).block(alert("Reboot settings", WARN)), areas[1]);
-                frame.render_widget(footer(&[("R", "consent"), ("any other key", "cancel")]), areas[2]);
-            } else if confirm_apply {
-                let mut lines = highlight(&plan_preview);
-                lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled("Changes can be undone with `tw rollback ID`. Network changes get an auto-rollback timer.", Style::default().fg(GOOD))));
-                frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((scroll,0))
-                    .block(alert("Review and confirm", WARN)), areas[1]);
-                frame.render_widget(footer(&[("!", "apply"), ("↑/↓", "scroll"), ("Esc", "cancel")]), areas[2]);
             } else if let Some(text) = &result {
                 let chart_view = charts.as_ref().filter(|(_, shown_for, _)| view != 3 && shown_for == text);
                 if let Some((data, _, analysis)) = chart_view {
                     let title = ["Before / after", "Before / after", "Analysis", ""][view.min(3)];
                     let side = |frame: &mut ratatui::Frame, area: ratatui::layout::Rect| {
                         let show_change = data.has_after && !data.rows.is_empty();
-                        let change_h = if show_change { (data.rows.len() as u16 + 5).min(area.height / 2) } else { 0 };
+                        let change_h = if show_change { (data.rows.len() as u16 + 6).min(area.height / 2) } else { 0 };
                         let parts = Layout::default().direction(Direction::Vertical)
                             .constraints([Constraint::Length(change_h), Constraint::Min(3)]).split(area);
                         if show_change {
-                            frame.render_widget(Paragraph::new(crate::chart_view::change_lines(data, parts[0].width.saturating_sub(2)))
+                            frame.render_widget(Paragraph::new(crate::chart_view::change_lines(data, parts[0].width.saturating_sub(FRAME_W)))
                                 .block(panel("Change by metric")), parts[0]);
                         }
-                        frame.render_widget(Paragraph::new(highlight(analysis)).wrap(Wrap { trim: false })
-                            .scroll((scroll, 0)).block(panel("Analysis")), parts[1]);
+                        frame.render_widget(Paragraph::new(highlight(analysis, parts[1].width.saturating_sub(FRAME_W))).wrap(Wrap { trim: false })
+                            .scroll((under_scroll, 0)).block(panel("Analysis")), parts[1]);
                     };
-                    let charts_widget = |width: u16| Paragraph::new(crate::chart_view::lines_with(data, width.saturating_sub(2), true))
-                        .scroll((scroll, 0)).block(panel(title));
+                    let charts_widget = |width: u16| Paragraph::new(crate::chart_view::lines_with(data, width.saturating_sub(FRAME_W), true))
+                        .scroll((under_scroll, 0)).block(panel(title));
                     match view {
                         1 => frame.render_widget(charts_widget(areas[1].width), areas[1]),
                         2 => side(frame, areas[1]),
@@ -153,25 +169,25 @@ pub fn run() -> anyhow::Result<()> {
                     }
                 } else if let (Some(counts), Some(chk), true) = (plan_ctx, check.as_ref(), text == &plan_preview) {
                     let rows = Layout::default().direction(Direction::Vertical)
-                        .constraints([Constraint::Length(3), Constraint::Min(5)]).split(areas[1]);
+                        .constraints([Constraint::Length(4), Constraint::Min(5)]).split(areas[1]);
                     let (next, color) = if has_baseline {
                         ("Baseline saved. Review the plan, then press a to apply. You confirm once more before anything changes.", GOOD)
                     } else {
                         ("Step 3: press m, then M, to measure the baseline. The plan below is only a preview; nothing is applied.", WARN)
                     };
                     frame.render_widget(Paragraph::new(Line::from(vec![Span::styled(format!(" {} ", crate::tui_theme::glyph::info()), Style::default().fg(color)), Span::raw(next)]))
-                        .wrap(Wrap { trim: true }).block(alert("Next", color)), rows[0]);
+                        .wrap(Wrap { trim: true }).block(banner("Next", color)), rows[0]);
                     let cols = Layout::default().direction(Direction::Horizontal)
                         .constraints([Constraint::Percentage(58), Constraint::Percentage(42)]).split(rows[1]);
-                    frame.render_widget(Paragraph::new(highlight(text)).wrap(Wrap { trim: false })
-                        .scroll((scroll, 0)).block(panel("Plan details")), cols[0]);
+                    frame.render_widget(Paragraph::new(highlight(text, cols[0].width.saturating_sub(FRAME_W))).wrap(Wrap { trim: false })
+                        .scroll((under_scroll, 0)).block(panel("Plan details")), cols[0]);
                     let side = Layout::default().direction(Direction::Vertical)
                         .constraints([Constraint::Length(8), Constraint::Min(5)]).split(cols[1]);
-                    frame.render_widget(tui_jobs::card("Verdict", tui_jobs::verdict_lines(counts, has_baseline, chk.host.virtualization.is_some())), side[0]);
-                    frame.render_widget(tui_jobs::card("Security audit", tui_jobs::security_lines(&chk.audit)).scroll((scroll, 0)), side[1]);
+                    frame.render_widget(tui_jobs::card("Verdict", tui_jobs::verdict_lines(counts, has_baseline, chk.host.virtualization.is_some()), side[0].width), side[0]);
+                    frame.render_widget(tui_jobs::card("Security audit", tui_jobs::security_lines(&chk.audit), side[1].width).scroll((under_scroll, 0)), side[1]);
                 } else {
-                    frame.render_widget(Paragraph::new(highlight(text)).wrap(Wrap { trim: false })
-                        .scroll((scroll, 0)).block(panel("Result")), areas[1]);
+                    frame.render_widget(Paragraph::new(highlight(text, areas[1].width.saturating_sub(FRAME_W))).wrap(Wrap { trim: false })
+                        .scroll((under_scroll, 0)).block(panel("Result")), areas[1]);
                 }
                 let bar = if applied_id.is_some() {
                     if needs_ssh_confirm {
@@ -180,12 +196,15 @@ pub fn run() -> anyhow::Result<()> {
                         footer(&[("m", "measure after"), ("k", "keep"), ("r", "roll back"), ("Tab", "view"), ("↑/↓", "scroll"), ("?", "help"), ("q", "quit")])
                     }
                 } else {
-                    footer(&[("m", "measure baseline"), ("a", "review & apply"), ("Tab", "view"), ("p", "back"), ("↑/↓", "scroll"), ("?", "help"), ("q", "quit")])
+                    footer(&[("m", "measure"), ("a", "apply"), ("Tab", "view"), ("p", "back"), ("↑/↓", "scroll"), ("?", "help"), ("q", "quit")])
                 };
                 frame.render_widget(bar, areas[2]);
             } else {
                 let panes = Layout::default().direction(Direction::Horizontal)
-                    .constraints([Constraint::Percentage(38), Constraint::Percentage(62)]).split(areas[1]);
+                    .constraints([
+                        Constraint::Length((areas[1].width * 38 / 100).max(44)),
+                        Constraint::Min(30),
+                    ]).split(areas[1]);
                 let items: Vec<_> = PURPOSES.iter().map(|(title, id)| {
                     ListItem::new(Line::from(vec![
                         Span::styled(format!("{}  ", purpose_icon(id)), Style::default().fg(purpose_color(id))),
@@ -193,14 +212,14 @@ pub fn run() -> anyhow::Result<()> {
                     ]))
                 }).collect();
                 let list = List::new(items)
-                    .highlight_style(Style::default().fg(Color::Black).bg(ACCENT).add_modifier(Modifier::BOLD))
-                    .highlight_symbol(" ▶ ").block(panel("What is the server for?"));
+                    .highlight_style(Style::default().fg(INK).bg(ACCENT).add_modifier(Modifier::BOLD))
+                    .highlight_symbol("▌ ").block(panel("What is the server for?"));
                 let mut state = ratatui::widgets::ListState::default(); state.select(Some(selected));
                 let left = Layout::default().direction(Direction::Vertical)
-                    .constraints([Constraint::Length(PURPOSES.len() as u16 + 2), Constraint::Min(6)]).split(panes[0]);
+                    .constraints([Constraint::Length(PURPOSES.len() as u16 + 3), Constraint::Min(6)]).split(panes[0]);
                 frame.render_stateful_widget(list, left[0], &mut state);
                 if let Some(chk) = &check {
-                    frame.render_widget(tui_jobs::card("This server", tui_jobs::server_card(chk)), left[1]);
+                    frame.render_widget(tui_jobs::card("This server", tui_jobs::server_card(chk), left[1].width), left[1]);
                 }
                 let (id_title, id) = PURPOSES[selected];
                 let (about, changes) = purpose_info(id);
@@ -213,29 +232,36 @@ pub fn run() -> anyhow::Result<()> {
                 for c in changes { info.push(Line::from(vec![Span::styled("  • ", Style::default().fg(DIM)), Span::raw(*c)])); }
                 info.push(Line::from(""));
                 info.push(Line::from(Span::styled("How it works", Style::default().add_modifier(Modifier::BOLD))));
-                for step in ["Check the server (read-only)", "Measure before", "Show a plan with risks", "Apply only after you confirm", "Measure after, then keep or roll back"] {
-                    info.push(Line::from(vec![Span::styled("  › ", Style::default().fg(DIM)), Span::raw(step)]));
+                let flow = [
+                    ("Check the server", "read-only"),
+                    ("Measure before", "five runs"),
+                    ("Show a plan", "with risks"),
+                    ("Apply", "only after you confirm"),
+                    ("Measure after", "keep or roll back"),
+                ];
+                for (i, (step, note)) in flow.iter().enumerate() {
+                    if i > 0 { info.push(Line::from(Span::styled("  │", Style::default().fg(crate::tui_theme::TRACK)))); }
+                    info.push(Line::from(vec![
+                        Span::styled("  ● ", Style::default().fg(crate::tui_theme::gradient(i as f64 / 4.0))),
+                        Span::raw(format!("{step:<18}")),
+                        Span::styled(*note, Style::default().fg(DIM)),
+                    ]));
                 }
                 info.push(Line::from(""));
                 info.push(Line::from(Span::styled("Every change can be rolled back. Nothing is applied without your confirmation.", Style::default().fg(GOOD))));
                 if matches!(id, "blockchain") {
                     info.push(Line::from(Span::styled("Never reads validator keys. Never restarts clients.", Style::default().fg(WARN))));
                 }
-                frame.render_widget(Paragraph::new(info).wrap(Wrap { trim: true }).block(panel("About this choice")), panes[1]);
+                frame.render_widget(Paragraph::new(hanging(info, panes[1].width.saturating_sub(FRAME_W))).wrap(Wrap { trim: false }).block(panel("About this choice")), panes[1]);
                 frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "prepare the plan"), ("i", "icons"), ("?", "help"), ("q", "quit")]), areas[2]);
             }
             if help {
-                use ratatui::widgets::Clear;
-                let area = frame.area();
-                let w = area.width.min(64);
-                let h = area.height.min(17);
-                let rect = ratatui::layout::Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
                 let rows = [
                     ("↑ / ↓", "choose or scroll"),
                     ("Enter", "prepare the plan for the chosen task"),
                     ("m, then M", "measure (needs capital M to start)"),
                     ("a, then !", "review the plan and apply"),
-                    ("Tab", "cycle: charts + analysis / charts / analysis / report"),
+                    ("Tab", "cycle: charts and analysis / report views"),
                     ("c", "confirm SSH access after network changes"),
                     ("k", "keep the changes"),
                     ("r", "roll back to the original values"),
@@ -243,14 +269,31 @@ pub fn run() -> anyhow::Result<()> {
                     ("p", "pick another task"),
                     ("q", "quit; nothing is applied by quitting"),
                 ];
-                let mut lines: Vec<Line> = rows.iter().map(|(k, v)| Line::from(vec![
-                    Span::styled(format!(" {k:<10}"), Style::default().fg(Color::Black).bg(Color::Gray).add_modifier(Modifier::BOLD)),
-                    Span::raw(format!("  {v}")),
+                let lines: Vec<Line> = rows.iter().map(|(k, v)| Line::from(vec![
+                    Span::styled(format!("{k:<11}"), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+                    Span::raw(*v),
                 ])).collect();
+                modal(frame, "Keys", ACCENT, lines, &[("any key", "close")], 68, 0, open);
+            } else if confirm_measure {
+                let lines = vec![
+                    Line::from(warning.clone()),
+                    Line::from(""),
+                    Line::from(Span::styled("The test creates real load. Do this only when the server can take it.", Style::default().fg(WARN))),
+                ];
+                modal(frame, "Start the measurement?", WARN, lines, &[("M", "start"), ("any other key", "cancel")], 68, 0, open);
+            } else if confirm_reboot {
+                let lines = vec![
+                    Line::from("The plan needs a manual reboot. The program will not reboot the server itself."),
+                    Line::from(""),
+                    Line::from(Span::styled("Give separate consent to apply these settings?", Style::default().add_modifier(Modifier::BOLD))),
+                ];
+                modal(frame, "Reboot settings", WARN, lines, &[("R", "consent"), ("any other key", "cancel")], 68, 0, open);
+            } else if confirm_apply {
+                let width = frame.area().width.saturating_sub(12).min(92);
+                let mut lines = highlight(&plan_preview, width);
                 lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled("Press any key to close.", Style::default().fg(DIM))));
-                frame.render_widget(Clear, rect);
-                frame.render_widget(Paragraph::new(lines).block(alert("Keys", ACCENT)), rect);
+                lines.push(Line::from(Span::styled("Changes can be undone with `tw rollback ID`. Network changes get an auto-rollback timer.", Style::default().fg(GOOD))));
+                modal(frame, "Review and confirm", WARN, lines, &[("!", "apply"), ("↑/↓", "scroll"), ("Esc", "cancel")], 100, scroll, open);
             }
         })?;
         if let Some(job) = &busy {
@@ -312,8 +355,7 @@ pub fn run() -> anyhow::Result<()> {
                 continue;
             }
         }
-        if !event::poll(Duration::from_millis(100))? {
-            tick = tick.wrapping_add(1);
+        if !event::poll(Duration::from_millis(40))? {
             continue;
         }
         if let Event::Key(key) = event::read()? {

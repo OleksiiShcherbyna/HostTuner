@@ -1,5 +1,6 @@
 //! Terminal charts for before/after results: bars, run-spread sparklines and a plain-text variant.
 use crate::bench::{ChartData, ChartRow};
+use crate::tui_theme::{ACCENT, ACCENT2, BAD, DIM, GOOD, MUTED, TRACK, WARN};
 use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
@@ -13,7 +14,7 @@ pub fn bar(value: f64, max: f64, width: usize) -> String {
     } else {
         0
     };
-    format!("{}{}", "█".repeat(filled), "░".repeat(width - filled))
+    format!("{}{}", "━".repeat(filled), "─".repeat(width - filled))
 }
 
 /// Sparkline of the individual runs, scaled between their own minimum and maximum.
@@ -46,11 +47,11 @@ pub fn number(value: f64) -> String {
 
 pub fn verdict_color(verdict: &str) -> Color {
     match verdict {
-        "better" => Color::Green,
-        "worse" => Color::Red,
-        "no difference" => Color::Gray,
-        "baseline" => Color::Cyan,
-        _ => Color::Yellow,
+        "better" => GOOD,
+        "worse" => BAD,
+        "no difference" => MUTED,
+        "baseline" => ACCENT2,
+        _ => WARN,
     }
 }
 
@@ -58,11 +59,54 @@ fn bar_width(width: u16) -> usize {
     (width as usize).saturating_sub(46).clamp(10, 40)
 }
 
+/// A smooth horizontal bar with half-cell precision.
+fn line_bar(value: f64, max: f64, width: usize, color: Color) -> Vec<Span<'static>> {
+    let halves = if max > 0.0 && value.is_finite() {
+        ((value / max).clamp(0.0, 1.0) * width as f64 * 2.0).round() as usize
+    } else {
+        0
+    };
+    let full = halves / 2;
+    let half = if halves % 2 == 1 { "╸" } else { "" };
+    let used = full + halves % 2;
+    vec![
+        Span::styled(
+            format!("{}{half}", "━".repeat(full)),
+            Style::default().fg(color),
+        ),
+        Span::styled(
+            "─".repeat(width.saturating_sub(used)),
+            Style::default().fg(TRACK),
+        ),
+    ]
+}
+
+/// Where the single runs fell on a scale shared by both series: overlap means noise.
+fn dots(runs: &[f64], low: f64, high: f64, width: usize, color: Color) -> Vec<Span<'static>> {
+    let mut cells = vec![false; width];
+    for v in runs.iter().filter(|v| v.is_finite()) {
+        let at = if high > low {
+            (v - low) / (high - low)
+        } else {
+            0.5
+        };
+        cells[(at.clamp(0.0, 1.0) * (width - 1) as f64).round() as usize] = true;
+    }
+    cells
+        .into_iter()
+        .map(|hit| {
+            if hit {
+                Span::styled("●", Style::default().fg(color))
+            } else {
+                Span::styled("┄", Style::default().fg(TRACK))
+            }
+        })
+        .collect()
+}
+
 fn row_lines(row: &ChartRow, bar_w: usize, icons: bool) -> Vec<Line<'static>> {
     let max = row.before_median.max(row.after_median.unwrap_or(0.0));
-    let verdict_style = Style::default()
-        .fg(verdict_color(row.verdict))
-        .add_modifier(Modifier::BOLD);
+    let color = verdict_color(row.verdict);
     let delta = row
         .delta_pct
         .map(|d| format!("{d:+.1}%  "))
@@ -73,13 +117,14 @@ fn row_lines(row: &ChartRow, bar_w: usize, icons: bool) -> Vec<Line<'static>> {
         "higher is better"
     };
     let mut lines = vec![Line::from(vec![
+        Span::styled("▍ ", Style::default().fg(color)),
         Span::styled(
             format!("{} ", row.name),
             Style::default().add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             format!("({}, {direction})  ", row.unit),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(DIM),
         ),
         Span::styled(
             format!(
@@ -91,34 +136,38 @@ fn row_lines(row: &ChartRow, bar_w: usize, icons: bool) -> Vec<Line<'static>> {
                 },
                 row.verdict
             ),
-            verdict_style,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
         ),
     ])];
     let after_color = match row.verdict {
-        "better" => Color::Green,
-        "worse" => Color::Red,
-        "unconfirmed" => Color::Yellow,
-        _ => Color::Blue,
+        "better" => GOOD,
+        "worse" => BAD,
+        "unconfirmed" => WARN,
+        _ => ACCENT,
     };
-    lines.push(Line::from(vec![
-        Span::raw("  before "),
-        Span::styled(
-            bar(row.before_median, max, bar_w),
-            Style::default().fg(Color::Cyan),
-        ),
-        Span::raw(format!(" {:>10}  ", number(row.before_median))),
-        Span::styled(
-            spark(&row.before_runs),
-            Style::default().fg(Color::DarkGray),
-        ),
-    ]));
+    let runs = row.before_runs.iter().chain(&row.after_runs);
+    let (low, high) = runs.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    let series = |label: &'static str, median: f64, color: Color| {
+        let mut spans = vec![Span::styled(label, Style::default().fg(MUTED))];
+        spans.extend(line_bar(median, max, bar_w, color));
+        spans.push(Span::styled(
+            format!(" {:>10}", number(median)),
+            Style::default().add_modifier(Modifier::BOLD),
+        ));
+        Line::from(spans)
+    };
+    let spread = |runs: &[f64], color: Color| {
+        let mut spans = vec![Span::styled("    runs ", Style::default().fg(DIM))];
+        spans.extend(dots(runs, low, high, bar_w, color));
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(spark(runs), Style::default().fg(color)));
+        Line::from(spans)
+    };
+    lines.push(series("  before ", row.before_median, ACCENT2));
+    lines.push(spread(&row.before_runs, ACCENT2));
     if let Some(after) = row.after_median {
-        lines.push(Line::from(vec![
-            Span::raw("  after  "),
-            Span::styled(bar(after, max, bar_w), Style::default().fg(after_color)),
-            Span::raw(format!(" {:>10}  ", number(after))),
-            Span::styled(spark(&row.after_runs), Style::default().fg(Color::DarkGray)),
-        ]));
+        lines.push(series("  after  ", after, after_color));
+        lines.push(spread(&row.after_runs, after_color));
     }
     lines.push(Line::raw(""));
     lines
@@ -145,11 +194,11 @@ pub fn lines_with(data: &ChartData, width: u16, icons: bool) -> Vec<Line<'static
     let mut out = vec![
         Line::styled(
             if data.has_after {
-                "BEFORE / AFTER  (bar = median of 5 runs, small chart = the 5 individual runs)"
+                "BEFORE / AFTER  (bar = median, dots = the 5 runs on one scale)"
             } else {
-                "BASELINE  (bar = median of 5 runs, small chart = the 5 individual runs)"
+                "BASELINE  (bar = median, dots = the 5 runs on one scale)"
             },
-            Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            Style::default().add_modifier(Modifier::BOLD),
         ),
         Line::raw(""),
     ];
@@ -172,12 +221,12 @@ fn short(name: &str, width: usize) -> String {
 pub fn summary_line(data: &ChartData, width: u16) -> Line<'static> {
     let count = |v: &str| data.rows.iter().filter(|r| r.verdict == v).count();
     let parts = [
-        (count("better"), Color::Green, "better"),
-        (count("no difference"), Color::Gray, "same"),
-        (count("worse"), Color::Red, "worse"),
+        (count("better"), GOOD, "better"),
+        (count("no difference"), MUTED, "same"),
+        (count("worse"), BAD, "worse"),
         (
             data.rows.len() - count("better") - count("no difference") - count("worse"),
-            Color::Yellow,
+            WARN,
             "unconfirmed",
         ),
     ];
@@ -224,7 +273,7 @@ pub fn change_lines(data: &ChartData, width: u16) -> Vec<Line<'static>> {
             Span::raw(" "),
             Span::styled(" ".repeat(half - left), Style::default()),
             Span::styled("█".repeat(left), Style::default().fg(color)),
-            Span::styled("│", Style::default().fg(Color::DarkGray)),
+            Span::styled("│", Style::default().fg(DIM)),
             Span::styled("█".repeat(right), Style::default().fg(color)),
             Span::styled(" ".repeat(half - right), Style::default()),
             Span::styled(
@@ -234,8 +283,17 @@ pub fn change_lines(data: &ChartData, width: u16) -> Vec<Line<'static>> {
         ]));
     }
     out.push(Line::styled(
+        format!(
+            "{}{:>half$} ┴ {:<half$}",
+            " ".repeat(name_w + 1),
+            "fell ◂",
+            "▸ rose"
+        ),
+        Style::default().fg(DIM),
+    ));
+    out.push(Line::styled(
         format!("scale: full half = ±{SCALE:.0}%; ±3% counts as no difference"),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(DIM),
     ));
     out
 }
@@ -274,10 +332,10 @@ mod tests {
 
     #[test]
     fn bars_scale_to_the_larger_value() {
-        assert_eq!(bar(5.0, 10.0, 10), "█████░░░░░");
-        assert_eq!(bar(10.0, 10.0, 4), "████");
-        assert_eq!(bar(0.0, 0.0, 3), "░░░");
-        assert_eq!(bar(f64::NAN, 10.0, 3), "░░░");
+        assert_eq!(bar(5.0, 10.0, 10), "━━━━━─────");
+        assert_eq!(bar(10.0, 10.0, 4), "━━━━");
+        assert_eq!(bar(0.0, 0.0, 3), "───");
+        assert_eq!(bar(f64::NAN, 10.0, 3), "───");
     }
 
     #[test]
@@ -344,8 +402,8 @@ mod tests {
 
     #[test]
     fn unconfirmed_and_worse_use_warning_colors() {
-        assert_eq!(verdict_color("worse"), Color::Red);
-        assert_eq!(verdict_color("unconfirmed"), Color::Yellow);
-        assert_eq!(verdict_color("better"), Color::Green);
+        assert_eq!(verdict_color("worse"), BAD);
+        assert_eq!(verdict_color("unconfirmed"), WARN);
+        assert_eq!(verdict_color("better"), GOOD);
     }
 }

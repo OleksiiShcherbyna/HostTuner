@@ -1,45 +1,193 @@
 //! Look and feel of the TUI: colors, borders, stepper, key hints and text highlighting.
 use crate::wizard::STEPS;
 use ratatui::{
+    layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders},
+    widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph},
 };
 
-pub const ACCENT: Color = Color::Cyan;
-pub const DIM: Color = Color::DarkGray;
-pub const GOOD: Color = Color::Green;
-pub const WARN: Color = Color::Yellow;
-pub const BAD: Color = Color::Red;
+/// One palette for the whole TUI. Body text keeps the terminal's own color.
+pub const ACCENT: Color = Color::Rgb(167, 139, 250);
+pub const ACCENT2: Color = Color::Rgb(45, 212, 191);
+pub const MUTED: Color = Color::Rgb(148, 163, 184);
+pub const DIM: Color = Color::Rgb(100, 116, 139);
+pub const TRACK: Color = Color::Rgb(71, 85, 105);
+pub const INK: Color = Color::Rgb(15, 23, 42);
+pub const GOOD: Color = Color::Rgb(74, 222, 128);
+pub const WARN: Color = Color::Rgb(251, 191, 36);
+pub const BAD: Color = Color::Rgb(248, 113, 113);
 
-pub fn panel(title: &str) -> Block<'static> {
-    Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(DIM))
-        .title(Span::styled(
-            format!(" {title} "),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-        ))
-}
+/// Columns taken by a panel's borders and inner margins.
+pub const FRAME_W: u16 = 6;
 
-pub fn untitled() -> Block<'static> {
-    Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(DIM))
-}
-
-/// Panel for something that needs a decision (yellow) or warns (red).
-pub fn alert(title: &str, color: Color) -> Block<'static> {
+fn frame(color: Color) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(color))
-        .title(Span::styled(
-            format!(" {title} "),
-            Style::default().fg(color).add_modifier(Modifier::BOLD),
-        ))
+}
+
+fn heading(title: &str, color: Color) -> Span<'static> {
+    Span::styled(
+        format!(" {} ", title.to_uppercase()),
+        Style::default().fg(color).add_modifier(Modifier::BOLD),
+    )
+}
+
+pub fn panel(title: &str) -> Block<'static> {
+    frame(TRACK)
+        .padding(Padding::new(2, 2, 1, 0))
+        .title(heading(title, ACCENT))
+}
+
+pub fn untitled() -> Block<'static> {
+    frame(TRACK).padding(Padding::horizontal(2))
+}
+
+/// Panel for something that needs a decision (yellow) or warns (red).
+pub fn alert(title: &str, color: Color) -> Block<'static> {
+    frame(color)
+        .padding(Padding::new(2, 2, 1, 0))
+        .title(heading(title, color))
+}
+
+/// A low alert without the top margin, for one or two lines above other panels.
+pub fn banner(title: &str, color: Color) -> Block<'static> {
+    frame(color)
+        .padding(Padding::horizontal(2))
+        .title(heading(title, color))
+}
+
+/// A popup over the dimmed screen: it grows into place, then shows its text and buttons.
+/// `open` is 0.0..=1.0.
+#[allow(clippy::too_many_arguments)]
+pub fn modal(
+    frame: &mut ratatui::Frame,
+    title: &str,
+    color: Color,
+    lines: Vec<Line<'static>>,
+    buttons: &[(&str, &str)],
+    max_width: u16,
+    scroll: u16,
+    open: f64,
+) {
+    let area = frame.area();
+    let buffer = frame.buffer_mut();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buffer[(x, y)];
+            cell.fg = TRACK;
+            cell.bg = Color::Reset;
+            cell.modifier = Modifier::empty();
+        }
+    }
+    let width = area.width.saturating_sub(4).min(max_width).max(20);
+    let lines = hanging(lines, width.saturating_sub(8));
+    // Text, a gap, the buttons, the inner margins and the border.
+    let wanted = u16::try_from(lines.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(6);
+    let height = wanted.min(area.height.saturating_sub(2)).max(7);
+    let eased = 1.0 - (1.0 - open.clamp(0.0, 1.0)).powi(3);
+    let grow = |full: u16| (f64::from(full) * (0.5 + 0.5 * eased)).round() as u16;
+    let (w, h) = (grow(width).min(area.width), grow(height).min(area.height));
+    let rect = Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - h) / 2,
+        w,
+        h,
+    );
+    let shadow = Rect::new(rect.x + 2, rect.y + 1, rect.width, rect.height).intersection(area);
+    let buffer = frame.buffer_mut();
+    for y in shadow.top()..shadow.bottom() {
+        for x in shadow.left()..shadow.right() {
+            buffer[(x, y)].set_symbol(" ").set_bg(INK);
+        }
+    }
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(color))
+        .padding(Padding::new(3, 3, 1, 1))
+        .title(heading(title, color).into_centered_line());
+    let inner = block.inner(rect);
+    frame.render_widget(Clear, rect);
+    frame.render_widget(block, rect);
+    // Content appears once the frame has its final size, so text does not jump while it grows.
+    if open < 1.0 || inner.height < 3 {
+        return;
+    }
+    let body = Rect::new(inner.x, inner.y, inner.width, inner.height - 2);
+    let hidden = u16::try_from(lines.len())
+        .unwrap_or(u16::MAX)
+        .saturating_sub(body.height);
+    frame.render_widget(Paragraph::new(lines).scroll((scroll.min(hidden), 0)), body);
+    let mut row = Vec::new();
+    for (i, (key, action)) in buttons.iter().enumerate() {
+        if i > 0 {
+            row.push(Span::raw("     "));
+        }
+        let mut cap = keycap(format!(" {key} "));
+        cap.style.bg = Some(if i == 0 { color } else { MUTED });
+        row.push(cap);
+        row.push(Span::styled(
+            format!("  {action}"),
+            Style::default().add_modifier(Modifier::BOLD),
+        ));
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(row).centered()),
+        Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
+    );
+}
+
+/// Wraps lines so that a continuation starts under the text, not at the left edge. The indent is
+/// the width of a leading label or bullet span, else the line's own spaces plus its bullet.
+pub fn hanging(lines: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
+    let width = usize::from(width).max(8);
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        if text.chars().count() <= width {
+            out.push(line);
+            continue;
+        }
+        let label = line.spans.first().filter(|s| {
+            line.spans.len() > 1 && s.content.ends_with(' ') && !s.content.trim().is_empty()
+        });
+        let indent = label.map_or_else(
+            || {
+                let rest = text.trim_start_matches(' ');
+                let bullet = ["• ", "- ", "› "].iter().any(|b| rest.starts_with(b));
+                text.len() - rest.len() + if bullet { 2 } else { 0 }
+            },
+            |s| s.content.chars().count(),
+        );
+        let indent = if indent > width / 2 { 0 } else { indent };
+        let mut row: Vec<Span<'static>> = Vec::new();
+        let mut used = 0;
+        let mut has_word = false;
+        for span in &line.spans {
+            for word in span.content.split_inclusive(' ') {
+                let len = word.trim_end().chars().count();
+                if has_word && used + len > width {
+                    out.push(Line::from(std::mem::take(&mut row)).style(line.style));
+                    row.push(Span::raw(" ".repeat(indent)));
+                    used = indent;
+                    has_word = false;
+                    if len == 0 {
+                        continue;
+                    }
+                }
+                has_word |= len > 0;
+                used += word.chars().count();
+                row.push(Span::styled(word.to_owned(), span.style));
+            }
+        }
+        out.push(Line::from(row).style(line.style));
+    }
+    out
 }
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,133 +277,108 @@ fn lerp(a: u8, b: u8, t: f64) -> u8 {
     (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round() as u8
 }
 
-/// Smooth progress bar: eighth-block precision, a cyan-to-green gradient and a moving glint
-/// on the leading edge. `fraction` is 0.0..=1.0.
-pub fn smooth_bar(fraction: f64, width: usize, tick: usize) -> Vec<Span<'static>> {
-    const EIGHTHS: [&str; 8] = ["█", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
-    let exact = fraction.clamp(0.0, 1.0) * width as f64;
-    let full = exact.floor() as usize;
-    let part = ((exact - full as f64) * 8.0).round() as usize % 8;
-    let glint = (tick / 2) % (full + 6).max(1);
-    let mut spans = Vec::with_capacity(width);
-    for i in 0..width {
-        let t = if width > 1 {
-            i as f64 / (width - 1) as f64
-        } else {
-            0.0
-        };
-        let base = Color::Rgb(lerp(0, 40, t), lerp(190, 235, t), lerp(255, 120, t));
-        let (text, style) = if i < full {
-            let bright = i.abs_diff(glint) <= 1;
-            let c = if bright {
-                Color::Rgb(210, 255, 245)
-            } else {
-                base
-            };
-            ("█", Style::default().fg(c))
-        } else if i == full && part > 0 {
-            (
-                EIGHTHS[part],
-                Style::default().fg(base).bg(Color::Rgb(45, 50, 58)),
-            )
-        } else {
-            ("█", Style::default().fg(Color::Rgb(45, 50, 58)))
-        };
-        spans.push(Span::styled(text, style));
-    }
-    spans
+/// Violet to teal, `t` in 0.0..=1.0.
+pub fn gradient(t: f64) -> Color {
+    Color::Rgb(lerp(167, 45, t), lerp(139, 212, t), lerp(250, 191, t))
 }
 
-/// Two lines: a gauge with the step name, and the stepper with icons and a pill on the current step.
+fn cell(text: &'static str, color: Color) -> Span<'static> {
+    Span::styled(text, Style::default().fg(color))
+}
+
+/// Thin progress line with half-cell precision. `fraction` is 0.0..=1.0.
+pub fn progress_bar(fraction: f64, width: usize) -> Vec<Span<'static>> {
+    let halves = (fraction.clamp(0.0, 1.0) * width as f64 * 2.0).round() as usize;
+    (0..width)
+        .map(|i| {
+            let color = gradient(i as f64 / width.saturating_sub(1).max(1) as f64);
+            if halves >= 2 * i + 2 {
+                cell("━", color)
+            } else if halves == 2 * i + 1 {
+                cell("╸", color)
+            } else {
+                cell("─", TRACK)
+            }
+        })
+        .collect()
+}
+
+/// Progress of unknown length: a comet that runs along the track.
+pub fn pulse_bar(width: usize, tick: usize) -> Vec<Span<'static>> {
+    let tail = (width / 4).max(4);
+    let head = tick % (width + tail);
+    (0..width)
+        .map(|i| match head.checked_sub(i) {
+            Some(back) if back < tail => cell("━", gradient(1.0 - back as f64 / tail as f64)),
+            _ => cell("─", TRACK),
+        })
+        .collect()
+}
+
+/// Short step names that fit under one segment of the header bar.
+const SHORT: [&str; 9] = [
+    "Check", "Task", "Before", "Plan", "Consent", "Apply", "Access", "After", "Decide",
+];
+
+/// Three lines: the current step with the percentage, one bar segment per step, and the step
+/// names aligned under their segments.
 pub fn header(step: usize, width: u16, tick: usize) -> Vec<Line<'static>> {
     let total = STEPS.len();
-    let pulse = tick % 8 < 4;
-    let bar_w = (width as usize).saturating_sub(58).clamp(12, 40);
+    let width = usize::from(width.saturating_sub(FRAME_W)).max(total * 2);
     // Finished steps count fully; the current step counts as half done.
-    let fraction = (step as f64 + 0.5) / total as f64;
-    let mut gauge = vec![
+    let percent = format!("{}%", (step * 2 + 1) * 50 / total);
+    let count = format!("{}  Step {} of {total}", step_icon(step), step + 1);
+    let name = format!("   {}", STEPS[step]);
+    let gap = width
+        .saturating_sub(count.chars().count() + name.chars().count() + percent.chars().count());
+    let top = Line::from(vec![
+        Span::styled(count, Style::default().fg(MUTED)),
+        Span::styled(name, Style::default().add_modifier(Modifier::BOLD)),
+        Span::raw(" ".repeat(gap)),
         Span::styled(
-            format!(" {} ", step_icon(step)),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            percent,
+            Style::default().fg(ACCENT2).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(
-            format!("Step {} of {total}  ", step + 1),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-        ),
-    ];
-    gauge.extend(smooth_bar(fraction, bar_w, tick));
-    gauge.push(Span::styled(
-        format!("  {:>3}%  ", (fraction * 100.0).round() as usize),
-        Style::default().fg(GOOD).add_modifier(Modifier::BOLD),
-    ));
-    gauge.push(Span::styled(
-        STEPS[step],
-        Style::default().add_modifier(Modifier::BOLD),
-    ));
-    let full: usize = STEPS.iter().map(|n| n.chars().count() + 6).sum();
-    let compact = full > usize::from(width).saturating_sub(10);
-    let mut stepper = vec![Span::raw(" ")];
-    for (i, name) in STEPS.iter().enumerate() {
+    ]);
+
+    let segment = (width - (total - 1)) / total;
+    let extra = (width - (total - 1)) % total;
+    let labels = segment >= 7;
+    let mut bar = Vec::new();
+    let mut names = Vec::new();
+    for (i, short) in SHORT.iter().enumerate() {
+        let w = segment + usize::from(i < extra);
         if i > 0 {
-            stepper.push(Span::styled(
-                if nerd() { " \u{f054} " } else { " > " },
-                Style::default().fg(DIM),
-            ));
+            bar.push(Span::raw(" "));
+            names.push(Span::raw(" "));
         }
-        match i.cmp(&step) {
-            std::cmp::Ordering::Less => stepper.push(Span::styled(
-                format!(
-                    "{} {}",
-                    glyph::ok(),
-                    if compact {
-                        String::new()
-                    } else {
-                        (*name).to_owned()
-                    }
-                )
-                .trim_end()
-                .to_owned(),
-                Style::default().fg(GOOD),
-            )),
-            std::cmp::Ordering::Equal => {
-                let bg = if pulse {
-                    ACCENT
-                } else {
-                    Color::Rgb(90, 220, 240)
-                };
-                if nerd() {
-                    stepper.push(Span::styled("\u{e0b6}", Style::default().fg(bg)));
-                } else {
-                    stepper.push(Span::raw("["));
-                }
-                stepper.push(Span::styled(
-                    format!(" {} {} ", step_icon(i), name),
-                    Style::default()
-                        .fg(Color::Black)
-                        .bg(bg)
-                        .add_modifier(Modifier::BOLD),
-                ));
-                if nerd() {
-                    stepper.push(Span::styled("\u{e0b4}", Style::default().fg(bg)));
-                } else {
-                    stepper.push(Span::raw("]"));
-                }
-            }
-            std::cmp::Ordering::Greater => stepper.push(Span::styled(
-                format!(
-                    "{}{}",
-                    step_icon(i),
-                    if compact {
-                        String::new()
-                    } else {
-                        format!(" {name}")
-                    }
-                ),
-                Style::default().fg(DIM),
-            )),
+        let color = gradient(i as f64 / (total - 1) as f64);
+        for x in 0..w {
+            bar.push(match i.cmp(&step) {
+                std::cmp::Ordering::Less => cell("━", color),
+                // The running step: a light that moves inside its segment.
+                std::cmp::Ordering::Equal if (tick / 2) % w == x => cell("━", Color::White),
+                std::cmp::Ordering::Equal => cell("━", color),
+                std::cmp::Ordering::Greater => cell("─", TRACK),
+            });
         }
+        let style = match i.cmp(&step) {
+            std::cmp::Ordering::Less => Style::default().fg(MUTED),
+            std::cmp::Ordering::Equal => Style::default().fg(color).add_modifier(Modifier::BOLD),
+            std::cmp::Ordering::Greater => Style::default().fg(DIM),
+        };
+        names.push(Span::styled(format!("{short:<w$}"), style));
     }
-    vec![Line::from(gauge), Line::from(stepper)]
+    if !labels {
+        names = vec![Span::styled(
+            STEPS
+                .get(step + 1)
+                .map(|n| format!("Next: {n}"))
+                .unwrap_or_default(),
+            Style::default().fg(DIM),
+        )];
+    }
+    vec![top, Line::from(bar), Line::from(names)]
 }
 
 /// Left and right parts of the main title.
@@ -263,16 +386,16 @@ pub fn title_parts(os: &str) -> (Line<'static>, Line<'static>) {
     let left = Line::from(vec![
         Span::styled(
             format!(" {} ", glyph::server()),
-            Style::default().fg(ACCENT),
+            Style::default().fg(ACCENT2),
         ),
         Span::styled(
-            "Tunewright ",
+            "TUNEWRIGHT",
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         ),
-        Span::styled("· server tuning wizard ", Style::default().fg(Color::Gray)),
+        Span::styled("  server tuning wizard ", Style::default().fg(MUTED)),
     ]);
     let right = Line::from(Span::styled(
-        format!(" v{} · {os} ", env!("CARGO_PKG_VERSION")),
+        format!(" {os} · v{} ", env!("CARGO_PKG_VERSION")),
         Style::default().fg(DIM),
     ))
     .right_aligned();
@@ -284,26 +407,30 @@ pub fn hints(pairs: &[(&str, &str)]) -> Line<'static> {
     let mut spans = Vec::new();
     for (i, (key, action)) in pairs.iter().enumerate() {
         if i > 0 {
-            spans.push(Span::styled("  ", Style::default()));
+            spans.push(Span::raw(" "));
         }
-        spans.push(Span::styled(
-            format!(" {key} "),
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Gray)
-                .add_modifier(Modifier::BOLD),
-        ));
+        spans.push(keycap(format!(" {key} ")));
         spans.push(Span::styled(
             format!(" {action}"),
-            Style::default().fg(Color::Gray),
+            Style::default().fg(MUTED),
         ));
     }
     Line::from(spans)
 }
 
+pub fn keycap(text: String) -> Span<'static> {
+    Span::styled(
+        text,
+        Style::default()
+            .fg(INK)
+            .bg(ACCENT)
+            .add_modifier(Modifier::BOLD),
+    )
+}
+
 /// Colors headings, problem markers and verdict words in plain report text.
-pub fn highlight(text: &str) -> Vec<Line<'static>> {
-    text.lines().map(highlight_line).collect()
+pub fn highlight(text: &str, width: u16) -> Vec<Line<'static>> {
+    hanging(text.lines().map(highlight_line).collect(), width)
 }
 
 fn highlight_line(line: &str) -> Line<'static> {
@@ -321,7 +448,7 @@ fn highlight_line(line: &str) -> Line<'static> {
         });
     for (prefix, color) in [
         ("Apply (", GOOD),
-        ("Already configured (", Color::Gray),
+        ("Already configured (", MUTED),
         ("Not supported (", WARN),
         ("Dangerous", BAD),
     ] {
@@ -359,7 +486,7 @@ fn highlight_line(line: &str) -> Line<'static> {
     {
         Style::default().fg(WARN)
     } else if trimmed.contains("No difference") || trimmed.starts_with("Already") {
-        Style::default().fg(Color::Gray)
+        Style::default().fg(MUTED)
     } else {
         Style::default()
     };
@@ -423,45 +550,51 @@ mod tests {
     }
 
     #[test]
-    fn smooth_bar_fills_proportionally_with_partial_cells() {
-        assert_eq!(
-            text(&smooth_bar(0.0, 10, 0))
-                .chars()
-                .filter(|c| *c == '█')
-                .count(),
-            10,
-            "track is drawn"
-        );
-        let half = smooth_bar(0.5, 10, 0);
-        assert_eq!(half.len(), 10);
-        let bright = |s: &Span| s.style.fg != Some(Color::Rgb(45, 50, 58));
-        assert_eq!(half.iter().filter(|s| bright(s)).count(), 5);
-        let part = smooth_bar(0.55, 10, 0);
-        assert!(
-            text(&part).contains('▌') || text(&part).contains('▍'),
-            "a partial cell: {}",
-            text(&part)
-        );
+    fn progress_bar_fills_proportionally_with_half_cells() {
+        assert_eq!(text(&progress_bar(0.0, 10)), "──────────");
+        assert_eq!(text(&progress_bar(0.5, 10)), "━━━━━─────");
+        assert_eq!(text(&progress_bar(0.55, 10)), "━━━━━╸────");
+        assert_eq!(text(&progress_bar(1.0, 4)), "━━━━");
+        assert_eq!(pulse_bar(20, 7).len(), 20);
     }
 
     #[test]
-    fn header_shows_percent_icon_and_stays_compact_on_narrow_terminals() {
-        let wide = header(3, 220, 0);
-        assert!(
-            wide[0]
-                .spans
+    fn long_lines_continue_under_their_text() {
+        let rows = |line: Line<'static>| -> Vec<String> {
+            hanging(vec![line], 16)
                 .iter()
-                .any(|s| s.content.contains("Step 4 of 9"))
+                .map(|l| text(&l.spans))
+                .map(|s| s.trim_end().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            rows(Line::from("  • alpha beta gamma delta")),
+            ["  • alpha beta", "    gamma delta"]
         );
-        assert!(wide[0].spans.iter().any(|s| s.content.contains('%')));
-        let wide_text: String = wide[1].spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(wide_text.contains("Measure before") && wide_text.contains("Keep or roll back"));
-        let narrow: String = header(3, 80, 0)[1]
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert!(narrow.contains("Plan") && !narrow.contains("Keep or roll back"));
+        assert_eq!(
+            rows(Line::from(vec![
+                Span::raw("CPU   "),
+                Span::raw("four fast cores here")
+            ])),
+            ["CPU   four fast", "      cores here"]
+        );
+        assert_eq!(rows(Line::from("short")), ["short"]);
+    }
+
+    #[test]
+    fn header_shows_percent_and_aligns_names_under_segments() {
+        let row = |width: u16, i: usize| text(&header(3, width, 0)[i].spans);
+        for width in [78, 220] {
+            assert!(row(width, 0).contains("Step 4 of 9"));
+            assert!(row(width, 0).ends_with('%'));
+            let (bar, names) = (row(width, 1), row(width, 2));
+            assert_eq!(bar.chars().count(), usize::from(width - FRAME_W));
+            assert_eq!(bar.chars().count(), names.chars().count());
+            for (i, gap) in bar.chars().enumerate().filter(|(_, c)| *c == ' ') {
+                assert_eq!(names.chars().nth(i), Some(gap), "columns line up");
+            }
+        }
+        assert!(row(60, 2).starts_with("Next: Consent"));
         assert!(!step_icon(0).is_empty() && !purpose_icon("web").is_empty());
     }
 }

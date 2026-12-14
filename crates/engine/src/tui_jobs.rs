@@ -2,7 +2,10 @@
 use crate::{
     HostScan, Recommendation,
     audit::{self, AuditItem, Severity},
-    tui_theme::{ACCENT, DIM, GOOD, WARN, alert, glyph, panel, smooth_bar},
+    tui_theme::{
+        ACCENT, ACCENT2, BAD, DIM, FRAME_W, GOOD, INK, MUTED, WARN, alert, glyph, hanging, panel,
+        progress_bar, pulse_bar,
+    },
 };
 use anyhow::Result;
 use ratatui::{
@@ -59,6 +62,14 @@ pub struct Job {
     pub kind: Kind,
     pub started: Instant,
     pub progress: Shared,
+}
+
+impl Job {
+    /// Share of the steps done, counting the running one as begun.
+    pub fn fraction(&self) -> f64 {
+        let p = self.progress.lock().map(|g| g.clone()).unwrap_or_default();
+        (p.done as f64 + 0.35) / p.labels.len().max(1) as f64
+    }
 }
 
 fn shared(labels: &[&str]) -> Shared {
@@ -207,7 +218,7 @@ fn spin(tick: usize) -> &'static str {
 }
 
 /// A panel with a progress gauge and a checklist of what is being checked.
-pub fn render_job(frame: &mut Frame, area: Rect, job: &Job, tick: usize) {
+pub fn render_job(frame: &mut Frame, area: Rect, job: &Job, tick: usize, shown: f64) {
     let prog = job.progress.lock().map(|g| g.clone()).unwrap_or_default();
     let secs = job.started.elapsed().as_secs();
     let (title, what) = match job.kind {
@@ -229,60 +240,39 @@ pub fn render_job(frame: &mut Frame, area: Rect, job: &Job, tick: usize) {
         ),
     };
     let total = prog.labels.len().max(1);
-    let width = (area.width as usize).saturating_sub(36).clamp(16, 50);
+    let width = (area.width as usize).saturating_sub(30).clamp(16, 60);
     let bar: Vec<Span> = if matches!(job.kind, Kind::Measure { .. }) {
-        let pos = tick % (width * 2 - 2);
-        let pos = if pos < width {
-            pos
-        } else {
-            width * 2 - 2 - pos
-        };
-        (0..width)
-            .map(|i| {
-                let d = i.abs_diff(pos);
-                let (c, color) = match d {
-                    0 => ('█', Color::Rgb(210, 255, 245)),
-                    1 => ('▓', ACCENT),
-                    2 => ('▒', ACCENT),
-                    _ => ('░', DIM),
-                };
-                Span::styled(c.to_string(), Style::default().fg(color))
-            })
-            .collect()
+        pulse_bar(width, tick)
     } else {
-        smooth_bar((prog.done as f64 + 0.35) / total as f64, width, tick)
+        progress_bar(shown, width)
     };
     let mut lines = vec![
-        Line::from(""),
         Line::from(vec![
             Span::styled(
-                format!("  {} ", spin(tick)),
+                format!("{} ", spin(tick)),
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             ),
             Span::styled(title, Style::default().add_modifier(Modifier::BOLD)),
             Span::styled(
                 format!("   {:02}:{:02}", secs / 60, secs % 60),
-                Style::default().fg(WARN),
+                Style::default().fg(MUTED),
             ),
         ]),
-        Line::from(Span::styled(
-            format!("    {what}"),
-            Style::default().fg(DIM),
-        )),
+        Line::from(Span::styled(format!("  {what}"), Style::default().fg(DIM))),
         Line::from(""),
     ];
-    let mut gauge = vec![Span::raw("    ")];
+    let mut gauge = vec![Span::raw("  ")];
     gauge.extend(bar);
     if matches!(job.kind, Kind::Measure { .. }) {
         gauge.push(Span::styled("  working…", Style::default().fg(DIM)));
     } else {
         gauge.push(Span::styled(
             format!(
-                "  {} of {total} · {}%",
-                prog.done.min(total),
-                prog.done.min(total) * 100 / total
+                "  {:>3}%  {} of {total}",
+                prog.done.min(total) * 100 / total,
+                prog.done.min(total)
             ),
-            Style::default().fg(GOOD).add_modifier(Modifier::BOLD),
+            Style::default().fg(ACCENT2).add_modifier(Modifier::BOLD),
         ));
     }
     lines.push(Line::from(gauge));
@@ -301,20 +291,27 @@ pub fn render_job(frame: &mut Frame, area: Rect, job: &Job, tick: usize) {
             ("·".to_owned(), Style::default().fg(DIM))
         };
         lines.push(Line::from(vec![
-            Span::styled(format!("    {mark} "), style),
+            Span::styled(format!("  {mark}  "), style),
             Span::styled(label.clone(), style),
         ]));
     }
     if matches!(job.kind, Kind::Measure { .. }) {
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled("    Five runs per test; this can take several minutes. Keys are ignored until it ends.", Style::default().fg(DIM))));
+        lines.push(Line::from(Span::styled(
+            "  Five runs per test; this can take several minutes. Keys are ignored until it ends.",
+            Style::default().fg(DIM),
+        )));
     }
-    frame.render_widget(Paragraph::new(lines).block(alert(title, WARN)), area);
+    let lines = hanging(lines, area.width.saturating_sub(FRAME_W));
+    frame.render_widget(
+        Paragraph::new(lines).block(alert("In progress", WARN)),
+        area,
+    );
 }
 
 fn kv(label: &str, value: Vec<Span<'static>>) -> Line<'static> {
     let mut spans = vec![Span::styled(
-        format!(" {label:<10}"),
+        format!("{label:<10}"),
         Style::default().fg(DIM),
     )];
     spans.extend(value);
@@ -381,10 +378,7 @@ pub fn server_card(check: &CheckData) -> Vec<Line<'static>> {
                     },
                     Style::default().fg(WARN),
                 ),
-                Span::styled(
-                    " · hardware-only tuning stays off",
-                    Style::default().fg(DIM),
-                ),
+                Span::styled(" · hardware tuning off", Style::default().fg(DIM)),
             ],
         ),
         None => kv(
@@ -413,7 +407,7 @@ pub fn server_card(check: &CheckData) -> Vec<Line<'static>> {
                     "{} outside the tested list; nothing will be changed",
                     glyph::bad()
                 ),
-                Style::default().fg(Color::Red),
+                Style::default().fg(BAD),
             )
         }],
     ));
@@ -423,7 +417,7 @@ pub fn server_card(check: &CheckData) -> Vec<Line<'static>> {
             Span::styled(
                 plural(problems, "problem"),
                 Style::default()
-                    .fg(if problems > 0 { Color::Red } else { GOOD })
+                    .fg(if problems > 0 { BAD } else { GOOD })
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(" · ", Style::default().fg(DIM)),
@@ -433,10 +427,7 @@ pub fn server_card(check: &CheckData) -> Vec<Line<'static>> {
                     .fg(if warnings > 0 { WARN } else { GOOD })
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(
-                "   (details after you pick a task)",
-                Style::default().fg(DIM),
-            ),
+            Span::styled(" (details with the plan)", Style::default().fg(DIM)),
         ],
     ));
     lines
@@ -445,10 +436,7 @@ pub fn server_card(check: &CheckData) -> Vec<Line<'static>> {
 fn chip(text: &str, bg: Color) -> Span<'static> {
     Span::styled(
         format!(" {text} "),
-        Style::default()
-            .fg(Color::Black)
-            .bg(bg)
-            .add_modifier(Modifier::BOLD),
+        Style::default().fg(INK).bg(bg).add_modifier(Modifier::BOLD),
     )
 }
 
@@ -459,26 +447,26 @@ pub fn verdict_lines(
     virtualized: bool,
 ) -> Vec<Line<'static>> {
     let [apply, already, unsupported, skipped] = counts;
+    let count = |n: usize, label: &str, color: Color| {
+        let color = if n > 0 { color } else { DIM };
+        vec![
+            Span::styled(
+                format!("{n:>3}  "),
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!("{label:<14}"), Style::default().fg(MUTED)),
+        ]
+    };
+    let pair = |a: Vec<Span<'static>>, b: Vec<Span<'static>>| Line::from([a, b].concat());
     let mut lines = vec![
-        Line::from(vec![
-            chip(
-                &format!("{apply} to apply"),
-                if apply > 0 { GOOD } else { Color::Gray },
-            ),
-            Span::raw(" "),
-            chip(&format!("{already} already set"), Color::Gray),
-        ]),
-        Line::from(vec![
-            chip(
-                &format!("{unsupported} unsupported"),
-                if unsupported > 0 { WARN } else { Color::Gray },
-            ),
-            Span::raw(" "),
-            chip(
-                &format!("{skipped} skipped"),
-                if skipped > 0 { Color::Red } else { Color::Gray },
-            ),
-        ]),
+        pair(
+            count(apply, "to apply", GOOD),
+            count(already, "already set", ACCENT2),
+        ),
+        pair(
+            count(unsupported, "unsupported", WARN),
+            count(skipped, "skipped", BAD),
+        ),
         Line::from(""),
     ];
     lines.push(Line::from(vec![
@@ -487,14 +475,14 @@ pub fn verdict_lines(
             Style::default().fg(if baseline_ready { GOOD } else { WARN }),
         ),
         Span::raw(if baseline_ready {
-            " baseline measured"
+            "  baseline measured"
         } else {
-            " baseline not measured yet"
+            "  baseline not measured yet"
         }),
     ]));
     if virtualized {
         lines.push(Line::from(Span::styled(
-            "  virtual machine: results here do not prove real speedups",
+            "   VM: results do not prove real speedups",
             Style::default().fg(DIM),
         )));
     }
@@ -510,7 +498,7 @@ pub fn security_lines(items: &[AuditItem]) -> Vec<Line<'static>> {
             Span::styled(
                 plural(problems, "problem"),
                 Style::default()
-                    .fg(if problems > 0 { Color::Red } else { GOOD })
+                    .fg(if problems > 0 { BAD } else { GOOD })
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(" · ", Style::default().fg(DIM)),
@@ -532,7 +520,7 @@ pub fn security_lines(items: &[AuditItem]) -> Vec<Line<'static>> {
     shown.sort_by_key(|i| std::cmp::Reverse(i.severity));
     for item in shown.iter().take(12) {
         let (label, bg) = if item.severity == Severity::Problem {
-            ("PROBLEM", Color::Red)
+            ("PROBLEM", BAD)
         } else {
             ("WARNING", WARN)
         };
@@ -566,8 +554,8 @@ pub fn security_lines(items: &[AuditItem]) -> Vec<Line<'static>> {
     lines
 }
 
-pub fn card<'a>(title: &str, lines: Vec<Line<'a>>) -> Paragraph<'a> {
-    Paragraph::new(lines)
+pub fn card(title: &str, lines: Vec<Line<'static>>, width: u16) -> Paragraph<'static> {
+    Paragraph::new(hanging(lines, width.saturating_sub(FRAME_W)))
         .wrap(Wrap { trim: false })
         .block(panel(title))
 }
