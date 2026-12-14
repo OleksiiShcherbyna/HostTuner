@@ -4,6 +4,7 @@
 
 First release candidate.
 
+- `--json` for `tw scan` and `tw audit`; `--fail-on-problem` makes `audit` and `diagnose` exit with code 2.
 - `tw rollback <id> --only <setting>`: undo one setting of a transaction and keep the others.
 - `tw diagnose`: read-only bottleneck diagnosis (CPU, steal, memory pressure, disk IOPS and wait, TCP retransmits, dropped packets, soft interrupts, context switches, top processes, connect time to a peer), as text or JSON, with exit code 2 on request.
 - `tw report --full`: one report with the server, audit, plan, latency review and measurements, as Markdown or a self-contained HTML page (`-o report.html`).

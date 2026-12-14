@@ -14,7 +14,11 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
-    Scan,
+    Scan {
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
     Plan {
         #[arg(default_value = "common")]
         profile: String,
@@ -27,7 +31,14 @@ enum Command {
         #[command(subcommand)]
         action: ProfileAction,
     },
-    Audit,
+    Audit {
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+        /// Exit with code 2 when the audit finds a problem, for scripts and CI.
+        #[arg(long)]
+        fail_on_problem: bool,
+    },
     /// Read-only: find the bottleneck from two samples of the running system.
     Diagnose {
         /// Length of the sampling window.
@@ -247,7 +258,10 @@ fn main() -> anyhow::Result<()> {
         return tw_engine::tui::run();
     };
     match command {
-        Command::Scan => {
+        Command::Scan { json: true } => {
+            println!("{}", serde_json::to_string_pretty(&scan_host())?);
+        }
+        Command::Scan { json: false } => {
             let s = scan_host();
             println!("{}", report::render_plan("scan", &s, &[]));
             println!(
@@ -361,10 +375,21 @@ fn main() -> anyhow::Result<()> {
                 std::process::exit(2);
             }
         }
-        Command::Audit => {
+        Command::Audit {
+            json,
+            fail_on_problem,
+        } => {
             let s = scan_host();
             let facts = audit::gather(std::path::Path::new("/"));
-            print!("{}", audit::render(&audit::audit(&s, &facts)));
+            let items = audit::audit(&s, &facts);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&items)?);
+            } else {
+                print!("{}", audit::render(&items));
+            }
+            if fail_on_problem && items.iter().any(|i| i.severity == audit::Severity::Problem) {
+                std::process::exit(2);
+            }
         }
         Command::Bench {
             after,

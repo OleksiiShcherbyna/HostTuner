@@ -3,7 +3,8 @@
 use crate::HostScan;
 use std::{collections::BTreeMap, path::Path};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(serde::Serialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
 pub enum Severity {
     Ok,
     Info,
@@ -11,7 +12,7 @@ pub enum Severity {
     Problem,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct AuditItem {
     pub area: &'static str,
     pub severity: Severity,

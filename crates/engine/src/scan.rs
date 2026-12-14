@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
-#[derive(Debug, Clone, Default)]
+#[derive(serde::Serialize, Debug, Clone, Default)]
 pub struct HostScan {
     pub conflicts: crate::conflicts::Conflicts,
     pub os: Option<String>,

@@ -1,7 +1,7 @@
 //! Conservative ownership checks shared by preview and the locked apply path.
 use std::{collections::BTreeMap, ffi::CString, fs, path::Path};
 
-#[derive(Clone, Debug, Default)]
+#[derive(serde::Serialize, Clone, Debug, Default)]
 pub struct Conflicts {
     pub tuned: bool,
     pub sysctl: BTreeMap<String, String>,
