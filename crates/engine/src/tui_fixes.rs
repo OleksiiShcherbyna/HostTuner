@@ -303,8 +303,14 @@ impl FixScreen {
                         let preview = (self.actions.preview)(id)
                             .unwrap_or_else(|e| format!("Could not prepare the fix: {e:#}"));
                         let state = match self.applied.get(id) {
+                            Some(tx)
+                                if fixes::info(id)
+                                    .is_ok_and(|f| f.kind == FixKind::AutoUpdates) =>
+                            {
+                                format!("APPLIED. Undo: press u (ID {tx}).")
+                            }
                             Some(tx) => format!(
-                                "APPLIED. Undo: press u (ID {tx}). SSH and firewall changes must also be confirmed from a NEW session: sudo tw fix confirm {tx}"
+                                "APPLIED. Confirm from a NEW session: sudo tw fix confirm {tx}. Undo: press u."
                             ),
                             None => "Press Enter to apply. You type APPLY to confirm.".into(),
                         };
