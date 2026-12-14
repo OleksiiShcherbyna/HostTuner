@@ -109,6 +109,8 @@ after() {
 
   echo "== 5 a failure in the middle of a package restores the original state"
   # The x86 guest has only vd* disks; this one also has sd*, so both are compared.
+  # Step 2 applies the disk schedulers: put them back to `none`, or there is no write to fail.
+  need "schedulers reset" "for f in /sys/block/[sv]d*/queue/scheduler; do echo none >\$f || exit 1; done"
   need "mid-package failure is fully undone" "snap(){ cat /proc/sys/vm/swappiness /sys/block/[sv]d*/queue/scheduler; }; snap >/tmp/before; printf 'APPLY\n' | LD_PRELOAD=/tmp/fault.so tw apply low-latency >/tmp/fault 2>&1 && exit 1; grep -qF 'The original state was restored' /tmp/fault && grep -q 'queue/scheduler' /tmp/fault && snap >/tmp/after && cmp /tmp/before /tmp/after && test ! -e $file"
   echo "PASS mid-package rollback"
   need "cleanup" "rm -f /etc/tunewright/profiles/reboot-test.toml /tmp/fault.so"

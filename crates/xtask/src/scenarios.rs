@@ -985,6 +985,11 @@ fn profiles(vm: &Vm, log: &mut Log) -> Result<()> {
     log.pass("separate consent for reboot settings");
 
     log.step("5 a failure in the middle of a package restores the original state");
+    // Step 2 applies the disk schedulers: put them back to `none`, or there is no write to fail.
+    need(
+        &vm.sudo("for f in /sys/block/vd*/queue/scheduler; do echo none >$f || exit 1; done")?,
+        "schedulers reset",
+    )?;
     need(
         &vm.sudo(&format!(
             "snap(){{ cat /proc/sys/vm/swappiness /sys/block/vd*/queue/scheduler; }}; snap >/tmp/before; printf 'APPLY\\n' | LD_PRELOAD=/tmp/fault.so tw apply low-latency >/tmp/fault 2>&1 && exit 1; grep -qF 'The original state was restored' /tmp/fault && grep -q 'queue/scheduler' /tmp/fault && snap >/tmp/after && cmp /tmp/before /tmp/after && test ! -e {file}"
