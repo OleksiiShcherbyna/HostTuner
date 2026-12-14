@@ -25,6 +25,8 @@ struct Disk {
     ios: u64,
     io_ms_waited: u64,
     busy_ms: u64,
+    /// Time requests spent in flight, summed over requests (`aqu-sz` in iostat).
+    queue_ms: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -99,6 +101,8 @@ pub struct DiskRate {
     pub iops: f64,
     pub wait_ms: f64,
     pub busy_percent: f64,
+    /// Requests in flight on average.
+    pub queue: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -314,6 +318,7 @@ pub fn sample(root: &Path) -> Result<Sample> {
                 ios: at(3) + at(7),
                 io_ms_waited: at(6) + at(10),
                 busy_ms: at(12),
+                queue_ms: at(13),
             },
         );
     }
@@ -390,6 +395,7 @@ pub fn analyse(a: &Sample, b: &Sample, seconds: f64, peer: Option<Peer>) -> Diag
                 iops: ios / seconds,
                 wait_ms: delta(was.io_ms_waited, now.io_ms_waited) / ios.max(1.0),
                 busy_percent: (delta(was.busy_ms, now.busy_ms) / (seconds * 10.0)).min(100.0),
+                queue: delta(was.queue_ms, now.queue_ms) / (seconds * 1000.0),
             })
         })
         .collect();
@@ -497,13 +503,15 @@ pub fn analyse(a: &Sample, b: &Sample, seconds: f64, peer: Option<Peer>) -> Diag
         "Check which disk is slow and which processes write to it.",
     );
     for d in &disks {
-        if d.busy_percent >= 80.0 && d.wait_ms >= 20.0 {
+        // The busy time undercounts on multi-queue devices: with asynchronous I/O (databases,
+        // io_uring) a saturated disk can show 60% busy while hundreds of requests wait.
+        if (d.busy_percent >= 80.0 || d.queue >= 8.0) && d.wait_ms >= 20.0 {
             add(
                 "disk",
                 Some(Level::Warn),
                 format!(
-                    "{} is busy {:.0}% and a request takes {:.0} ms.",
-                    d.name, d.busy_percent, d.wait_ms
+                    "{} is busy {:.0}%, {:.0} requests wait on average and a request takes {:.0} ms.",
+                    d.name, d.busy_percent, d.queue, d.wait_ms
                 ),
                 "Compare with what this kind of disk should deliver.",
             );
@@ -657,8 +665,8 @@ impl Diagnosis {
         ));
         for d in &self.disks {
             out.push_str(&format!(
-                "Disk {}: {:.0} IOPS, {:.1} ms per request, busy {:.0}%\n",
-                d.name, d.iops, d.wait_ms, d.busy_percent
+                "Disk {}: {:.0} IOPS, {:.1} ms per request, busy {:.0}%, queue {:.1}\n",
+                d.name, d.iops, d.wait_ms, d.busy_percent, d.queue
             ));
         }
         if let Some(p) = &self.peer {
@@ -799,6 +807,42 @@ mod tests {
         let areas: Vec<_> = d.findings.iter().map(|f| f.area).collect();
         assert_eq!(areas, ["network", "containers"]);
         assert!(d.render().contains("limited in 60%"));
+    }
+
+    #[test]
+    fn a_long_disk_queue_is_a_bottleneck_even_when_busy_time_is_low() {
+        // fio with libaio at depth 256 on a virtio disk: 57% busy, 258 requests in flight.
+        let at = |ios: u64, wait: u64, busy: u64, queue: u64| {
+            host(&[
+                ("proc/stat", "cpu  1 0 0 1 0 0 0 0\ncpu0 1\n"),
+                ("proc/meminfo", "MemTotal: 1000 kB\nMemAvailable: 900 kB\n"),
+                (
+                    "proc/diskstats",
+                    &format!("8 0 sda 0 0 0 0 {ios} 0 0 {wait} 256 {busy} {queue} 0 0 0 0\n"),
+                ),
+                ("sys/block/sda/dev", "8:0\n"),
+            ])
+        };
+        let (a, b) = (at(0, 0, 0, 0), at(60_000, 1_260_000, 2_850, 1_290_000));
+        let d = analyse(
+            &sample(a.path()).unwrap(),
+            &sample(b.path()).unwrap(),
+            5.0,
+            None,
+        );
+        assert_eq!(d.disks[0].busy_percent, 57.0);
+        assert_eq!(d.disks[0].queue, 258.0);
+        assert_eq!(d.findings[0].area, "disk");
+        assert!(d.render().contains("258 requests wait on average"));
+        // A deep queue that is served fast (NVMe) is not a bottleneck.
+        let (a, b) = (at(0, 0, 0, 0), at(600_000, 600_000, 2_850, 600_000));
+        let d = analyse(
+            &sample(a.path()).unwrap(),
+            &sample(b.path()).unwrap(),
+            5.0,
+            None,
+        );
+        assert!(d.findings.is_empty());
     }
 
     #[test]
