@@ -119,6 +119,26 @@ fn chosen(selection: Selection) -> Result<updates::Action> {
     Ok(updates::Action::Only(names))
 }
 
+/// Takes the finished lines out of `pending`, without apt's progress lines for programs.
+fn readable(pending: &mut Vec<u8>, last: bool) -> Vec<u8> {
+    let end = if last {
+        pending.len()
+    } else {
+        pending
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map_or(0, |i| i + 1)
+    };
+    pending
+        .drain(..end)
+        .collect::<Vec<u8>>()
+        .split_inclusive(|b| *b == b'\n')
+        .filter(|line| !line.starts_with(b"pmstatus:") && !line.starts_with(b"dlstatus:"))
+        .flatten()
+        .copied()
+        .collect()
+}
+
 /// Shows apt's log while it runs. apt has its own session, so a lost connection ends this
 /// program but not the upgrade.
 fn follow(action: &updates::Action) -> Result<()> {
@@ -126,12 +146,13 @@ fn follow(action: &updates::Action) -> Result<()> {
     println!("Log: {}", running.log.display());
     let mut log = std::fs::File::open(&running.log)?;
     let mut position = 0;
+    // An unfinished last line waits for its end.
+    let mut pending = Vec::new();
     loop {
         let status = running.child.try_wait()?;
         log.seek(std::io::SeekFrom::Start(position))?;
-        let mut new = Vec::new();
-        position += log.read_to_end(&mut new)? as u64;
-        std::io::stdout().write_all(&new)?;
+        position += log.read_to_end(&mut pending)? as u64;
+        std::io::stdout().write_all(&readable(&mut pending, status.is_some()))?;
         std::io::stdout().flush()?;
         if let Some(status) = status {
             anyhow::ensure!(
@@ -330,6 +351,15 @@ pub fn fix_apply_json(id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_lines_are_not_shown() {
+        let mut pending = b"Get:1 x\ndlstatus:1:5:a\npmsta".to_vec();
+        assert_eq!(readable(&mut pending, false), b"Get:1 x\n");
+        pending.extend_from_slice(b"tus:curl:50:b\nDone");
+        assert_eq!(readable(&mut pending, false), b"");
+        assert_eq!(readable(&mut pending, true), b"Done");
+    }
 
     #[test]
     fn only_the_previewed_packages_and_versions_pass() {
