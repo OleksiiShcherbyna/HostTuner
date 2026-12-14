@@ -61,9 +61,16 @@ pub struct Vm {
     pub distro: Distro,
     dir: PathBuf,
     port: u16,
-    child: Child,
+    /// `None` when attached to a running machine (`TW_VM_ATTACH`) instead of a QEMU child.
+    child: Option<Child>,
     _lock: fs::File,
     pub booted: String,
+}
+
+/// Marker written by `save_snapshot` in attach mode. It lives in /run, so a reboot clears it,
+/// just as the transient services the snapshot would have kept are gone after a reboot.
+fn attach_marker(tag: &str) -> String {
+    format!("/run/tw-xtask-snapshot-{tag}")
 }
 
 fn cache_root() -> PathBuf {
@@ -117,6 +124,9 @@ impl Vm {
             unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
             "another test is already using the {name} guest"
         );
+        if let Ok(port) = std::env::var("TW_VM_ATTACH") {
+            return Self::attach(d, dir, lock, &port, prefer);
+        }
         let port: u16 = std::env::var("TW_E2E_SSH_PORT")
             .ok()
             .and_then(|p| p.parse().ok())
@@ -204,12 +214,12 @@ impl Vm {
             distro: d,
             dir: dir.clone(),
             port,
-            child,
+            child: Some(child),
             _lock: lock,
             booted: load.clone().unwrap_or_else(|| "fresh".into()),
         };
         for _ in 0..100 {
-            if vm.child.try_wait()?.is_some() {
+            if vm.child.as_mut().unwrap().try_wait()?.is_some() {
                 bail!(
                     "qemu exited early; see {}",
                     dir.join("serial.log").display()
@@ -227,6 +237,43 @@ impl Vm {
             vm.save_snapshot("clean")?;
             fs::write(&ready, "")?;
         }
+        Ok(vm)
+    }
+
+    /// Uses a machine that is already running, for hosts where the QEMU x86-64 guest does not
+    /// fit (an ARM64 VM, for example): `TW_VM_ATTACH=<ssh port>` on 127.0.0.1, user `twtest`
+    /// with passwordless sudo, key in `~/.cache/tw-vm/<distro>/key`. There are no snapshots:
+    /// the scenarios leave the machine changed, so attach only to a disposable one.
+    fn attach(
+        d: Distro,
+        dir: PathBuf,
+        lock: fs::File,
+        port: &str,
+        prefer: Option<&str>,
+    ) -> Result<Vm> {
+        let port: u16 = port
+            .parse()
+            .context("TW_VM_ATTACH must be the SSH port of the running guest")?;
+        ensure!(
+            dir.join("key").exists(),
+            "TW_VM_ATTACH: no key at {}",
+            dir.join("key").display()
+        );
+        let mut vm = Vm {
+            distro: d,
+            dir,
+            port,
+            child: None,
+            _lock: lock,
+            booted: "attached".into(),
+        };
+        vm.wait_ssh(10)?;
+        if let Some(p) = prefer {
+            if vm.sudo(&format!("test -e {}", attach_marker(p)))?.ok() {
+                vm.booted = p.to_owned();
+            }
+        }
+        println!("{} attached on port {port} ({})", d.name, vm.booted);
         Ok(vm)
     }
 
@@ -451,6 +498,14 @@ impl Vm {
 
     /// Asks the guest to reboot and waits until SSH works again (the QEMU process stays up).
     pub fn reboot_and_wait(&self) -> Result<()> {
+        if self.child.is_none() {
+            let here = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+            let there = self.sudo("cat /proc/sys/kernel/random/boot_id")?.stdout;
+            ensure!(
+                here.trim() != there.trim(),
+                "the attached guest is the machine running this test: a reboot would end the test"
+            );
+        }
         // Under software emulation udev can miss the default 90 s for /boot and /boot/efi,
         // which drops the guest into emergency mode. This has nothing to do with `tw`.
         ensure!(
@@ -471,6 +526,13 @@ impl Vm {
     }
 
     pub fn save_snapshot(&self, tag: &str) -> Result<()> {
+        if self.child.is_none() {
+            ensure!(
+                self.sudo(&format!("touch {}", attach_marker(tag)))?.ok(),
+                "could not mark the attached guest as `{tag}`"
+            );
+            return Ok(());
+        }
         let mut sock = UnixStream::connect(self.dir.join("qmp"))?;
         sock.set_read_timeout(Some(Duration::from_secs(120)))?;
         let mut reader = BufReader::new(sock.try_clone()?);
@@ -503,7 +565,9 @@ impl Vm {
 
 impl Drop for Vm {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
