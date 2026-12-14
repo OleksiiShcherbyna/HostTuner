@@ -11,6 +11,8 @@ version=$(cargo pkgid -p tw-client | sed 's/.*[#@]//')
 dist=${DIST:-dist}
 app=dist/Tunewright.app
 mkdir -p "$dist" dist
+# twc refuses binaries that other users can change.
+chmod go-w "$dist"
 
 for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   arch=${target%%-*}
@@ -31,6 +33,8 @@ for arch in x86_64 aarch64; do
   # Exactly one file per architecture: the newest.
   cp "$(ls -t "$dist"/tw-*-"$arch"-linux-musl | head -n 1)" "$app/Contents/Resources/"
 done
+
+chmod -R go-w "$app"
 
 # The launcher ends at once, so that clicking the app again opens a new page.
 cat >"$app/Contents/MacOS/Tunewright" <<'LAUNCHER'

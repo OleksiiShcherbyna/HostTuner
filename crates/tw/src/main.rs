@@ -169,9 +169,6 @@ enum Command {
         /// File to write the full report to (default: standard output).
         #[arg(short, long)]
         output: Option<std::path::PathBuf>,
-        /// With --full and no --output: print the HTML page.
-        #[arg(long, requires = "full")]
-        html: bool,
     },
     Apply {
         /// Profile name; not needed with --config.
@@ -601,7 +598,6 @@ fn main() -> anyhow::Result<()> {
             full: true,
             profile,
             output,
-            html,
             ..
         } => {
             use tw_engine::fullreport;
@@ -616,7 +612,6 @@ fn main() -> anyhow::Result<()> {
                     std::fs::write(&path, text)?;
                     println!("Report written to {}", path.display());
                 }
-                None if html => print!("{}", fullreport::to_html(&text)),
                 None => print!("{text}"),
             }
         }

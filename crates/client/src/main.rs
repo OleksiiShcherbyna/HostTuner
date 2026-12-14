@@ -1,5 +1,6 @@
 //! `twc`: a local web interface that drives Tunewright on servers over the system `ssh`.
 mod actions;
+mod report;
 mod server;
 mod ssh;
 mod state;
@@ -24,7 +25,8 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
-    let mut bin_dir = std::env::var_os("TWC_TW_DIR").map(PathBuf::from);
+    // Only from the command line: the page cannot choose which programs are copied to servers.
+    let mut bin_dir: Option<PathBuf> = None;
     let mut port = 0u16;
     let mut browser = true;
     let mut args = std::env::args().skip(1);
@@ -51,18 +53,26 @@ fn run() -> Result<(), String> {
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    let app = Arc::new(state::App::new(state::config_dir(), bin_dir));
+    let config_dir = state::config_dir();
+    let app = Arc::new(state::App::new(config_dir.clone(), bin_dir));
     let server = server::Server::bind(port, app)?;
     let url = server.first_url();
-    println!("Tunewright is running. Open this address (it works once):\n  {url}");
-    println!("Press Ctrl+C or use the Quit button to stop.");
-    if browser && open_browser(&url).is_err() {
-        println!("Could not open a browser; open the address yourself.");
+    let opened = browser
+        && server
+            .redirect_file(&config_dir)
+            .and_then(|file| open_browser(&file))
+            .is_ok();
+    if opened {
+        println!("Tunewright is running. If no page opened, open this address (it works once):");
+    } else {
+        println!("Tunewright is running. Open this address (it works once):");
     }
+    println!("  {url}\nPress Ctrl+C or use the Quit button to stop.");
     server.run()
 }
 
-fn open_browser(url: &str) -> std::io::Result<()> {
+/// Opens a file, never the address itself: command lines are visible to other users.
+fn open_browser(file: &std::path::Path) -> std::io::Result<()> {
     let mut command = if cfg!(target_os = "macos") {
         Command::new("open")
     } else if cfg!(windows) {
@@ -73,7 +83,7 @@ fn open_browser(url: &str) -> std::io::Result<()> {
         Command::new("xdg-open")
     };
     let mut child = command
-        .arg(url)
+        .arg(file)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;

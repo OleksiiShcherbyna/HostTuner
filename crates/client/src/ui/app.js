@@ -1,5 +1,7 @@
 'use strict';
 // All text from servers goes into the page through text nodes, never as markup.
+// The one-time address is spent; a reload must not present it again.
+if (location.search) history.replaceState(null, '', '/');
 // The token comes with the first page only; a reload of this tab reads it back.
 let TOKEN = document.querySelector('meta[name=twc-token]').content;
 try {
@@ -49,7 +51,7 @@ const I18N = {
     hostTitle: 'Новый сервер', hostText: 'Отпечаток ключа сервера {name}. Сравните его с тем, что показывает консоль сервера или панель хостинга.', trust: 'Отпечаток верный, доверять',
     hostChanged: 'Ключ сервера изменился. Это может быть переустановка или перехват соединения. Проверьте и удалите старую запись из known_hosts вручную.',
     queued: 'в очереди', running: 'выполняется', done: 'готово', failed: 'ошибка', started: 'Запущено',
-    binaries: 'Программа tw для серверов', binariesHint: 'Папка со статическими файлами tw-*-linux-musl (после tests/release.sh это dist).', missing: 'не найдена',
+    stale: 'Список обновлений изменился после просмотра: ничего не установлено. Проверьте новый список.', binaries: 'Программа tw для серверов', binariesHint: 'Другую папку можно задать только при запуске: twc --bin-dir ПАПКА.', missing: 'не найдена',
   },
   en: {
     subtitle: 'server tuning', servers: 'Servers', add: '+ Add', all: 'All', noServers: 'No servers yet',
@@ -92,7 +94,7 @@ const I18N = {
     hostTitle: 'New server', hostText: 'Key fingerprint of {name}. Compare it with what the server console or your hosting panel shows.', trust: 'The fingerprint is right, trust it',
     hostChanged: 'The server key has changed. It may be a reinstall or someone intercepting the connection. Check, then remove the old known_hosts entry yourself.',
     queued: 'queued', running: 'running', done: 'done', failed: 'failed', started: 'Started',
-    binaries: 'The tw program for servers', binariesHint: 'Folder with the static files tw-*-linux-musl (dist after tests/release.sh).', missing: 'not found',
+    stale: 'The list of updates changed after the preview: nothing was installed. Review the new list.', binaries: 'The tw program for servers', binariesHint: 'Another folder can be chosen only at start: twc --bin-dir DIR.', missing: 'not found',
   },
 };
 
@@ -370,14 +372,10 @@ function serverDialog(server) {
 }
 
 function settingsDialog() {
-  const input = h('input', { placeholder: '/path/to/dist' });
   const body = h('div', { class: 'stack' }, h('h3', null, t('binaries')),
-    (ui.data?.binaries || []).map((b) => h('div', { class: 'row' }, badge(b.arch, b.path ? 'good' : 'warn'), h('span', { class: 'mono small' }, b.path || t('missing')))),
-    h('label', { class: 'field' }, h('span', null, t('binariesHint')), input));
-  modal(t('settings'), body, (close) => [
-    h('button', { onclick: close }, t('close')),
-    h('button', { class: 'primary', onclick: async () => { await api('/api/settings', { bin_dir: input.value.trim() }); close(); poll(); } }, t('save')),
-  ]);
+    (ui.data?.binaries || []).map((b) => h('div', { class: 'row' }, badge(b.arch, b.path ? 'good' : 'warn'), h('span', { class: 'mono small' }, b.path || b.error || t('missing')))),
+    h('p', { class: 'muted small' }, t('binariesHint')));
+  modal(t('settings'), body, (close) => [h('button', { onclick: close }, t('close'))]);
 }
 
 // ---------------------------------------------------------------- actions
@@ -426,8 +424,15 @@ async function upgrade(ids, choose) {
       h('pre', null, p.job.result.map((x) => `${x.name}  ${x.old || '(' + t('newDep') + ')'} → ${x.new}`).join('\n')));
   }), h('div', { class: 'banner' }, t('upgradeWarn')));
   consent({ words: ['UPGRADE'], lines, ids: ready.map((p) => p.id), danger: true, run: async (words) => {
-    await Promise.all(ready.map((p) => start('upgrade', [p.id], p.params, words)));
-    for (const p of ready) { form(p.id).chosen.clear(); start('updates', [p.id]); start('overview', [p.id]); }
+    // The server installs only if apt still proposes exactly the list shown above.
+    const done = await Promise.all(ready.map((p) => start('upgrade', [p.id], { ...p.params, plan: p.job.result }, words)));
+    const stale = ready.filter((p, i) => done[i][0]?.kind === 'stale-plan').map((p) => p.id);
+    for (const p of ready) {
+      if (!stale.includes(p.id)) form(p.id).chosen.clear();
+      start('updates', [p.id]); start('overview', [p.id]);
+    }
+    // Show the new list and ask again.
+    if (stale.length) { toast(t('stale')); upgrade(stale, choose); }
   } });
 }
 

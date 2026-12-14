@@ -2,6 +2,7 @@
 //! memory; the file on disk keeps addresses and names.
 use crate::{
     actions::{self, Output, Step},
+    report,
     ssh::{self, Auth, HostKey, Secret, Target},
 };
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,8 @@ use std::{
 const PARALLEL: usize = 8;
 const KEPT_JOBS: usize = 200;
 const LOG_LIMIT: usize = 200 * 1024;
+/// What `tw updates apply --expect-stdin` says when the list is no longer the previewed one.
+const STALE: &str = "changed since the preview";
 
 /// A panic in one job must not stop the whole program.
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -54,6 +57,28 @@ pub struct Saved {
     pub auth: String,
     pub key_path: String,
     pub group: String,
+}
+
+/// Where a server is and how to log in there.
+#[derive(Clone, Default, PartialEq)]
+pub struct Endpoint {
+    host: String,
+    port: Option<u16>,
+    user: String,
+    auth: String,
+    key_path: String,
+}
+
+impl Saved {
+    fn endpoint(&self) -> Endpoint {
+        Endpoint {
+            host: self.host.clone(),
+            port: self.port,
+            user: self.user.clone(),
+            auth: self.auth.clone(),
+            key_path: self.key_path.clone(),
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -164,6 +189,9 @@ pub struct Job {
     pub server: u64,
     pub action: String,
     pub params: Value,
+    /// The server entry as it was when the person asked. A job never follows a later edit.
+    #[serde(skip)]
+    pub endpoint: Endpoint,
     /// `queued`, `running`, `done` or `failed`.
     pub state: &'static str,
     pub log: String,
@@ -193,7 +221,6 @@ struct Inner {
     pending: Vec<Pending>,
     host_keys: HashMap<u64, HostKey>,
     locks: HashMap<u64, Arc<Mutex<()>>>,
-    bin_dir: Option<PathBuf>,
     next: u64,
 }
 
@@ -201,6 +228,8 @@ pub struct App {
     inner: Mutex<Inner>,
     slots: (Mutex<usize>, Condvar),
     config_dir: PathBuf,
+    /// From the command line only.
+    bin_dir: Option<PathBuf>,
 }
 
 struct Failure {
@@ -225,10 +254,7 @@ impl From<&str> for Failure {
 
 impl App {
     pub fn new(config_dir: PathBuf, bin_dir: Option<PathBuf>) -> Self {
-        let mut inner = Inner {
-            bin_dir,
-            ..Inner::default()
-        };
+        let mut inner = Inner::default();
         let saved: Vec<Saved> = std::fs::read(config_dir.join("servers.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -241,6 +267,7 @@ impl App {
             inner: Mutex::new(inner),
             slots: (Mutex::new(0), Condvar::new()),
             config_dir,
+            bin_dir,
         }
     }
 
@@ -358,10 +385,6 @@ impl App {
         self.save(&inner.servers)
     }
 
-    pub fn set_bin_dir(&self, dir: &str) {
-        locked(&self.inner).bin_dir = (!dir.is_empty()).then(|| PathBuf::from(dir));
-    }
-
     /// Accepts the fingerprint that was shown for this server.
     pub fn trust(&self, server: u64, fingerprints: &[String]) -> Result<(), String> {
         let mut inner = locked(&self.inner);
@@ -396,9 +419,9 @@ impl App {
             .collect();
         let binaries: Vec<Value> = ["x86_64", "aarch64"]
             .iter()
-            .map(|arch| {
-                let found = find_binary(inner.bin_dir.as_deref(), arch);
-                json!({"arch": arch, "path": found.map(|p| p.display().to_string())})
+            .map(|arch| match find_binary(self.bin_dir.as_deref(), arch) {
+                Ok(found) => json!({"arch": arch, "path": found.map(|p| p.display().to_string())}),
+                Err(error) => json!({"arch": arch, "path": null, "error": error}),
             })
             .collect();
         let servers: Vec<Value> = inner
@@ -465,6 +488,12 @@ impl App {
                 return Err("no such server".into());
             }
             for server in servers {
+                let endpoint = inner
+                    .servers
+                    .iter()
+                    .find(|s| s.id == server)
+                    .map(|s| s.saved.endpoint())
+                    .unwrap_or_default();
                 inner.next += 1;
                 let id = inner.next;
                 inner.jobs.push(Job {
@@ -472,6 +501,7 @@ impl App {
                     server,
                     action: action.clone(),
                     params: params.clone(),
+                    endpoint,
                     state: "queued",
                     log: String::new(),
                     result: Value::Null,
@@ -508,8 +538,12 @@ impl App {
         }
     }
 
-    fn update_server(&self, id: u64, change: impl FnOnce(&mut Server)) {
-        if let Some(server) = locked(&self.inner).servers.iter_mut().find(|s| s.id == id) {
+    /// Records what a job found, unless the entry was edited while the job ran.
+    fn update_server(&self, job: &Job, change: impl FnOnce(&mut Server)) {
+        let mut inner = locked(&self.inner);
+        if let Some(server) = inner.servers.iter_mut().find(|s| s.id == job.server)
+            && server.saved.endpoint() == job.endpoint
+        {
             change(server);
         }
     }
@@ -553,7 +587,7 @@ impl App {
                     let target = locked(&self.inner)
                         .servers
                         .iter()
-                        .find(|s| s.id == job.server)
+                        .find(|s| s.id == job.server && s.saved.endpoint() == job.endpoint)
                         .and_then(|s| s.target().ok());
                     match target.map(|t| ssh::scan_host_key(&t)) {
                         Some(Ok(key)) => {
@@ -573,7 +607,7 @@ impl App {
                 };
                 if !state.is_empty() {
                     let message = message.clone();
-                    self.update_server(job.server, |s| {
+                    self.update_server(job, |s| {
                         s.state = state;
                         s.message = message;
                         s.probe = None;
@@ -595,7 +629,7 @@ impl App {
         match job.action.as_str() {
             "overview" => {
                 let value = value.clone();
-                self.update_server(job.server, |s| {
+                self.update_server(job, |s| {
                     s.overview = Some(value);
                     s.checked = now();
                 });
@@ -633,6 +667,14 @@ impl App {
             .find(|s| s.id == job.server)
             .cloned()
             .ok_or("no such server")?;
+        if server.saved.endpoint() != job.endpoint {
+            return Err(Failure {
+                kind: "edited",
+                message:
+                    "The server settings were changed after this was requested; nothing was run"
+                        .into(),
+            });
+        }
         let target = server.target()?;
         let sudo_password = if server.sudo_password.is_empty() {
             server.password.clone()
@@ -646,7 +688,7 @@ impl App {
             _ => {
                 let probe = probe_server(&target, &sudo_password)?;
                 let copy = probe.clone();
-                self.update_server(job.server, |s| {
+                self.update_server(job, |s| {
                     s.probe = Some(copy);
                     s.state = "ok";
                     s.message.clear();
@@ -657,14 +699,13 @@ impl App {
         let Some(step) = step else {
             return Ok(json!(probe));
         };
-        let bin_dir = locked(&self.inner).bin_dir.clone();
-        let path = find_binary(bin_dir.as_deref(), &probe.arch).ok_or_else(|| {
+        let path = find_binary(self.bin_dir.as_deref(), &probe.arch)?.ok_or_else(|| {
             format!(
-                "There is no Linux binary of tw for {}. Build it with tests/release.sh and point the settings to the dist directory.",
+                "There is no Linux binary of tw for {}. Build it with tests/release.sh and start twc with --bin-dir dist.",
                 probe.arch
             )
         })?;
-        let binary = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let binary = read_binary(&path)?;
         let marker = format!("TWC-BEGIN-{}", crate::random_hex(8));
         let script = ssh::payload_script(&marker, binary.len(), &step.args);
         let quoted = ssh::quote(&script);
@@ -681,8 +722,9 @@ impl App {
         input.extend_from_slice(marker.as_bytes());
         input.push(b'\n');
         input.extend_from_slice(&binary);
-        for word in &step.words {
-            input.extend_from_slice(word.as_bytes());
+        let words = step.words.iter().copied();
+        for line in step.expect.as_deref().into_iter().chain(words) {
+            input.extend_from_slice(line.as_bytes());
             input.push(b'\n');
         }
         let text_output = step.output == Output::Text;
@@ -707,13 +749,19 @@ impl App {
                     message: last_lines(&out.stderr),
                 });
             }
+            _ if out.stderr.contains(STALE) => {
+                return Err(Failure {
+                    kind: "stale-plan",
+                    message: last_lines(&out.stderr),
+                });
+            }
             _ => return Err(explain(&out.stderr).into()),
         }
         Ok(match step.output {
             Output::Json => serde_json::from_str(&stdout)
                 .map_err(|e| format!("the server's answer could not be read: {e}"))?,
             Output::Text => json!({"text": stdout}),
-            Output::Html => json!({"html": stdout}),
+            Output::Report => json!({"html": report::to_html(&stdout)}),
         })
     }
 }
@@ -890,28 +938,104 @@ fn is_linux_binary(path: &Path, arch: &str) -> bool {
         && u16::from_le_bytes([header[18], header[19]]) == machine
 }
 
-pub fn find_binary(chosen: Option<&Path>, arch: &str) -> Option<PathBuf> {
-    let mut dirs = Vec::new();
-    match chosen {
-        Some(path) if path.is_file() => {
-            return is_linux_binary(path, arch).then(|| path.to_owned());
-        }
-        Some(path) => dirs.push(path.to_owned()),
-        None => {
-            if let Ok(own) = std::env::current_exe()
-                && let Some(dir) = own.parent()
-            {
-                dirs.push(dir.to_owned());
-                // Inside Tunewright.app the binaries are in Contents/Resources.
-                dirs.push(dir.join("../Resources"));
-                dirs.push(dir.join("../../dist"));
-            }
-            dirs.push(PathBuf::from("dist"));
-        }
+/// Where to look without `--bin-dir`: next to the program, never in the current directory,
+/// which may be anyone's.
+fn default_dirs(program_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![
+        program_dir.to_owned(),
+        // Inside Tunewright.app the binaries are in Contents/Resources.
+        program_dir.join("../Resources"),
+    ];
+    // `target/debug/twc` in a source tree.
+    if cfg!(debug_assertions) {
+        dirs.push(program_dir.join("../../dist"));
     }
-    dirs.into_iter().find_map(|dir| {
-        let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
-            .ok()?
+    dirs
+}
+
+/// These programs run as root on every server, so nobody else on this computer may be able to
+/// change them: the owner is this user or root, and group and others cannot write.
+#[cfg(unix)]
+fn check_owner(path: &Path, meta: &std::fs::Metadata) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    unsafe extern "C" {
+        /// Always succeeds and touches no memory.
+        safe fn getuid() -> u32;
+    }
+    if meta.uid() != 0 && meta.uid() != getuid() {
+        return Err(format!(
+            "{} belongs to another user, so it is not used",
+            path.display()
+        ));
+    }
+    if meta.mode() & 0o022 != 0 {
+        return Err(format!(
+            "{0} can be written by other users, so it is not used. Run: chmod go-w \"{0}\"",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn check_owner(_: &Path, _: &std::fs::Metadata) -> Result<(), String> {
+    Ok(())
+}
+
+/// The real file behind `path`, once it and its directory have passed `check_owner`.
+fn trusted(path: &Path) -> Result<PathBuf, String> {
+    let real = path
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    for item in [path.parent(), real.parent(), Some(real.as_path())]
+        .into_iter()
+        .flatten()
+    {
+        // A bare file name has an empty parent: the current directory.
+        let item = if item.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            item
+        };
+        let meta = std::fs::metadata(item).map_err(|e| format!("{}: {e}", item.display()))?;
+        check_owner(item, &meta)?;
+    }
+    Ok(real)
+}
+
+/// Reads a binary that `find_binary` returned, checking the very file that is opened.
+fn read_binary(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    check_owner(path, &file.metadata().map_err(failed)?)?;
+    let mut binary = Vec::new();
+    file.read_to_end(&mut binary).map_err(failed)?;
+    Ok(binary)
+}
+
+/// The newest usable `tw` for `arch`. An error says why the one that is there is not used.
+pub fn find_binary(chosen: Option<&Path>, arch: &str) -> Result<Option<PathBuf>, String> {
+    let dirs = match chosen {
+        Some(path) if path.is_file() => {
+            return if is_linux_binary(path, arch) {
+                trusted(path).map(Some)
+            } else {
+                Ok(None)
+            };
+        }
+        Some(path) => vec![path.to_owned()],
+        None => std::env::current_exe()
+            .ok()
+            .and_then(|own| own.parent().map(default_dirs))
+            .unwrap_or_default(),
+    };
+    let mut refused = None;
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut found: Vec<PathBuf> = entries
             .flatten()
             .map(|e| e.path())
             .filter(|p| {
@@ -923,8 +1047,14 @@ pub fn find_binary(chosen: Option<&Path>, arch: &str) -> Option<PathBuf> {
             .collect();
         // With several versions in one directory the highest wins.
         found.sort_by_cached_key(|p| version_key(&p.to_string_lossy()));
-        found.pop()
-    })
+        if let Some(newest) = found.pop() {
+            match trusted(&newest) {
+                Ok(real) => return Ok(Some(real)),
+                Err(e) => refused = refused.or(Some(e)),
+            }
+        }
+    }
+    refused.map_or(Ok(None), Err)
 }
 
 /// The numbers in a file name, so that 0.10.0 is newer than 0.9.0.
@@ -996,6 +1126,85 @@ mod tests {
                 .is_err()
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_job_does_not_follow_an_edited_server() {
+        let dir = temp();
+        let app = Arc::new(App::new(dir.clone(), None));
+        let first = json!({"host":"web1.invalid","auth":"agent"});
+        let id = app.put_server(&first).unwrap();
+        for (field, value) in [
+            ("host", "web2.invalid"),
+            ("port", "2222"),
+            ("user", "admin"),
+            ("auth", "password"),
+        ] {
+            let mut entry = first.clone();
+            entry["id"] = json!(id);
+            app.put_server(&entry).unwrap();
+            // Holding the server's lock keeps the job waiting while the entry is edited.
+            let lock = Arc::clone(locked(&app.inner).locks.entry(id).or_default());
+            let held = locked(&lock);
+            let job = app
+                .start(&json!({"action":"connect","servers":[id]}))
+                .unwrap()[0];
+            entry[field] = json!(value);
+            app.put_server(&entry).unwrap();
+            drop(held);
+            let started = std::time::Instant::now();
+            while app.busy() {
+                assert!(started.elapsed() < Duration::from_secs(30));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // A change of address also drops finished jobs, but not one still waiting.
+            let job = app.job(job).unwrap();
+            assert_eq!((job.state, job.kind), ("failed", "edited"), "{field}");
+            assert_eq!(app.snapshot()["servers"][0]["state"], "new", "{field}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_binaries_that_others_cannot_change_are_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let chmod = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let dir = temp();
+        let binary = dir.join("tw-1.0.0-x86_64-linux-musl");
+        let mut header = [0u8; 20];
+        header[..4].copy_from_slice(b"\x7fELF");
+        header[18] = 62;
+        std::fs::write(&binary, header).unwrap();
+        chmod(&dir, 0o755);
+        chmod(&binary, 0o755);
+        for chosen in [&dir, &binary] {
+            let found = find_binary(Some(chosen), "x86_64").unwrap().unwrap();
+            assert_eq!(found, binary.canonicalize().unwrap());
+            assert_eq!(read_binary(&found).unwrap(), header);
+        }
+        assert_eq!(find_binary(Some(&dir), "aarch64"), Ok(None));
+        for (path, mode) in [
+            (&binary, 0o775),
+            (&binary, 0o757),
+            (&dir, 0o775),
+            (&dir, 0o777),
+        ] {
+            chmod(path, mode);
+            let error = find_binary(Some(&dir), "x86_64").unwrap_err();
+            assert!(error.contains("chmod go-w"), "{error}");
+            chmod(path, 0o755);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_current_directory_is_not_searched() {
+        for dir in default_dirs(Path::new("/opt/twc/bin")) {
+            assert!(dir.starts_with("/opt/twc/bin"), "{dir:?}");
+        }
     }
 
     #[test]

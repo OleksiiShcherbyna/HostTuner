@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -17,6 +18,14 @@ const BODY_LIMIT: usize = 512 * 1024;
 const CONNECTIONS: usize = 32;
 /// Without a request for this long and nothing running, the program stops.
 const IDLE: Duration = Duration::from_secs(30 * 60);
+/// A whole request has to arrive within this time, however slowly its bytes trickle in.
+const REQUEST: Duration = Duration::from_secs(10);
+/// Shown, before the program stops, to whoever presents an address that was already used.
+const TICKET_TAKEN: &str = "This one-time address was already used or is wrong, so twc has stopped. \
+If you did not open it yourself, another user of this computer may have: check your servers, \
+then start twc again.\n\n\
+Этот одноразовый адрес уже использован или неверен, поэтому twc остановлен. Если вы его не \
+открывали, это мог сделать другой пользователь компьютера: проверьте серверы и запустите twc снова.\n";
 
 const HTML: &str = include_str!("ui/index.html");
 const CSS: &str = include_str!("ui/style.css");
@@ -29,9 +38,24 @@ struct Secrets {
     /// Lets the browser reload the page. Cookies are shared by every port on 127.0.0.1, so it
     /// only gets the page without the token; the tab keeps the token in its own storage.
     cookie: String,
-    /// In the address that opens the browser; good for one use, because other users of this
-    /// computer can see command lines.
+    /// In the address that opens the page; good for one use.
     ticket: Mutex<Option<String>>,
+    /// The private file that sends the browser to that address, so that the address is not on a
+    /// command line, which other users of this computer can read.
+    redirect: Mutex<Option<PathBuf>>,
+}
+
+impl Secrets {
+    fn forget_redirect(&self) {
+        if let Some(file) = self
+            .redirect
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = std::fs::remove_file(file);
+        }
+    }
 }
 
 struct Shared {
@@ -73,6 +97,8 @@ pub struct Response {
     pub kind: &'static str,
     pub body: Vec<u8>,
     pub headers: Vec<(&'static str, String)>,
+    /// The program stops after sending this.
+    pub fatal: bool,
 }
 
 impl Response {
@@ -82,6 +108,7 @@ impl Response {
             kind: "application/json",
             body: value.to_string().into_bytes(),
             headers: Vec::new(),
+            fatal: false,
         }
     }
     fn refuse(status: u16, message: &str) -> Self {
@@ -179,6 +206,7 @@ fn page(secrets: &Secrets, token: &str) -> Response {
                 ),
             ),
         ],
+        fatal: false,
     }
 }
 
@@ -206,11 +234,21 @@ fn respond(shared: &Shared, request: &Request) -> Response {
             let fresh = matches!((ticket.as_deref(), used), (Some(a), Some(b)) if same(a, b));
             if fresh {
                 *ticket = None;
+                secrets.forget_redirect();
             }
             if fresh {
                 page(secrets, &secrets.token)
             } else if cookie {
                 page(secrets, "")
+            } else if used.is_some() {
+                // Someone else may have got in first: nothing stays running for them.
+                Response {
+                    status: 403,
+                    kind: "text/plain; charset=utf-8",
+                    body: TICKET_TAKEN.into(),
+                    headers: Vec::new(),
+                    fatal: true,
+                }
             } else {
                 Response::refuse(
                     403,
@@ -263,10 +301,6 @@ fn api(app: &Arc<App>, path: &str, body: &Value) -> Result<Value, String> {
             app.trust(id()?, &fingerprints)?;
             json!({})
         }
-        "/api/settings" => {
-            app.set_bin_dir(body["bin_dir"].as_str().unwrap_or_default());
-            json!({})
-        }
         "/api/quit" => json!({ "quit": true }),
         _ => return Err("not found".into()),
     })
@@ -296,10 +330,31 @@ fn write_response(mut stream: impl Write, response: &Response) -> std::io::Resul
     stream.flush()
 }
 
+/// Reads from a connection until a fixed moment. A plain read timeout starts again with every
+/// byte, so one slow sender could hold a connection for ever.
+struct Deadline<'a> {
+    stream: &'a TcpStream,
+    until: Instant,
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buffer)
+    }
+}
+
 fn handle(shared: &Shared, stream: TcpStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-    let Ok(request) = read_request(&stream) else {
+    let deadline = Deadline {
+        stream: &stream,
+        until: Instant::now() + REQUEST,
+    };
+    let Ok(request) = read_request(deadline) else {
         return;
     };
     let response = respond(shared, &request);
@@ -307,7 +362,13 @@ fn handle(shared: &Shared, stream: TcpStream) {
         *shared.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
     }
     let _ = write_response(&stream, &response);
+    if response.fatal {
+        shared.secrets.forget_redirect();
+        eprintln!("twc: {TICKET_TAKEN}");
+        std::process::exit(1);
+    }
     if response.status == 200 && request.path == "/api/quit" {
+        shared.secrets.forget_redirect();
         std::process::exit(0);
     }
 }
@@ -325,6 +386,7 @@ impl Server {
                     token: random_hex(32),
                     cookie: random_hex(32),
                     ticket: Mutex::new(Some(random_hex(32))),
+                    redirect: Mutex::new(None),
                 },
                 app,
                 last: Mutex::new(Instant::now()),
@@ -343,6 +405,33 @@ impl Server {
         )
     }
 
+    /// Writes a page that leads to `first_url` into a directory only this user can open.
+    pub fn redirect_file(&self, config_dir: &Path) -> std::io::Result<PathBuf> {
+        let dir = config_dir.join("open");
+        std::fs::create_dir_all(&dir)?;
+        crate::ssh::private(config_dir, 0o700)?;
+        crate::ssh::private(&dir, 0o700)?;
+        let file = dir.join(format!("{}.html", random_hex(16)));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        // The address is digits and hexadecimal, so it needs no escaping.
+        let url = self.first_url();
+        write!(
+            options.open(&file)?,
+            "<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">\
+             <meta http-equiv=\"refresh\" content=\"0;url={url}\"><title>Tunewright</title>\
+             <a href=\"{url}\">Tunewright</a>"
+        )?;
+        let redirect = &self.shared.secrets.redirect;
+        *redirect.lock().unwrap_or_else(|e| e.into_inner()) = Some(file.clone());
+        Ok(file)
+    }
+
     pub fn run(self) -> Result<(), String> {
         let shared = Arc::clone(&self.shared);
         std::thread::spawn(move || {
@@ -354,6 +443,7 @@ impl Server {
                     .unwrap_or_else(|e| e.into_inner())
                     .elapsed();
                 if idle > IDLE && !shared.app.busy() {
+                    shared.secrets.forget_redirect();
                     std::process::exit(0);
                 }
             }
@@ -411,14 +501,23 @@ mod tests {
         assert_eq!(get("/", &host, ""), 403, "no token");
         assert_eq!(get(&format!("/?{ticket}"), "evil.example", ""), 403);
         assert_eq!(get(&format!("/?{ticket}"), &host, ""), 200);
-        assert_eq!(get(&format!("/?{ticket}"), &host, ""), 403, "one use");
+        let again = |target: &str| respond(shared, &request("GET", target, &[("Host", &host)]));
+        let second = again(&format!("/?{ticket}"));
+        assert!(
+            second.status == 403 && second.fatal,
+            "a second use stops twc"
+        );
+        assert!(again("/?t=0").fatal, "so does a wrong ticket");
+        assert!(!again("/").fatal && !again("/favicon.ico").fatal);
         let cookie = format!("a=b; twc{}={}", secrets.port, secrets.cookie);
         let reload = respond(
             shared,
             &request("GET", "/", &[("Host", &host), ("Cookie", &cookie)]),
         );
-        assert_eq!(reload.status, 200);
+        assert!(reload.status == 200 && !reload.fatal);
         assert!(!String::from_utf8_lossy(&reload.body).contains(&secrets.token));
+        // The browser may reload the first address; with its cookie that is no second use.
+        assert_eq!(get(&format!("/?{ticket}"), &host, &cookie), 200);
 
         let post = |headers: &[(&str, &str)]| {
             respond(shared, &request("POST", "/api/state", headers)).status
@@ -464,6 +563,60 @@ mod tests {
                 "server text must only be inserted as text"
             );
         }
+    }
+
+    #[test]
+    fn the_address_reaches_the_browser_through_a_private_file() {
+        let server = server();
+        let dir = std::env::temp_dir().join(format!("twc-test-{}", random_hex(8)));
+        let file = server.redirect_file(&dir).unwrap();
+        let url = server.first_url();
+        assert!(std::fs::read_to_string(&file).unwrap().contains(&url));
+        assert!(
+            !file
+                .to_str()
+                .unwrap()
+                .contains(url.split_once("t=").unwrap().1)
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&file), 0o600);
+            assert_eq!(mode(file.parent().unwrap()), 0o700);
+        }
+        // Used once, the file is gone.
+        let host = format!("127.0.0.1:{}", server.shared.secrets.port);
+        let target = url.strip_prefix(&format!("http://{host}")).unwrap();
+        respond(&server.shared, &request("GET", target, &[("Host", &host)]));
+        assert!(!file.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_slow_request_is_cut_off() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let sender = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            // A byte at a time, each well within any per-read timeout.
+            for byte in b"GET / HTTP/1.1\r\nX: ".iter().chain([b'a'; 200].iter()) {
+                if stream.write_all(&[*byte]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let stream = listener.accept().unwrap().0;
+        let started = Instant::now();
+        let deadline = Deadline {
+            stream: &stream,
+            until: started + Duration::from_millis(400),
+        };
+        assert!(read_request(deadline).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(stream);
+        sender.join().unwrap();
     }
 
     #[test]

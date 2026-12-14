@@ -7,6 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(cargo pkgid -p tw | sed 's/.*[#@]//')
 mkdir -p dist
+# twc refuses binaries in a directory that others can write to.
+chmod go-w dist
 rm -f dist/SHA256SUMS
 for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   arch=${target%%-*}

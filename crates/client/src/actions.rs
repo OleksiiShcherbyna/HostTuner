@@ -22,13 +22,16 @@ pub const FIXES: [&str; 4] = [
 pub enum Output {
     Json,
     Text,
-    Html,
+    /// Markdown that becomes the downloadable page here.
+    Report,
 }
 
 #[derive(Debug)]
 pub struct Step {
     /// Arguments of `tw`.
     pub args: Vec<String>,
+    /// Sent to `tw` before the words: the list of updates the person agreed to.
+    pub expect: Option<String>,
     /// Lines typed into `tw` when it asks.
     pub words: Vec<&'static str>,
     pub output: Output,
@@ -62,6 +65,35 @@ pub fn valid_package(name: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-.:".contains(c))
         && !name.ends_with('-')
+}
+
+fn valid_version(version: &str) -> bool {
+    version.len() <= 200
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.:~".contains(c))
+}
+
+/// The previewed updates as `[[name, old, new], ...]`. `old` is empty for a new dependency.
+fn previewed(params: &Value) -> Result<String, String> {
+    let list = params["plan"]
+        .as_array()
+        .filter(|list| !list.is_empty())
+        .ok_or("Preview the updates first")?;
+    let mut lines = Vec::with_capacity(list.len());
+    for package in list {
+        let (name, old, new) = (
+            text(package, "name"),
+            package["old"].as_str(),
+            text(package, "new"),
+        );
+        let old = old.ok_or("Unexpected package list")?;
+        if !valid_package(name) || !valid_version(old) || new.is_empty() || !valid_version(new) {
+            return Err("Unexpected package list".into());
+        }
+        lines.push([name, old, new]);
+    }
+    Ok(serde_json::json!(lines).to_string())
 }
 
 pub fn valid_service(name: &str) -> bool {
@@ -127,6 +159,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
     let mut output = Output::Json;
     let mut minutes = 10;
     let mut urgent = false;
+    let mut expect = None;
     let list = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let selection = |args: &mut Vec<String>| -> Result<(), String> {
         match choice(params, "mode", &["all", "security", "selected"])? {
@@ -177,8 +210,10 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         "upgrade" => {
             output = Output::Text;
             minutes = 120;
-            let mut args = list(&["updates", "apply"]);
+            let mut args = list(&["updates", "apply", "--expect-stdin"]);
             selection(&mut args)?;
+            // Whatever the selection, only the list that was shown may be installed.
+            expect = Some(previewed(params)?);
             args
         }
         "services" => list(&["services", "list", "--json"]),
@@ -253,9 +288,9 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             vec!["rollback".into(), id(params)?]
         }
         "report" => {
-            output = Output::Html;
+            output = Output::Report;
             let profile = choice(params, "profile", &PROFILES)?;
-            list(&["report", "--full", "--html", "--profile", profile])
+            list(&["report", "--full", "--profile", profile])
         }
         "latency" => {
             output = Output::Text;
@@ -274,6 +309,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
     };
     Ok(Step {
         args,
+        expect,
         words,
         output,
         timeout: Duration::from_secs(minutes * 60),
@@ -293,7 +329,10 @@ mod tests {
     #[test]
     fn every_change_needs_its_typed_word() {
         for (action, params) in [
-            ("upgrade", json!({"mode":"all"})),
+            (
+                "upgrade",
+                json!({"mode":"all","plan":[{"name":"curl","old":"1","new":"2"}]}),
+            ),
             ("restart", json!({"services":["nginx.service"]})),
             ("fix-apply", json!({"fix":"firewall-ufw"})),
             ("fix-confirm", json!({"id":"1-2"})),
@@ -342,9 +381,23 @@ mod tests {
         ] {
             assert!(build(action, &params, &ok).is_err(), "{action} {params}");
         }
+        // Without the previewed list, or with a doubtful one, nothing is upgraded.
+        for plan in [
+            json!(null),
+            json!([]),
+            json!([{"name":"curl","old":"1","new":""}]),
+            json!([{"name":"curl","old":"1","new":"2\nUPGRADE"}]),
+            json!([{"name":"-y","old":"1","new":"2"}]),
+        ] {
+            for mode in ["all", "security"] {
+                let params = json!({"mode":mode,"plan":plan});
+                assert!(build("upgrade", &params, &ok).is_err(), "{params}");
+            }
+        }
         let step = build(
             "upgrade",
-            &json!({"mode":"selected","packages":["curl","libc6:arm64"]}),
+            &json!({"mode":"selected","packages":["curl","libc6:arm64"],
+                "plan":[{"name":"curl","old":"8.5.0-2ubuntu10","new":"1:8.5.0~bpo+1"}]}),
             &ok,
         )
         .unwrap();
@@ -353,11 +406,16 @@ mod tests {
             [
                 "updates",
                 "apply",
+                "--expect-stdin",
                 "--package",
                 "curl",
                 "--package",
                 "libc6:arm64"
             ]
+        );
+        assert_eq!(
+            step.expect.as_deref(),
+            Some(r#"[["curl","8.5.0-2ubuntu10","1:8.5.0~bpo+1"]]"#)
         );
     }
 }

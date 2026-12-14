@@ -42,6 +42,10 @@ pub enum UpdatesAction {
     Apply {
         #[command(flatten)]
         selection: Selection,
+        /// First read one line, `[["name","old","new"],...]`, and refuse unless apt would
+        /// install exactly that.
+        #[arg(long)]
+        expect_stdin: bool,
     },
 }
 
@@ -141,6 +145,26 @@ fn follow(action: &updates::Action) -> Result<()> {
     }
 }
 
+/// Name, installed version (empty for a new dependency) and new version.
+type Expected = Vec<(String, String, String)>;
+
+fn read_expected() -> Result<Expected> {
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    serde_json::from_str(line.trim()).context("the expected list of updates could not be read")
+}
+
+/// The order apt names the packages in does not matter.
+fn same_plan(plan: &[updates::Package], mut expected: Expected) -> bool {
+    let mut found: Expected = plan
+        .iter()
+        .map(|p| (p.name.clone(), p.old.clone(), p.new.clone()))
+        .collect();
+    found.sort();
+    expected.sort();
+    found == expected
+}
+
 pub fn updates_command(action: UpdatesAction) -> Result<()> {
     match action {
         UpdatesAction::List { json } => {
@@ -173,10 +197,20 @@ pub fn updates_command(action: UpdatesAction) -> Result<()> {
                 println!("{} package(s) would change.", plan.len());
             }
         }
-        UpdatesAction::Apply { selection } => {
+        UpdatesAction::Apply {
+            selection,
+            expect_stdin,
+        } => {
             crate::require_root()?;
+            let expected = expect_stdin.then(read_expected).transpose()?;
             let action = chosen(selection)?;
             let plan = updates::simulate(&action)?;
+            if let Some(expected) = expected {
+                anyhow::ensure!(
+                    same_plan(&plan, expected),
+                    "The list of updates changed since the preview; nothing was upgraded. Preview it again."
+                );
+            }
             if plan.is_empty() {
                 println!("apt would not change anything.");
                 return Ok(());
@@ -291,4 +325,35 @@ pub fn fix_apply_json(id: &str) -> Result<()> {
         "confirm_seconds": fixes::CONFIRM_WINDOW,
     }));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_previewed_packages_and_versions_pass() {
+        let plan = updates::parse_simulation(
+            "Inst curl [1] (2 Ubuntu:24.04 [amd64])\nInst libnew (3 Ubuntu:24.04 [amd64])\n",
+        );
+        let list = |items: &[(&str, &str, &str)]| -> Expected {
+            items
+                .iter()
+                .map(|(n, o, v)| ((*n).into(), (*o).into(), (*v).into()))
+                .collect()
+        };
+        assert!(same_plan(
+            &plan,
+            list(&[("libnew", "", "3"), ("curl", "1", "2")])
+        ));
+        for other in [
+            list(&[("curl", "1", "2")]),
+            list(&[("curl", "1", "2.1"), ("libnew", "", "3")]),
+            list(&[("curl", "0", "2"), ("libnew", "", "3")]),
+            list(&[("curl", "1", "2"), ("libnew", "", "3"), ("extra", "", "1")]),
+            list(&[]),
+        ] {
+            assert!(!same_plan(&plan, other.clone()), "{other:?}");
+        }
+    }
 }
