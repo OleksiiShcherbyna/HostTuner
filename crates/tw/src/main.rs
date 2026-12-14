@@ -2,6 +2,8 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use tw_engine::{audit, build_plan, profiles, report, scan_host};
 
+mod remote;
+
 #[derive(Parser)]
 #[command(
     name = "tw",
@@ -35,6 +37,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Everything a first look needs as JSON: scan, audit, updates, history (needs sudo).
+    Overview {
+        #[arg(long, required = true)]
+        json: bool,
+    },
+    /// Package updates: list, preview, apply.
+    Updates {
+        #[command(subcommand)]
+        action: remote::UpdatesAction,
+    },
+    /// Services that need a restart after an upgrade.
+    Services {
+        #[command(subcommand)]
+        action: remote::ServicesAction,
+    },
     Scan {
         /// Machine-readable output.
         #[arg(long)]
@@ -46,6 +63,9 @@ enum Command {
         /// Also list exactly which files each change would touch, and the lines to pin the plan.
         #[arg(long)]
         dry_run: bool,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
     },
     /// Work with profile files.
     Profile {
@@ -149,6 +169,9 @@ enum Command {
         /// File to write the full report to (default: standard output).
         #[arg(short, long)]
         output: Option<std::path::PathBuf>,
+        /// With --full and no --output: print the HTML page.
+        #[arg(long, requires = "full")]
+        html: bool,
     },
     Apply {
         /// Profile name; not needed with --config.
@@ -162,6 +185,12 @@ enum Command {
         /// Show exactly what would change and stop.
         #[arg(long)]
         dry_run: bool,
+        /// A line of the reviewed plan (see `tw plan --dry-run`); the plan must match them all.
+        #[arg(long)]
+        expect: Vec<String>,
+        /// Print only the change ID, as JSON.
+        #[arg(long)]
+        json: bool,
     },
     Rollback {
         #[arg(default_value = "latest")]
@@ -245,11 +274,20 @@ enum ProfileAction {
 #[derive(Subcommand)]
 enum FixAction {
     /// List the available fixes.
-    List,
+    List {
+        /// Machine-readable output, with a preview of each fix (needs sudo).
+        #[arg(long)]
+        json: bool,
+    },
     /// Show exactly what a fix would change. Changes nothing.
     Preview { id: String },
     /// Apply one fix. Undone automatically unless confirmed from a NEW session.
-    Apply { id: String },
+    Apply {
+        id: String,
+        /// Print the change ID as JSON; the preview goes to the error stream.
+        #[arg(long)]
+        json: bool,
+    },
     /// Keep a fix. Run it from a NEW session so it proves you can still log in.
     Confirm { id: String },
     /// Undo a fix now.
@@ -279,6 +317,9 @@ fn main() -> anyhow::Result<()> {
         return tw_engine::tui::run();
     };
     match command {
+        Command::Overview { .. } => remote::overview()?,
+        Command::Updates { action } => remote::updates_command(action)?,
+        Command::Services { action } => remote::services_command(action)?,
         Command::Scan { json: true } => {
             println!("{}", serde_json::to_string_pretty(&scan_host())?);
         }
@@ -326,13 +367,33 @@ fn main() -> anyhow::Result<()> {
                     .unwrap_or_else(|| "data unavailable".into()),
             );
         }
-        Command::Plan { profile, dry_run } => {
+        Command::Plan {
+            profile,
+            dry_run,
+            json,
+        } => {
             let s = scan_host();
             let p = profiles::load(
                 &profile,
                 &[std::path::PathBuf::from("/etc/tunewright/profiles")],
             )?;
             let plan = build_plan(&p, &s);
+            if json {
+                let baseline = tw_engine::bench::load_baseline(std::path::Path::new("/"))
+                    .is_ok_and(|b| tw_engine::bench::matches_host(&b, &s));
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "profile": profile,
+                        "title": p.title,
+                        "items": plan,
+                        "pins": tw_engine::unattended::plan_lines(&plan),
+                        "text": report::render_profile(&p, &s, &plan),
+                        "baseline": baseline,
+                    })
+                );
+                return Ok(());
+            }
             print!("{}", report::render_profile(&p, &s, &plan));
             if dry_run {
                 println!();
@@ -540,6 +601,7 @@ fn main() -> anyhow::Result<()> {
             full: true,
             profile,
             output,
+            html,
             ..
         } => {
             use tw_engine::fullreport;
@@ -554,6 +616,7 @@ fn main() -> anyhow::Result<()> {
                     std::fs::write(&path, text)?;
                     println!("Report written to {}", path.display());
                 }
+                None if html => print!("{}", fullreport::to_html(&text)),
                 None => print!("{text}"),
             }
         }
@@ -588,6 +651,8 @@ fn main() -> anyhow::Result<()> {
             config,
             consent,
             dry_run,
+            expect,
+            json,
         } => {
             use tw_engine::unattended;
             let (profile, mut words, expected) = match (&config, profile) {
@@ -599,13 +664,17 @@ fn main() -> anyhow::Result<()> {
                 _ => anyhow::bail!("Give either a profile name or --config FILE, not both"),
             };
             words.extend(consent);
+            let mut expected = expected;
+            expected.extend(expect);
             let scan = scan_host();
             let profile = profiles::load(
                 &profile,
                 &[std::path::PathBuf::from("/etc/tunewright/profiles")],
             )?;
             let plan = build_plan(&profile, &scan);
-            print!("{}", report::render_profile(&profile, &scan, &plan));
+            if !json {
+                print!("{}", report::render_profile(&profile, &scan, &plan));
+            }
             if dry_run {
                 println!();
                 print!("{}", unattended::render_dry_run(&plan));
@@ -623,6 +692,10 @@ fn main() -> anyhow::Result<()> {
             );
             let reboot;
             if words.is_empty() {
+                anyhow::ensure!(
+                    !json,
+                    "With --json give the consent words through --consent"
+                );
                 println!("To confirm, type APPLY:");
                 let mut answer = String::new();
                 std::io::stdin().read_line(&mut answer)?;
@@ -653,7 +726,13 @@ fn main() -> anyhow::Result<()> {
                 reboot,
                 &tw_engine::network_guard::SystemdGuard,
             )?;
-            if plan.iter().any(|item| item.key.starts_with("net.")) {
+            let network = plan.iter().any(|item| item.key.starts_with("net."));
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"id": id, "needs_confirm": network, "confirm_seconds": 120})
+                );
+            } else if network {
                 println!(
                     "Settings are applied temporarily; the effect is not yet confirmed by a measurement. Check SSH access within 2 minutes: sudo tw confirm {id}. If the later measurement fails, roll back: sudo tw rollback {id}. Without SSH confirmation Tunewright will cancel the network change automatically."
                 );
@@ -708,11 +787,13 @@ fn main() -> anyhow::Result<()> {
                 Ok(())
             };
             match action {
-                FixAction::List => print!("{}", fixes::render_list()),
+                FixAction::List { json: false } => print!("{}", fixes::render_list()),
+                FixAction::List { json: true } => remote::fix_list_json()?,
                 FixAction::Preview { id } => {
                     print!("{}", fixes::preview(root, &id, &fixes::RealSsh)?)
                 }
-                FixAction::Apply { id } => {
+                FixAction::Apply { id, json: true } => remote::fix_apply_json(&id)?,
+                FixAction::Apply { id, json: false } => {
                     require_root()?;
                     print!("{}", fixes::preview(root, &id, &fixes::RealSsh)?);
                     ask("To confirm, type APPLY:", "APPLY")?;

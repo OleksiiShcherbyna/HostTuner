@@ -41,7 +41,13 @@ fn systemctl(args: &[&str]) -> anyhow::Result<std::process::Output> {
 
 fn arm_kind(kind: &str, id: &str) -> anyhow::Result<()> {
     validate_id(id)?;
-    let executable = std::env::current_exe()?;
+    // The timer may fire after `tw` is gone: it can be a temporary copy that a remote client
+    // removes. Keep our own copy until the timer is disarmed.
+    let executable = keep_copy(
+        &std::env::current_exe()?,
+        std::path::Path::new(GUARD_DIR),
+        &format!("{kind}-{id}"),
+    )?;
     let dir = PathBuf::from("/etc/systemd/system");
     let service = dir.join(format!("tunewright-{kind}-{id}.service"));
     let timer = dir.join(format!("tunewright-{kind}-{id}.timer"));
@@ -70,6 +76,31 @@ fn arm_kind(kind: &str, id: &str) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+const GUARD_DIR: &str = "/usr/local/lib/tunewright/guard";
+
+fn keep_copy(
+    source: &std::path::Path,
+    dir: &std::path::Path,
+    name: &str,
+) -> anyhow::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o755)
+        .create(dir)?;
+    let target = dir.join(name);
+    let copy = fs::copy(source, &target)
+        .and_then(|_| fs::set_permissions(&target, fs::Permissions::from_mode(0o700)))
+        .and_then(|()| fs::File::open(&target)?.sync_all());
+    if let Err(error) = copy {
+        let _ = fs::remove_file(&target);
+        return Err(anyhow::anyhow!(
+            "Could not keep a copy of tw for the automatic undo; the change was cancelled: {error}"
+        ));
+    }
+    Ok(target)
 }
 
 fn disarm_kind(kind: &str, id: &str) -> anyhow::Result<()> {
@@ -130,6 +161,7 @@ fn cleanup_units(kind: &str, id: &str) {
     let dir = PathBuf::from("/etc/systemd/system");
     let _ = fs::remove_file(dir.join(format!("tunewright-{kind}-{id}.service")));
     let _ = fs::remove_file(dir.join(format!("tunewright-{kind}-{id}.timer")));
+    let _ = fs::remove_file(PathBuf::from(GUARD_DIR).join(format!("{kind}-{id}")));
 }
 
 pub fn validate_id(id: &str) -> anyhow::Result<()> {
@@ -165,6 +197,16 @@ mod tests {
         assert!(service.contains("\"/usr/local/bin/tw\" fix-guard 7-8"));
         assert!(unit_timer("fix", "7-8").contains("Unit=tunewright-fix-7-8.service"));
         assert!(unit_service("rollback", "7-8", "x").contains("rollback-guard 7-8"));
+    }
+    #[test]
+    fn the_timer_keeps_its_own_copy_of_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("temporary-tw");
+        fs::write(&source, b"program").unwrap();
+        let kept = keep_copy(&source, &dir.path().join("guard"), "fix-1-2").unwrap();
+        fs::remove_file(&source).unwrap();
+        assert_eq!(fs::read(kept).unwrap(), b"program");
+        assert!(keep_copy(&source, dir.path(), "fix-3-4").is_err());
     }
     #[test]
     fn systemd_arguments_are_quoted_and_specifiers_escaped() {

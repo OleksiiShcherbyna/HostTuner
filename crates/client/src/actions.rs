@@ -1,0 +1,361 @@
+//! The list of things the interface may ask a server to do. Everything that ends up in a remote
+//! command is built here from checked values; nothing from the browser is passed through.
+use serde_json::Value;
+use std::time::Duration;
+
+pub const PROFILES: [&str; 6] = [
+    "common",
+    "web",
+    "database",
+    "blockchain",
+    "low-latency",
+    "files",
+];
+pub const FIXES: [&str; 4] = [
+    "ssh-root-login-off",
+    "ssh-password-off",
+    "auto-updates-on",
+    "firewall-ufw",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    Json,
+    Text,
+    Html,
+}
+
+#[derive(Debug)]
+pub struct Step {
+    /// Arguments of `tw`.
+    pub args: Vec<String>,
+    /// Lines typed into `tw` when it asks.
+    pub words: Vec<&'static str>,
+    pub output: Output,
+    pub timeout: Duration,
+    /// Confirmations may not wait behind other work on the same server: a timer is running.
+    pub urgent: bool,
+}
+
+fn text<'a>(params: &'a Value, key: &str) -> &'a str {
+    params[key].as_str().unwrap_or_default()
+}
+
+fn strings(params: &Value, key: &str) -> Result<Vec<String>, String> {
+    params[key]
+        .as_array()
+        .ok_or_else(|| format!("{key} must be a list"))?
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{key} must be a list of text"))
+        })
+        .collect()
+}
+
+/// The same rule as the engine: a Debian package name, never an option.
+pub fn valid_package(name: &str) -> bool {
+    name.len() <= 200
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-.:".contains(c))
+        && !name.ends_with('-')
+}
+
+pub fn valid_service(name: &str) -> bool {
+    name.len() <= 200
+        && name.ends_with(".service")
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@._-\\".contains(c))
+}
+
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.starts_with(|c: char| c.is_ascii_digit())
+        && id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+}
+
+fn valid_peer(peer: &str) -> bool {
+    peer.rsplit_once(':').is_some_and(|(host, port)| {
+        crate::ssh::valid_host(host.trim_matches(['[', ']'])) && port.parse::<u16>().is_ok()
+    })
+}
+
+fn choice<'a>(params: &'a Value, key: &str, allowed: &[&str]) -> Result<&'a str, String> {
+    let value = text(params, key);
+    allowed
+        .contains(&value)
+        .then_some(value)
+        .ok_or_else(|| format!("unknown {key}"))
+}
+
+fn id(params: &Value) -> Result<String, String> {
+    let value = text(params, "id");
+    valid_id(value)
+        .then(|| value.to_owned())
+        .ok_or_else(|| "invalid change ID".into())
+}
+
+/// The words the person has to type for this request. The interface asks for exactly these.
+pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
+    match action {
+        "upgrade" => vec!["UPGRADE"],
+        "restart" => vec!["RESTART"],
+        "fix-apply" if text(params, "fix") == "ssh-password-off" => vec!["APPLY", "KEY LOGIN OK"],
+        "fix-apply" => vec!["APPLY"],
+        "fix-confirm" | "net-confirm" => vec!["ACCESS OK"],
+        "fix-rollback" | "rollback" => vec!["ROLLBACK"],
+        "measure" => vec!["MEASURE"],
+        "apply" if params["reboot"] == true => vec!["APPLY", "WITH REBOOT"],
+        "apply" => vec!["APPLY"],
+        _ => Vec::new(),
+    }
+}
+
+pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, String> {
+    let words = required_words(action, params);
+    for word in &words {
+        if !consent.iter().any(|c| c == word) {
+            return Err(format!("Type {word} to confirm; nothing was changed"));
+        }
+    }
+    let mut output = Output::Json;
+    let mut minutes = 10;
+    let mut urgent = false;
+    let list = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let selection = |args: &mut Vec<String>| -> Result<(), String> {
+        match choice(params, "mode", &["all", "security", "selected"])? {
+            "all" => args.push("--all".into()),
+            "security" => args.push("--security".into()),
+            _ => {
+                let names = strings(params, "packages")?;
+                if names.is_empty() {
+                    return Err("No package is selected".into());
+                }
+                for name in names {
+                    if !valid_package(&name) {
+                        return Err(format!("Unexpected package name `{name}`"));
+                    }
+                    args.push("--package".into());
+                    args.push(name);
+                }
+            }
+        }
+        Ok(())
+    };
+    let args = match action {
+        "overview" => list(&["overview", "--json"]),
+        "diagnose" => {
+            let seconds = params["seconds"].as_u64().unwrap_or(5).clamp(1, 60);
+            let mut args = list(&["diagnose", "--json", "--seconds"]);
+            args.push(seconds.to_string());
+            let peer = text(params, "peer");
+            if !peer.is_empty() {
+                if !valid_peer(peer) {
+                    return Err("The peer must look like host:port".into());
+                }
+                args.extend(["--peer".to_owned(), peer.to_owned()]);
+            }
+            args
+        }
+        "containers" => list(&["containers", "--json"]),
+        "updates" => list(&["updates", "list", "--json"]),
+        "refresh" => {
+            output = Output::Text;
+            list(&["updates", "refresh"])
+        }
+        "preview-upgrade" => {
+            let mut args = list(&["updates", "preview", "--json"]);
+            selection(&mut args)?;
+            args
+        }
+        "upgrade" => {
+            output = Output::Text;
+            minutes = 120;
+            let mut args = list(&["updates", "apply"]);
+            selection(&mut args)?;
+            args
+        }
+        "services" => list(&["services", "list", "--json"]),
+        "restart" => {
+            output = Output::Text;
+            let names = strings(params, "services")?;
+            if names.is_empty() || !names.iter().all(|n| valid_service(n)) {
+                return Err("Choose services by their .service names".into());
+            }
+            let mut args = list(&["services", "restart"]);
+            args.extend(names);
+            args
+        }
+        "fixes" => list(&["fix", "list", "--json"]),
+        "fix-apply" => {
+            let fix = choice(params, "fix", &FIXES)?;
+            list(&["fix", "apply", fix, "--json"])
+        }
+        "fix-confirm" => {
+            output = Output::Text;
+            urgent = true;
+            vec!["fix".into(), "confirm".into(), id(params)?]
+        }
+        "fix-rollback" => {
+            output = Output::Text;
+            urgent = true;
+            vec!["fix".into(), "rollback".into(), id(params)?]
+        }
+        "history" => list(&["history", "--json"]),
+        "plan" => {
+            let profile = choice(params, "profile", &PROFILES)?;
+            list(&["plan", profile, "--json"])
+        }
+        "measure" => {
+            output = Output::Text;
+            let mut args = list(&["bench", "--cpu-only"]);
+            if params["after"] == true {
+                args.push("--after".into());
+            }
+            args
+        }
+        "compare" => list(&["report", "--format", "json"]),
+        "apply" => {
+            let profile = choice(params, "profile", &PROFILES)?;
+            let mut args = list(&["apply", profile, "--json"]);
+            for word in &words {
+                args.extend(["--consent".to_owned(), (*word).to_owned()]);
+            }
+            // The plan on the server must still be the one that was shown.
+            let pins = strings(params, "pins")?;
+            if pins.is_empty() {
+                return Err("Review the plan first".into());
+            }
+            for pin in pins {
+                if pin.len() > 300 || pin.chars().any(char::is_control) {
+                    return Err("Unexpected plan line".into());
+                }
+                args.extend(["--expect".to_owned(), pin]);
+            }
+            args
+        }
+        "net-confirm" => {
+            output = Output::Text;
+            urgent = true;
+            vec!["confirm".into(), id(params)?]
+        }
+        "rollback" => {
+            output = Output::Text;
+            urgent = true;
+            vec!["rollback".into(), id(params)?]
+        }
+        "report" => {
+            output = Output::Html;
+            let profile = choice(params, "profile", &PROFILES)?;
+            list(&["report", "--full", "--html", "--profile", profile])
+        }
+        "latency" => {
+            output = Output::Text;
+            list(&["latency"])
+        }
+        "node" => {
+            output = Output::Text;
+            list(&["node"])
+        }
+        _ => return Err("unknown action".into()),
+    };
+    // `tw apply` takes its words as arguments; the others ask on standard input.
+    let words = match action {
+        "upgrade" | "restart" | "fix-apply" | "fix-confirm" | "measure" => words,
+        _ => Vec::new(),
+    };
+    Ok(Step {
+        args,
+        words,
+        output,
+        timeout: Duration::from_secs(minutes * 60),
+        urgent,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn consent(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| (*w).to_owned()).collect()
+    }
+
+    #[test]
+    fn every_change_needs_its_typed_word() {
+        for (action, params) in [
+            ("upgrade", json!({"mode":"all"})),
+            ("restart", json!({"services":["nginx.service"]})),
+            ("fix-apply", json!({"fix":"firewall-ufw"})),
+            ("fix-confirm", json!({"id":"1-2"})),
+            ("fix-rollback", json!({"id":"1-2"})),
+            ("rollback", json!({"id":"1-2"})),
+            ("net-confirm", json!({"id":"1-2"})),
+            ("measure", json!({})),
+            ("apply", json!({"profile":"web","pins":["a 1 -> 2"]})),
+        ] {
+            assert!(build(action, &params, &[]).is_err(), "{action}");
+            assert!(
+                build(action, &params, &consent(&["yes"])).is_err(),
+                "{action}"
+            );
+            let words = required_words(action, &params);
+            assert!(build(action, &params, &consent(&words)).is_ok(), "{action}");
+        }
+        let password = json!({"fix":"ssh-password-off"});
+        assert!(build("fix-apply", &password, &consent(&["APPLY"])).is_err());
+        let step = build("fix-apply", &password, &consent(&["APPLY", "KEY LOGIN OK"])).unwrap();
+        assert_eq!(step.words, ["APPLY", "KEY LOGIN OK"]);
+        let reboot = json!({"profile":"web","pins":["a 1 -> 2"],"reboot":true});
+        assert!(build("apply", &reboot, &consent(&["APPLY"])).is_err());
+    }
+
+    #[test]
+    fn values_from_the_page_are_checked() {
+        let ok = consent(&["UPGRADE", "RESTART", "ROLLBACK", "APPLY"]);
+        for (action, params) in [
+            ("upgrade", json!({"mode":"selected","packages":["--purge"]})),
+            (
+                "upgrade",
+                json!({"mode":"selected","packages":["a; reboot"]}),
+            ),
+            ("upgrade", json!({"mode":"selected","packages":[]})),
+            ("upgrade", json!({"mode":"everything"})),
+            ("restart", json!({"services":["-x.service"]})),
+            ("restart", json!({"services":["a b.service"]})),
+            ("rollback", json!({"id":"latest; reboot"})),
+            ("rollback", json!({"id":"-1"})),
+            ("fix-apply", json!({"fix":"--help"})),
+            ("plan", json!({"profile":"../etc"})),
+            ("apply", json!({"profile":"web","pins":[]})),
+            ("diagnose", json!({"peer":"x;y:1"})),
+            ("shell", json!({})),
+        ] {
+            assert!(build(action, &params, &ok).is_err(), "{action} {params}");
+        }
+        let step = build(
+            "upgrade",
+            &json!({"mode":"selected","packages":["curl","libc6:arm64"]}),
+            &ok,
+        )
+        .unwrap();
+        assert_eq!(
+            step.args,
+            [
+                "updates",
+                "apply",
+                "--package",
+                "curl",
+                "--package",
+                "libc6:arm64"
+            ]
+        );
+    }
+}

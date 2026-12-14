@@ -1,0 +1,610 @@
+//! Everything that goes through the system `ssh`: options, passwords, host keys and the
+//! remote script that runs a temporary copy of `tw`.
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+pub const ASKPASS_MARK: &str = "TWC_ASKPASS";
+const ENV_PASSWORD: &str = "TWC_ASKPASS_PASSWORD";
+const ENV_PASSPHRASE: &str = "TWC_ASKPASS_PASSPHRASE";
+const ENV_LOGIN: &str = "TWC_ASKPASS_LOGIN";
+const ENV_DIRECT: &str = "TWC_ASKPASS_DIRECT";
+
+/// A password kept in memory only. It never appears in debug output.
+#[derive(Clone, Default)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(value: &str) -> Result<Self, String> {
+        // Passwords are sent to `sudo -S` as one line.
+        if value.len() > 1024 || value.contains(['\n', '\r', '\0']) {
+            return Err("A password must be one line of at most 1024 characters".into());
+        }
+        Ok(Self(value.to_owned()))
+    }
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[hidden]")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Auth {
+    /// The ssh agent and the default keys.
+    Agent,
+    Password(Secret),
+    Key {
+        path: String,
+        passphrase: Secret,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub host: String,
+    pub port: Option<u16>,
+    pub user: String,
+    pub auth: Auth,
+}
+
+pub fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && !host.starts_with('-')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".:-_".contains(c))
+}
+
+pub fn valid_user(user: &str) -> bool {
+    !user.is_empty()
+        && user.len() <= 64
+        && !user.starts_with('-')
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// Quotes one word for a POSIX shell.
+pub fn quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+pub fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Extra ssh options from `TWC_SSH_CONFIG`, so that tests can leave the user's files alone.
+fn base_command() -> Command {
+    let mut command = Command::new("ssh");
+    if let Some(config) = std::env::var_os("TWC_SSH_CONFIG") {
+        command.arg("-F").arg(config);
+    }
+    command
+}
+
+fn destination(command: &mut Command, target: &Target) {
+    command.arg("-l").arg(&target.user);
+    if let Some(port) = target.port {
+        command.arg("-p").arg(port.to_string());
+    }
+    command.arg("--").arg(&target.host);
+}
+
+fn options(command: &mut Command, list: &[&str]) {
+    for option in list {
+        command.arg("-o").arg(option);
+    }
+}
+
+/// Options for every connection. No connection sharing: each connection logs in again, which
+/// is what makes "confirm from a new session" a real proof of access.
+const COMMON: [&str; 11] = [
+    "ConnectTimeout=15",
+    "ServerAliveInterval=15",
+    "ServerAliveCountMax=4",
+    "ControlMaster=no",
+    "ControlPath=none",
+    "ForwardAgent=no",
+    "ForwardX11=no",
+    "ClearAllForwardings=yes",
+    "PermitLocalCommand=no",
+    "RemoteCommand=none",
+    "RequestTTY=no",
+];
+
+/// What `ssh -G` says about a destination after reading the configuration files.
+#[derive(Debug, Default)]
+pub struct Resolved {
+    pub hostname: String,
+    pub known_hosts: Option<PathBuf>,
+    pub jump: bool,
+}
+
+pub fn parse_resolved(text: &str) -> Resolved {
+    let mut out = Resolved::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(' ') else {
+            continue;
+        };
+        match key {
+            "hostname" => out.hostname = value.to_owned(),
+            "userknownhostsfile" => {
+                out.known_hosts = value
+                    .split_whitespace()
+                    .next()
+                    .filter(|v| *v != "none")
+                    .map(expand_home);
+            }
+            "proxyjump" | "proxycommand" => out.jump |= value != "none",
+            _ => {}
+        }
+    }
+    out
+}
+
+fn expand_home(path: &str) -> PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => home().join(rest),
+        None => PathBuf::from(path),
+    }
+}
+
+pub fn resolve(target: &Target) -> Result<Resolved, String> {
+    let mut command = base_command();
+    command.arg("-G");
+    destination(&mut command, target);
+    let out = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run ssh: {e}"))?;
+    Ok(parse_resolved(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Should this prompt of ssh be answered, and with what? Anything unexpected gets no answer,
+/// so that a password is never given to a jump host or to a different server.
+pub fn answer(
+    prompt: &str,
+    login: &str,
+    direct: bool,
+    password: Option<&str>,
+    passphrase: Option<&str>,
+) -> Option<String> {
+    let lower = prompt.to_ascii_lowercase();
+    if lower.contains("passphrase") {
+        return passphrase.filter(|p| !p.is_empty()).map(str::to_owned);
+    }
+    let password = password.filter(|p| !p.is_empty())?;
+    let login = login.to_ascii_lowercase();
+    let ours = lower.trim_end() == format!("{login}'s password:")
+        || (lower.starts_with(&format!("({login}) ")) && lower.contains("password"))
+        || (direct && lower.trim_end() == "password:");
+    ours.then(|| password.to_owned())
+}
+
+/// The askpass side: ssh runs this program with the prompt as the only argument.
+pub fn askpass() -> i32 {
+    let prompt = std::env::args().nth(1).unwrap_or_default();
+    let get = |name: &str| std::env::var(name).ok();
+    let logins = get(ENV_LOGIN).unwrap_or_default();
+    let direct = get(ENV_DIRECT).is_some_and(|v| v == "1");
+    let reply = logins.split('\n').find_map(|login| {
+        answer(
+            &prompt,
+            login,
+            direct,
+            get(ENV_PASSWORD).as_deref(),
+            get(ENV_PASSPHRASE).as_deref(),
+        )
+    });
+    match reply {
+        Some(reply) => {
+            println!("{reply}");
+            0
+        }
+        None => 1,
+    }
+}
+
+/// An `ssh` command for one connection, without the remote command.
+fn command(target: &Target) -> Result<Command, String> {
+    let resolved = resolve(target)?;
+    let mut command = base_command();
+    command.args(["-T", "-C"]);
+    options(&mut command, &COMMON);
+    options(
+        &mut command,
+        &["StrictHostKeyChecking=yes", "NumberOfPasswordPrompts=1"],
+    );
+    let mut password = None;
+    let mut passphrase = None;
+    match &target.auth {
+        Auth::Agent => options(&mut command, &["BatchMode=yes"]),
+        Auth::Password(secret) => {
+            options(
+                &mut command,
+                &[
+                    "PubkeyAuthentication=no",
+                    "PreferredAuthentications=password,keyboard-interactive",
+                ],
+            );
+            password = Some(secret);
+        }
+        Auth::Key {
+            path,
+            passphrase: secret,
+        } => {
+            options(
+                &mut command,
+                &[
+                    "IdentitiesOnly=yes",
+                    "PasswordAuthentication=no",
+                    "KbdInteractiveAuthentication=no",
+                ],
+            );
+            command.arg("-i").arg(expand_home(path));
+            passphrase = Some(secret);
+        }
+    }
+    if password.is_some() || passphrase.is_some() {
+        let own = std::env::current_exe().map_err(|e| e.to_string())?;
+        let mut logins = format!("{}@{}", target.user, target.host);
+        if !resolved.hostname.is_empty() && resolved.hostname != target.host {
+            logins.push_str(&format!("\n{}@{}", target.user, resolved.hostname));
+        }
+        command
+            .env("SSH_ASKPASS", own)
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env(ASKPASS_MARK, "1")
+            .env(ENV_LOGIN, logins)
+            .env(ENV_DIRECT, if resolved.jump { "0" } else { "1" });
+        // Older ssh versions only use askpass when a display is set.
+        if std::env::var_os("DISPLAY").is_none() {
+            command.env("DISPLAY", ":0");
+        }
+        if let Some(p) = password {
+            command.env(ENV_PASSWORD, p.expose());
+        }
+        if let Some(p) = passphrase {
+            command.env(ENV_PASSPHRASE, p.expose());
+        }
+    }
+    Ok(command)
+}
+
+pub struct Outcome {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+}
+
+const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
+
+/// Runs `remote` on the target, feeding it `input`. `progress` sees output as it arrives;
+/// its first argument is true for the error stream.
+pub fn run(
+    target: &Target,
+    remote: &str,
+    input: Vec<u8>,
+    timeout: Duration,
+    progress: &mut dyn FnMut(bool, &[u8]),
+) -> Result<Outcome, String> {
+    let mut command = command(target)?;
+    destination(&mut command, target);
+    command.arg(remote);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not run ssh: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("no input pipe")?;
+    // A failed login closes the pipe early; the exit status reports that.
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let (sender, receiver) = mpsc::channel::<(bool, Vec<u8>)>();
+    let pipes: [(bool, Box<dyn Read + Send>); 2] = [
+        (
+            false,
+            Box::new(child.stdout.take().ok_or("no output pipe")?),
+        ),
+        (true, Box::new(child.stderr.take().ok_or("no error pipe")?)),
+    ];
+    for (is_error, mut pipe) in pipes {
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = pipe.read(&mut chunk) {
+                if n == 0 || sender.send((is_error, chunk[..n].to_vec())).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    drop(sender);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let started = Instant::now();
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(100)) {
+            Ok((is_error, data)) => {
+                progress(is_error, &data);
+                let into = if is_error { &mut stderr } else { &mut stdout };
+                if into.len() < OUTPUT_LIMIT {
+                    into.extend_from_slice(&data);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if started.elapsed() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "no result after {} s; the connection was closed",
+                timeout.as_secs()
+            ));
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    Ok(Outcome {
+        code: status.code(),
+        stdout,
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+    })
+}
+
+/// Why a connection failed, for the interface to react to.
+pub fn failure_kind(stderr: &str) -> &'static str {
+    if stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        "hostkey-changed"
+    } else if stderr.contains("Host key verification failed") {
+        "hostkey"
+    } else if stderr.contains("Permission denied") {
+        "auth"
+    } else {
+        "connect"
+    }
+}
+
+/// A server key waiting for the person's decision.
+#[derive(Clone, Debug)]
+pub struct HostKey {
+    pub lines: String,
+    pub fingerprints: Vec<String>,
+    pub file: PathBuf,
+}
+
+/// Fetches the key the server offers, without logging in, so that its fingerprint can be shown.
+pub fn scan_host_key(target: &Target) -> Result<HostKey, String> {
+    let resolved = resolve(target)?;
+    let dir = std::env::temp_dir().join(format!("twc-key-{}", crate::random_hex(12)));
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let scanned = scan_into(target, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    let (lines, fingerprints) = scanned?;
+    Ok(HostKey {
+        lines,
+        fingerprints,
+        file: resolved
+            .known_hosts
+            .unwrap_or_else(|| home().join(".ssh").join("known_hosts")),
+    })
+}
+
+fn scan_into(target: &Target, dir: &Path) -> Result<(String, Vec<String>), String> {
+    let file = dir.join("known_hosts");
+    let mut command = base_command();
+    command.arg("-T");
+    options(&mut command, &COMMON);
+    options(
+        &mut command,
+        &[
+            "BatchMode=yes",
+            "StrictHostKeyChecking=accept-new",
+            "HashKnownHosts=no",
+            "UpdateHostKeys=no",
+            "PubkeyAuthentication=no",
+            "PasswordAuthentication=no",
+            "KbdInteractiveAuthentication=no",
+            "PreferredAuthentications=none",
+        ],
+    );
+    command
+        .arg("-o")
+        .arg(format!("UserKnownHostsFile=\"{}\"", file.to_string_lossy()));
+    command.arg("-o").arg(format!(
+        "GlobalKnownHostsFile=\"{}\"",
+        dir.join("none").to_string_lossy()
+    ));
+    destination(&mut command, target);
+    command.arg("true");
+    let out = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run ssh: {e}"))?;
+    let lines = std::fs::read_to_string(&file).map_err(|_| {
+        format!(
+            "the server sent no key: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
+    })?;
+    let listed = Command::new("ssh-keygen")
+        .arg("-lf")
+        .arg(&file)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run ssh-keygen: {e}"))?;
+    let fingerprints: Vec<String> = String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    if fingerprints.is_empty() {
+        return Err("ssh-keygen could not read the server key".into());
+    }
+    Ok((lines, fingerprints))
+}
+
+/// The person accepted the fingerprint: remember exactly the key that was shown.
+pub fn trust(key: &HostKey) -> Result<(), String> {
+    let write = || -> std::io::Result<()> {
+        if let Some(dir) = key.file.parent()
+            && !dir.exists()
+        {
+            std::fs::create_dir_all(dir)?;
+            private(dir, 0o700)?;
+        }
+        let old = std::fs::read(&key.file).unwrap_or_default();
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&key.file)?;
+        if !old.is_empty() && !old.ends_with(b"\n") {
+            file.write_all(b"\n")?;
+        }
+        file.write_all(key.lines.as_bytes())
+    };
+    write().map_err(|e| format!("could not write {}: {e}", key.file.display()))
+}
+
+pub fn private(path: &Path, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+    Ok(())
+}
+
+/// The script that receives `tw` on its standard input, runs it once and removes it. It runs
+/// as root and keeps the file in a directory only root can open, so nobody can swap it.
+/// After the binary the rest of the input goes to `tw`: these are the typed consent words.
+pub fn payload_script(marker: &str, size: usize, args: &[String]) -> String {
+    let args = args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
+    format!(
+        r#"umask 077
+line=
+while IFS= read -r line; do [ "$line" = {marker} ] && break; done
+[ "$line" = {marker} ] || exit 95
+dir=
+for base in /var/tmp /run /root /tmp; do
+  d=$(mktemp -d "$base/tw-client.XXXXXXXX" 2>/dev/null) || continue
+  printf '#!/bin/sh\n' > "$d/probe"
+  chmod 700 "$d/probe"
+  if "$d/probe" 2>/dev/null; then dir=$d; break; fi
+  rm -rf "$d"
+done
+[ -n "$dir" ] || {{ echo "no directory to run tw from" >&2; exit 97; }}
+trap 'rm -rf "$dir"' EXIT
+trap 'exit 98' HUP INT TERM
+head -c {size} > "$dir/tw"
+[ "$(wc -c < "$dir/tw")" -eq {size} ] || {{ echo "tw was not copied completely" >&2; exit 96; }}
+chmod 700 "$dir/tw"
+"$dir/tw" {args}
+"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosts_and_users_cannot_become_options_or_shell() {
+        for good in ["web1", "10.0.0.5", "fe80::1", "a-b.example.com"] {
+            assert!(valid_host(good), "{good}");
+        }
+        for bad in ["", "-oProxyCommand=x", "a b", "a;b", "$(x)", "u@h"] {
+            assert!(!valid_host(bad), "{bad:?}");
+        }
+        assert!(valid_user("root") && valid_user("deploy_1"));
+        for bad in ["", "-l", "a b", "a'b", "a@b"] {
+            assert!(!valid_user(bad), "{bad:?}");
+        }
+        assert!(Secret::new("p4ss word'\"$").is_ok());
+        assert!(Secret::new("a\nb").is_err());
+    }
+
+    #[test]
+    fn a_password_is_only_given_to_the_chosen_server() {
+        let ask = |prompt| answer(prompt, "root@web1", false, Some("pw"), Some("phrase"));
+        assert_eq!(ask("root@web1's password: ").as_deref(), Some("pw"));
+        assert_eq!(ask("(root@web1) Password: ").as_deref(), Some("pw"));
+        assert_eq!(ask("root@jump's password: "), None);
+        assert_eq!(ask("Password: "), None, "a jump host is configured");
+        assert_eq!(ask("Are you sure you want to continue connecting?"), None);
+        assert_eq!(
+            ask("Enter passphrase for key '/home/a/.ssh/id_ed25519': ").as_deref(),
+            Some("phrase")
+        );
+        assert!(answer("Password:", "root@web1", true, Some("pw"), None).is_some());
+    }
+
+    #[test]
+    fn the_payload_quotes_every_argument() {
+        assert_eq!(quote("a'b"), "'a'\\''b'");
+        let script = payload_script("M", 3, &["x; rm -rf /".into(), "$(id)".into()]);
+        assert!(script.contains("\"$dir/tw\" 'x; rm -rf /' '$(id)'"));
+        assert!(script.contains("head -c 3"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_payload_runs_the_bytes_it_receives_and_cleans_up() {
+        // A shell script stands in for the binary.
+        let tool = b"#!/bin/sh\nread word; echo \"$1 $word $(dirname \"$0\")\"\n";
+        let script = payload_script("MARK", tool.len(), &["hello".into()]);
+        let mut child = Command::new("sh")
+            .args(["-c", &script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = b"a password line\nMARK\n".to_vec();
+        input.extend_from_slice(tool);
+        input.extend_from_slice(b"APPLY\n");
+        child.stdin.take().unwrap().write_all(&input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8(out.stdout).unwrap();
+        let mut words = text.split_whitespace();
+        assert_eq!(words.next(), Some("hello"));
+        assert_eq!(words.next(), Some("APPLY"));
+        let dir = words.next().unwrap();
+        assert!(dir.contains("tw-client."));
+        assert!(!Path::new(dir).exists(), "the temporary copy is removed");
+    }
+
+    #[test]
+    fn resolved_settings_and_failures_are_recognised() {
+        let r = parse_resolved(
+            "user root\nhostname 10.0.0.1\nuserknownhostsfile ~/.ssh/known_hosts ~/.ssh/known_hosts2\nproxyjump jump\n",
+        );
+        assert_eq!(r.hostname, "10.0.0.1");
+        assert!(r.jump && r.known_hosts.unwrap().ends_with(".ssh/known_hosts"));
+        assert_eq!(failure_kind("Host key verification failed."), "hostkey");
+        assert_eq!(
+            failure_kind("x: Permission denied (publickey,password)."),
+            "auth"
+        );
+        assert_eq!(failure_kind("Connection refused"), "connect");
+    }
+}

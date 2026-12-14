@@ -14,6 +14,10 @@ tw --version
 
 The binary is static: no Rust, no libraries. A SHA256 sum proves the file was not damaged or changed after publishing; it does not prove who made it. Take both files from the same trusted place.
 
+## Client for your own computer
+
+`twc` runs on macOS (and builds for Linux and Windows), opens a page in the browser and drives one or several servers over SSH, without installing anything on them. See [docs/client.md](docs/client.md) (in Russian).
+
 ## First commands (nothing changes yet)
 
 ```sh
