@@ -42,6 +42,8 @@ pub enum Kind {
 pub struct CheckData {
     pub host: HostScan,
     pub audit: Vec<AuditItem>,
+    /// Waiting package updates; empty when there are none or apt cannot tell.
+    pub updates: Vec<crate::updates::Package>,
 }
 
 pub struct PlanData {
@@ -109,7 +111,12 @@ pub fn spawn_check() -> Job {
         set_done(&p, 5);
         let items = audit::audit(&host, &facts);
         set_done(&p, 6);
-        let _ = tx.send(Output::Check(Box::new(CheckData { host, audit: items })));
+        let updates = crate::updates::available().unwrap_or_default();
+        let _ = tx.send(Output::Check(Box::new(CheckData {
+            host,
+            audit: items,
+            updates,
+        })));
     });
     Job {
         rx,

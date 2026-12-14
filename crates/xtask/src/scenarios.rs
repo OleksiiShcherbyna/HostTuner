@@ -1187,7 +1187,10 @@ fn start_tui(vm: &Vm) -> Result<crate::pty::Term> {
 
 fn start_tui_size(vm: &Vm, rows: u16, cols: u16) -> Result<crate::pty::Term> {
     let mut cmd = vm.ssh_command();
-    cmd.args(["-tt", "sudo env TERM=xterm-256color tw"]);
+    cmd.args([
+        "-tt",
+        "sudo env TERM=xterm-256color TW_NO_UPDATE_OFFER=1 tw",
+    ]);
     crate::pty::Term::spawn(cmd, rows, cols)
 }
 
@@ -1507,9 +1510,9 @@ fn show(vm: &Vm, log: &mut Log) -> Result<()> {
     })?;
     t.settle(6.0);
     t.mark("after-charts");
-    t.send("\t", 2.0)?;
+    t.send("v", 2.0)?;
     t.mark("after-text-view");
-    t.send("\t", 2.0)?;
+    t.send("v", 2.0)?;
     t.send("r", 4.0)?;
     until(
         "rolled back",

@@ -18,8 +18,10 @@ pub mod tui;
 pub mod tui_fixes;
 pub mod tui_jobs;
 pub mod tui_theme;
+pub mod tui_updates;
 pub mod tune;
 pub mod unattended;
+pub mod updates;
 pub mod wizard;
 
 pub use profiles::{Profile, Rule};

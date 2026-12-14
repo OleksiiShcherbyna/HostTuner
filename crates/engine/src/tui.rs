@@ -20,6 +20,7 @@ use std::{
 
 use crate::tui_fixes::{Actions, FixScreen};
 use crate::tui_jobs::{self, CheckData, Job, Kind, Output};
+use crate::tui_updates::{Actions as UpdateActions, UpdateScreen};
 
 use crate::wizard::PURPOSES;
 
@@ -70,12 +71,23 @@ pub fn run() -> anyhow::Result<()> {
     let warning = options.warning()?;
     let mut scroll = 0u16;
     let mut side_scroll = 0u16;
-    // Which of the two text panels the arrow keys move.
-    let mut right_focus = false;
+    // The panel the arrow keys move; Tab goes to the next one.
+    let mut focus = 0usize;
+    let mut upgrading: Option<UpdateScreen> = None;
+    // Updates are offered once, after the first check.
+    let mut offer = false;
+    let mut offered = std::env::var_os("TW_NO_UPDATE_OFFER").is_some();
     let mut fixing: Option<FixScreen> = None;
     loop {
         let tick = (started.elapsed().as_millis() / 80) as usize;
-        let shown = if let Some(screen) = &fixing {
+        if let Some(screen) = upgrading.as_mut() {
+            screen.poll();
+        }
+        let shown = if let Some(screen) = &upgrading {
+            screen.popup_kind()
+        } else if offer {
+            Some(40)
+        } else if let Some(screen) = &fixing {
             screen.popup_kind()
         } else if help {
             Some(1u8)
@@ -145,9 +157,13 @@ pub fn run() -> anyhow::Result<()> {
             if let Some(job) = &busy {
                 tui_jobs::render_job(frame, areas[1], job, tick, gauge);
                 frame.render_widget(footer(&[("wait", "working; keys are ignored until it ends")]), areas[2]);
+            } else if let Some(screen) = upgrading.as_mut() {
+                screen.render(frame, areas[1], tick, open);
+                let keys: &[(&str, &str)] = if screen.running() { &[("wait", "apt is working")] } else { &[("a", "all"), ("Space", "tick"), ("Enter", "ticked"), ("r", "refresh"), ("Tab", "window"), ("Esc", "skip")] };
+                frame.render_widget(footer(keys), areas[2]);
             } else if let Some(screen) = fixing.as_mut() {
                 screen.render(frame, areas[1], open);
-                frame.render_widget(footer(&[("↑/↓", "choose"), ("←/→", "read"), ("Enter", "apply"), ("u", "undo"), ("Esc", "back")]), areas[2]);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Tab", "window"), ("Enter", "apply"), ("u", "undo"), ("Esc", "back")]), areas[2]);
             } else if let Some(text) = &result {
                 let chart_view = charts.as_ref().filter(|(_, shown_for, _)| view != 3 && shown_for == text);
                 if let Some((data, _, analysis)) = chart_view {
@@ -170,7 +186,7 @@ pub fn run() -> anyhow::Result<()> {
                     let both = left.is_some() && right.is_some();
                     if let Some(area) = left {
                         let lines = hanging(crate::chart_view::lines_with(data, area.width.saturating_sub(FRAME_W), true), area.width.saturating_sub(FRAME_W));
-                        scroll_panel(frame, area, title, lines, &mut scroll, !both || !right_focus);
+                        scroll_panel(frame, area, title, lines, &mut scroll, !both || focus == 0);
                     }
                     if let Some(area) = right {
                         let parts = parts(area);
@@ -180,7 +196,7 @@ pub fn run() -> anyhow::Result<()> {
                         }
                         let lines = highlight(analysis, parts[1].width.saturating_sub(FRAME_W));
                         let at = if both { &mut side_scroll } else { &mut scroll };
-                        scroll_panel(frame, parts[1], "Analysis", lines, at, !both || right_focus);
+                        scroll_panel(frame, parts[1], "Analysis", lines, at, !both || focus == 1);
                     }
                 } else if let (Some(counts), Some(chk), true) = (plan_ctx, check.as_ref(), text == &plan_preview) {
                     let rows = Layout::default().direction(Direction::Vertical)
@@ -195,12 +211,12 @@ pub fn run() -> anyhow::Result<()> {
                     let cols = Layout::default().direction(Direction::Horizontal)
                         .constraints([Constraint::Percentage(58), Constraint::Percentage(42)]).split(rows[1]);
                     let lines = highlight(text, cols[0].width.saturating_sub(FRAME_W));
-                    scroll_panel(frame, cols[0], "Plan details", lines, &mut scroll, !right_focus);
+                    scroll_panel(frame, cols[0], "Plan details", lines, &mut scroll, focus == 0);
                     let side = Layout::default().direction(Direction::Vertical)
                         .constraints([Constraint::Length(8), Constraint::Min(5)]).split(cols[1]);
                     frame.render_widget(tui_jobs::card("Verdict", tui_jobs::verdict_lines(counts, has_baseline, chk.host.virtualization.is_some()), side[0].width), side[0]);
                     let lines = hanging(tui_jobs::security_lines(&chk.audit), side[1].width.saturating_sub(FRAME_W));
-                    scroll_panel(frame, side[1], "Security audit", lines, &mut side_scroll, right_focus);
+                    scroll_panel(frame, side[1], "Security audit", lines, &mut side_scroll, focus == 1);
                 } else {
                     let lines = highlight(text, areas[1].width.saturating_sub(FRAME_W));
                     scroll_panel(frame, areas[1], "Result", lines, &mut scroll, true);
@@ -209,10 +225,10 @@ pub fn run() -> anyhow::Result<()> {
                     if needs_ssh_confirm {
                         footer(&[("m", "measure after"), ("c", "confirm SSH"), ("r", "roll back"), ("↑/↓", "scroll"), ("q", "quit")])
                     } else {
-                        footer(&[("m", "measure after"), ("k", "keep"), ("r", "roll back"), ("Tab", "view"), ("↑/↓", "scroll"), ("?", "help"), ("q", "quit")])
+                        footer(&[("m", "measure after"), ("k", "keep"), ("r", "roll back"), ("Tab", "window"), ("v", "view"), ("↑/↓", "scroll"), ("?", "help"), ("q", "quit")])
                     }
                 } else {
-                    footer(&[("m", "measure"), ("a", "apply"), ("f", "fix"), ("←/→", "window"), ("↑/↓", "scroll"), ("p", "back"), ("?", "help"), ("q", "quit")])
+                    footer(&[("m", "measure"), ("a", "apply"), ("f", "fix"), ("U", "updates"), ("Tab", "window"), ("p", "back"), ("?", "help"), ("q", "quit")])
                 };
                 frame.render_widget(bar, areas[2]);
             } else {
@@ -229,13 +245,19 @@ pub fn run() -> anyhow::Result<()> {
                 }).collect();
                 let list = List::new(items)
                     .highlight_style(Style::default().fg(INK).bg(ACCENT).add_modifier(Modifier::BOLD))
-                    .highlight_symbol("▌ ").block(panel("What is the server for?"));
+                    .highlight_symbol("▌ ").block(panel("What is the server for?").border_style(Style::default().fg(if focus == 0 { ACCENT } else { crate::tui_theme::TRACK })));
                 let mut state = ratatui::widgets::ListState::default(); state.select(Some(selected));
                 let left = Layout::default().direction(Direction::Vertical)
                     .constraints([Constraint::Length(PURPOSES.len() as u16 + 3), Constraint::Min(6)]).split(panes[0]);
                 frame.render_stateful_widget(list, left[0], &mut state);
                 if let Some(chk) = &check {
-                    frame.render_widget(tui_jobs::card("This server", tui_jobs::server_card(chk), left[1].width), left[1]);
+                    let mut card = tui_jobs::server_card(chk);
+                    let waiting = chk.updates.len();
+                    if waiting > 0 {
+                        card.push(Line::from(vec![Span::styled("Updates   ", Style::default().fg(DIM)), Span::styled(format!("{waiting} waiting, press U"), Style::default().fg(WARN))]));
+                    }
+                    let card = hanging(card, left[1].width.saturating_sub(FRAME_W));
+                    scroll_panel(frame, left[1], "This server", card, &mut side_scroll, focus == 1);
                 }
                 let (id_title, id) = PURPOSES[selected];
                 let (about, changes) = purpose_info(id);
@@ -268,18 +290,20 @@ pub fn run() -> anyhow::Result<()> {
                 if matches!(id, "blockchain") {
                     info.push(Line::from(Span::styled("Never reads validator keys. Never restarts clients.", Style::default().fg(WARN))));
                 }
-                frame.render_widget(Paragraph::new(hanging(info, panes[1].width.saturating_sub(FRAME_W))).wrap(Wrap { trim: false }).block(panel("About this choice")), panes[1]);
-                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "prepare the plan"), ("f", "fix problems"), ("i", "icons"), ("?", "help"), ("q", "quit")]), areas[2]);
+                let info = hanging(info, panes[1].width.saturating_sub(FRAME_W));
+                scroll_panel(frame, panes[1], "About this choice", info, &mut scroll, focus == 2);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "plan"), ("Tab", "window"), ("f", "fix"), ("U", "updates"), ("?", "help"), ("q", "quit")]), areas[2]);
             }
             if help {
                 let rows = [
                     ("↑ / ↓", "choose or scroll"),
-                    ("← / →", "pick the window to scroll"),
+                    ("Tab", "next window (also ← / →)"),
+                    ("U", "package updates"),
                     ("f", "fix the problems that were found"),
                     ("Enter", "prepare the plan for the chosen task"),
                     ("m, then M", "measure (needs capital M to start)"),
                     ("a, then !", "review the plan and apply"),
-                    ("Tab", "cycle: charts and analysis / report views"),
+                    ("v", "cycle: charts and analysis / report views"),
                     ("c", "confirm SSH access after network changes"),
                     ("k", "keep the changes"),
                     ("r", "roll back to the original values"),
@@ -292,6 +316,14 @@ pub fn run() -> anyhow::Result<()> {
                     Span::raw(*v),
                 ])).collect();
                 modal(frame, "Keys", ACCENT, lines, &[("any key", "close")], 68, 0, open);
+            } else if offer && let Some(chk) = &check {
+                let security = chk.updates.iter().filter(|p| p.security).count();
+                let lines = vec![
+                    Line::from(Span::styled(format!("{} package update(s) are waiting, {security} of them for security.", chk.updates.len()), Style::default().add_modifier(Modifier::BOLD))),
+                    Line::from(""),
+                    Line::from("You can upgrade everything, pick single packages, or skip. Nothing changes until you confirm."),
+                ];
+                modal(frame, "Updates available", ACCENT, lines, &[("a", "all"), ("c", "choose"), ("Esc", "skip")], 68, 0, open);
             } else if confirm_measure {
                 let lines = vec![
                     Line::from(warning.clone()),
@@ -329,13 +361,18 @@ pub fn run() -> anyhow::Result<()> {
                     Kind::Check => Output::Check(Box::new(CheckData {
                         host: scan_host(),
                         audit: Vec::new(),
+                        updates: Vec::new(),
                     })),
                 }),
             };
             if let Some(outcome) = outcome {
                 busy = None;
                 match outcome {
-                    Output::Check(data) => check = Some(*data),
+                    Output::Check(data) => {
+                        offer = !offered && !data.updates.is_empty() && result.is_none();
+                        offered = true;
+                        check = Some(*data);
+                    }
                     Output::Plan(res) => match *res {
                         Ok(d) => {
                             planned = d.plan;
@@ -371,7 +408,7 @@ pub fn run() -> anyhow::Result<()> {
                 }
                 scroll = 0;
                 side_scroll = 0;
-                right_focus = false;
+                focus = 0;
                 continue;
             }
         }
@@ -380,6 +417,27 @@ pub fn run() -> anyhow::Result<()> {
         }
         if let Event::Key(key) = event::read()? {
             if busy.is_some() {
+                continue;
+            }
+            if let Some(screen) = upgrading.as_mut() {
+                if !screen.key(key.code) {
+                    upgrading = None;
+                    busy = Some(tui_jobs::spawn_check());
+                }
+                continue;
+            }
+            if offer {
+                let choice = key.code;
+                if matches!(choice, KeyCode::Char('a' | 'c' | 'U') | KeyCode::Enter)
+                    && let Some(chk) = &check
+                {
+                    let mut screen = UpdateScreen::new(chk.updates.clone(), UpdateActions::real());
+                    if choice == KeyCode::Char('a') {
+                        screen.propose(true);
+                    }
+                    upgrading = Some(screen);
+                }
+                offer = false;
                 continue;
             }
             if let Some(screen) = fixing.as_mut() {
@@ -475,18 +533,41 @@ pub fn run() -> anyhow::Result<()> {
                         fixing = Some(FixScreen::new(&chk.audit, Actions::real()));
                     }
                 }
-                KeyCode::Left => right_focus = false,
-                KeyCode::Right => right_focus = true,
-                KeyCode::Up if result.is_some() && right_focus => {
+                KeyCode::Char('U') => {
+                    if let Some(chk) = &check {
+                        upgrading = Some(UpdateScreen::new(
+                            chk.updates.clone(),
+                            UpdateActions::real(),
+                        ));
+                    }
+                }
+                KeyCode::Tab | KeyCode::Right => {
+                    focus = (focus + 1) % if result.is_none() { 3 } else { 2 };
+                }
+                KeyCode::BackTab | KeyCode::Left => {
+                    let count = if result.is_none() { 3 } else { 2 };
+                    focus = (focus + count - 1) % count;
+                }
+                KeyCode::Up if result.is_some() && focus == 1 => {
                     side_scroll = side_scroll.saturating_sub(1)
                 }
-                KeyCode::Down if result.is_some() && right_focus => {
+                KeyCode::Down if result.is_some() && focus == 1 => {
                     side_scroll = side_scroll.saturating_add(1)
                 }
                 KeyCode::Up if result.is_some() => scroll = scroll.saturating_sub(1),
                 KeyCode::Down if result.is_some() => scroll = scroll.saturating_add(1),
-                KeyCode::Up => selected = selected.saturating_sub(1),
-                KeyCode::Down => selected = (selected + 1).min(PURPOSES.len() - 1),
+                KeyCode::Up if focus == 1 => side_scroll = side_scroll.saturating_sub(1),
+                KeyCode::Down if focus == 1 => side_scroll = side_scroll.saturating_add(1),
+                KeyCode::Up if focus == 2 => scroll = scroll.saturating_sub(1),
+                KeyCode::Down if focus == 2 => scroll = scroll.saturating_add(1),
+                KeyCode::Up => {
+                    selected = selected.saturating_sub(1);
+                    scroll = 0;
+                }
+                KeyCode::Down => {
+                    selected = (selected + 1).min(PURPOSES.len() - 1);
+                    scroll = 0;
+                }
                 KeyCode::Char('p') if result.is_some() && applied_id.is_none() => {
                     result = None;
                     plan_ctx = None;
@@ -548,8 +629,7 @@ pub fn run() -> anyhow::Result<()> {
                         }
                     }
                 }
-                KeyCode::Tab if charts.is_some() => view = (view + 1) % 4,
-                KeyCode::Char('v') if charts.is_some() => view = if view == 3 { 0 } else { 3 },
+                KeyCode::Char('v') if charts.is_some() => view = (view + 1) % 4,
                 KeyCode::Char('k') if applied_id.is_some() && !needs_ssh_confirm => {
                     if let Some(id) = applied_id.as_deref() {
                         finished = true;

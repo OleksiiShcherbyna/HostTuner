@@ -97,6 +97,7 @@ pub struct FixScreen {
     /// Explanation of the selected item, computed once per selection.
     explanation: Option<(usize, String)>,
     scroll: u16,
+    right_focus: bool,
     stage: Stage,
     /// Fix ID to the ID that undoes it.
     applied: BTreeMap<&'static str, String>,
@@ -116,6 +117,7 @@ impl FixScreen {
             selected: 0,
             explanation: None,
             scroll: 0,
+            right_focus: false,
             stage: Stage::Browse,
             applied: BTreeMap::new(),
             actions,
@@ -154,6 +156,13 @@ impl FixScreen {
             },
             Stage::Browse => match code {
                 KeyCode::Esc | KeyCode::Char('q' | 'f' | 'p') => return false,
+                KeyCode::Tab | KeyCode::BackTab => self.right_focus = !self.right_focus,
+                KeyCode::Left => self.right_focus = false,
+                KeyCode::Right => self.right_focus = true,
+                KeyCode::Up if self.right_focus => self.scroll = self.scroll.saturating_sub(1),
+                KeyCode::Down if self.right_focus => self.scroll = self.scroll.saturating_add(1),
+                KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(5),
+                KeyCode::PageDown => self.scroll = self.scroll.saturating_add(5),
                 KeyCode::Up => {
                     self.selected = self.selected.saturating_sub(1);
                     self.scroll = 0;
@@ -162,8 +171,6 @@ impl FixScreen {
                     self.selected = (self.selected + 1).min(self.items.len().saturating_sub(1));
                     self.scroll = 0;
                 }
-                KeyCode::PageUp | KeyCode::Left => self.scroll = self.scroll.saturating_sub(5),
-                KeyCode::PageDown | KeyCode::Right => self.scroll = self.scroll.saturating_add(5),
                 KeyCode::Enter => {
                     if let Some(id) = self.current_fix()
                         && !self.applied.contains_key(id)
@@ -315,7 +322,13 @@ impl FixScreen {
                     .add_modifier(Modifier::BOLD),
             )
             .highlight_symbol("▌ ")
-            .block(panel("Problems  ↑↓"));
+            .block(
+                panel("Problems").border_style(Style::default().fg(if self.right_focus {
+                    crate::tui_theme::TRACK
+                } else {
+                    ACCENT
+                })),
+            );
         let mut state = ListState::default();
         state.select((!self.items.is_empty()).then_some(self.selected));
         frame.render_stateful_widget(list, cols[0], &mut state);
@@ -324,10 +337,10 @@ impl FixScreen {
         scroll_panel(
             frame,
             cols[1],
-            "What it does  ←→",
+            "What it does",
             highlight(&text, width),
             &mut self.scroll,
-            true,
+            self.right_focus,
         );
         match &self.stage {
             Stage::Browse => {}
