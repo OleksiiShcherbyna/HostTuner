@@ -407,10 +407,15 @@ fn detect_virtualization(root: &Path, cpuinfo: &str) -> Option<String> {
     if let Some(t) = read(root.join("sys/hypervisor/type")) {
         return Some(t.trim().to_owned());
     }
-    let dmi = |f: &str| read(root.join("sys/class/dmi/id").join(f)).unwrap_or_default();
+    let dmi = |f: &str| {
+        read(root.join("sys/class/dmi/id").join(f))
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
     let product = dmi("product_name");
     // AWS bare-metal instances report "Amazon EC2" with a product such as `m7g.metal`.
-    if !product.trim().ends_with(".metal") {
+    if !product.ends_with(".metal") {
         let ids = format!(
             "{} {} {} {}",
             dmi("sys_vendor"),
@@ -566,6 +571,13 @@ mod tests {
         assert_eq!(
             detect_virtualization(root.path(), "").as_deref(),
             Some("amazon")
+        );
+        // Hyper-V names itself across two DMI files, each ending in a newline.
+        fs::write(dmi.join("sys_vendor"), "Microsoft Corporation\n").unwrap();
+        fs::write(dmi.join("product_name"), "Virtual Machine\n").unwrap();
+        assert_eq!(
+            detect_virtualization(root.path(), "").as_deref(),
+            Some("microsoft")
         );
         // The x86 flag still wins; a word inside another flag does not count.
         assert!(detect_virtualization(root.path(), "flags\t: fpu hypervisor\n").is_some());
