@@ -1384,7 +1384,12 @@ fn bench(vm: &Vm, log: &mut Log) -> Result<()> {
         for t in tools {
             let name = t["tool"].as_str().unwrap_or("?");
             let runs = t["runs"].as_array().context("no runs")?;
-            ensure!(runs.len() == 5, "{stage} {name}: {} runs", runs.len());
+            ensure!(
+                runs.len() == 5,
+                "{stage} {name}: {} runs, errors: {}",
+                runs.len(),
+                t["errors"]
+            );
             ensure!(
                 t["errors"].as_array().is_none_or(|e| e.is_empty()),
                 "{stage} {name}: errors {}",

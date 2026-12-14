@@ -260,7 +260,7 @@ pub(super) fn collect(options: &Options) -> Vec<ToolSample> {
     );
     if let Some(peer) = &options.iperf_peer {
         add("iperf3", "iperf3", peer, "Mbit/s", true, &|p| {
-            iperf(&execute(p, &["-c", peer, "-t", "5", "-P", "1", "-J"], 8)?)
+            iperf(&execute(p, &["-c", peer, "-t", "5", "-P", "1", "-J"], 20)?)
         });
     }
     if options.fio_scratch {
