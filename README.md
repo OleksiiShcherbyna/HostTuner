@@ -177,6 +177,7 @@ If there is an error, a timeout, an incomplete series or a different target, the
 ## Latency review, dry run, unattended use and reports
 
 ```sh
+sudo tw rollback latest --only vm.swappiness   # undo one setting, keep the rest
 tw diagnose --peer 10.0.0.5:5432   # read-only: what is the bottleneck right now; --json, --fail-on-problem
 tw latency                      # read-only: CPU isolation, interrupts, idle states, memory, network card, time
 tw latency --isolate 2-7        # check your own CPU list and show the GRUB line for it

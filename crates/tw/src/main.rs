@@ -134,6 +134,9 @@ enum Command {
     Rollback {
         #[arg(default_value = "latest")]
         transaction: String,
+        /// Undo just this setting (a key such as vm.swappiness, or a rule ID).
+        #[arg(long)]
+        only: Option<String>,
     },
     Confirm {
         transaction: String,
@@ -587,10 +590,27 @@ fn main() -> anyhow::Result<()> {
                 );
             }
         }
-        Command::Rollback { transaction } => {
+        Command::Rollback { transaction, only } => {
             require_root()?;
-            let id = tw_engine::apply::rollback(std::path::Path::new("/"), &transaction)?;
-            println!("Transaction {id} was cancelled; the previous values were restored.");
+            let root = std::path::Path::new("/");
+            match only {
+                None => {
+                    let id = tw_engine::apply::rollback(root, &transaction)?;
+                    println!("Transaction {id} was cancelled; the previous values were restored.");
+                }
+                Some(only) => {
+                    let (id, keys) = tw_engine::apply::rollback_only(
+                        root,
+                        &transaction,
+                        &only,
+                        &tw_engine::network_guard::SystemdGuard,
+                    )?;
+                    println!(
+                        "Transaction {id}: restored {}. Its other settings stay.",
+                        keys.join(", ")
+                    );
+                }
+            }
         }
         Command::Confirm { transaction } => {
             require_root()?;

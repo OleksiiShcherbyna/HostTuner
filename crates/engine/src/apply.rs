@@ -74,6 +74,9 @@ struct Transaction {
     state: String,
     deadline_unix: u64,
     entries: Vec<Entry>,
+    /// Settings already undone one at a time, kept for the record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    undone: Vec<Entry>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct Entry {
@@ -137,6 +140,7 @@ pub fn apply_confirmed(
         state: "prepared".into(),
         deadline_unix: epoch + 120,
         entries: Vec::new(),
+        undone: Vec::new(),
     };
 
     let conflicts = crate::conflicts::Conflicts::inspect(root);
@@ -267,6 +271,79 @@ pub fn rollback_with_guard(
 ) -> anyhow::Result<String> {
     let _lock = OperationLock::acquire(root)?;
     rollback_unlocked(root, requested, guard)
+}
+
+/// Undoes one setting of a finished transaction and leaves the others in place.
+/// `only` is a key (`vm.swappiness`), a rule ID, or a rule ID prefix that covers per-CPU
+/// and per-disk entries (`low-latency.cpu-governor`).
+pub fn rollback_only(
+    root: &Path,
+    requested: &str,
+    only: &str,
+    guard: &dyn RollbackGuard,
+) -> anyhow::Result<(String, Vec<String>)> {
+    let _lock = OperationLock::acquire(root)?;
+    let dir = root.join("var/lib/tunewright/transactions");
+    let id = if requested == "latest" {
+        latest_id(&dir)?
+    } else {
+        requested.to_owned()
+    };
+    anyhow::ensure!(safe_id(&id), "Invalid transaction ID");
+    let path = dir.join(format!("{id}.json"));
+    let bytes = fs::read(&path)
+        .with_context(|| format!("could not read the transaction journal {}", path.display()))?;
+    let mut tx: Transaction = serde_json::from_slice(&bytes)
+        .with_context(|| format!("could not parse the transaction journal {}", path.display()))?;
+    anyhow::ensure!(
+        tx.state == "applied" || tx.state == "confirmed",
+        "Only an applied transaction can be undone in part; undo all of it instead"
+    );
+    // The timer would later undo everything, so its network changes must be settled first.
+    anyhow::ensure!(
+        tx.state == "confirmed" || !tx.entries.iter().any(|e| e.key.starts_with("net.")),
+        "Network changes await confirmation: run `tw confirm {id}` or undo the whole transaction"
+    );
+    let matches = |e: &Entry| {
+        e.key == only || e.rule_id == only || e.rule_id.starts_with(&format!("{only}."))
+    };
+    let keys: Vec<String> = tx
+        .entries
+        .iter()
+        .filter(|e| matches(e))
+        .map(|e| e.key.clone())
+        .collect();
+    anyhow::ensure!(
+        !keys.is_empty(),
+        "Transaction {id} has no setting `{only}`. It has: {}",
+        tx.entries
+            .iter()
+            .map(|e| e.key.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let (chosen, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut tx.entries)
+        .into_iter()
+        .partition(matches);
+    let part = Transaction {
+        id: tx.id.clone(),
+        state: tx.state.clone(),
+        deadline_unix: tx.deadline_unix,
+        entries: chosen,
+        undone: Vec::new(),
+    };
+    // On failure the journal is left as it was, so the whole transaction can still be undone.
+    restore(root, &part)?;
+    tx.entries = kept;
+    tx.undone.extend(part.entries);
+    if tx.entries.is_empty() {
+        tx.state = "rolled_back".into();
+        if keys.iter().any(|k| k.starts_with("net.")) {
+            let _ = guard.disarm(&id);
+        }
+    }
+    save_transaction(&dir, &tx)?;
+    Ok((id, keys))
 }
 
 fn rollback_unlocked(
@@ -878,6 +955,44 @@ mod tests {
     }
 
     #[test]
+    fn one_setting_can_be_undone_and_the_rest_stays() {
+        if !mutation_tests_enabled() {
+            return;
+        }
+        let (root, net) = fixture();
+        let swappiness = root.path().join("proc/sys/vm/swappiness");
+        fs::create_dir_all(swappiness.parent().unwrap()).unwrap();
+        fs::write(&swappiness, "60\n").unwrap();
+        let swap = Recommendation {
+            id: "low-latency.swappiness".into(),
+            key: "vm.swappiness".into(),
+            current: "60".into(),
+            proposed: "10".into(),
+            ..recommendation()
+        };
+        let somaxconn = root.path().join("proc/sys/net/core/somaxconn");
+        let guard = CountingGuard::default();
+        let id = apply_with_guard(root.path(), &[net, swap], true, &guard).unwrap();
+        let undo = |only: &str| rollback_only(root.path(), &id, only, &guard);
+        let refused = undo("vm.swappiness").unwrap_err().to_string();
+        assert!(refused.contains("await confirmation"), "{refused}");
+        confirm(root.path(), &id, &guard).unwrap();
+        let unknown = undo("vm.dirty_ratio").unwrap_err().to_string();
+        assert!(unknown.contains("vm.swappiness"), "{unknown}");
+
+        assert_eq!(undo("vm.swappiness").unwrap().1, ["vm.swappiness"]);
+        assert_eq!(fs::read_to_string(&swappiness).unwrap().trim(), "60");
+        assert_eq!(fs::read_to_string(&somaxconn).unwrap().trim(), "4096");
+        assert!(undo("vm.swappiness").is_err(), "it was already undone");
+
+        // A later change of the undone setting is not touched by undoing the rest.
+        fs::write(&swappiness, "30\n").unwrap();
+        rollback_with_guard(root.path(), &id, &guard).unwrap();
+        assert_eq!(fs::read_to_string(&somaxconn).unwrap().trim(), "128");
+        assert_eq!(fs::read_to_string(&swappiness).unwrap().trim(), "30");
+    }
+
+    #[test]
     fn prepared_journal_recovers_partial_apply_after_process_crash() {
         if std::env::var("TW_ALLOW_MUTATION_TESTS").as_deref() != Ok("1") {
             return;
@@ -888,6 +1003,7 @@ mod tests {
             id: id.into(),
             state: "prepared".into(),
             deadline_unix: 10,
+            undone: Vec::new(),
             entries: vec![Entry {
                 rule_id: recommendation.id.clone(),
                 key: recommendation.key.clone(),
