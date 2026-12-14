@@ -13,6 +13,7 @@ Taken by `tests/screenshots.py` in a throwaway Ubuntu 24.04 container.
 | ![Typed confirmation](docs/screenshots/05-confirm.svg) | ![History of changes](docs/screenshots/06-history.svg) |
 | ![Diagnosis](docs/screenshots/07-diagnosis.svg) | ![Plan](docs/screenshots/08-plan.svg) |
 | ![Charts](docs/screenshots/09-charts.svg) | ![Key list](docs/screenshots/10-keys.svg) |
+| ![Installing programs](docs/screenshots/11-programs.svg) | |
 
 ## Install (released binary)
 
@@ -51,6 +52,7 @@ Tunewright tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there 
 | `Tab` | next window; the arrows move only the focused one |
 | `f` | problems found, what each fix changes and its risk; apply after typing `APPLY` |
 | `U` | package updates: everything, ticked packages, or skip |
+| `P` | install common tools (mc, btop, dig, mtr, docker and more): tick them, confirm with `INSTALL` |
 | `S` | services still running old code after an upgrade, restart one at a time |
 | `H` | everything Tunewright changed here, with rollback |
 | `D` | what is slow right now, and advice about Docker containers |
@@ -63,6 +65,26 @@ Updates are also offered once after the first check. **A package upgrade cannot 
 and packages can restart their own services (Docker, a database). Before upgrading, the package
 list and `/etc` are saved to `/var/backups/tunewright/` (root only, five newest kept). Nothing is
 removed and the server is never rebooted.
+
+## Programs and your own repositories
+
+`P` installs common tools. Terraform, Packer, Vault, `gcloud`, `az`, `kubectl` and Helm come from
+their makers' official repositories, connected only after you confirm and pinned so that they
+cannot replace the distribution's packages. On Ubuntu the AWS CLI is Amazon's official snap; on
+Debian it is the `awscli` package.
+
+To offer packages from another repository, describe it in `/etc/tunewright/repos.toml` (owned by
+root, not writable by others):
+
+```toml
+[[repo]]
+name = "PostgreSQL"
+key_url = "https://www.postgresql.org/media/keys/ACCC4CF8.asc"
+url = "https://apt.postgresql.org/pub/repos/apt"
+source = "{codename}-pgdg main"
+codenames = ["noble", "trixie"]
+packages = { "postgresql-17" = "PostgreSQL 17 server" }
+```
 
 ## Daily check and other commands
 

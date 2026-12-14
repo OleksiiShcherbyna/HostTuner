@@ -1,8 +1,9 @@
 //! "Package updates" screen: choose all, some or none, see what will happen, then run apt.
 use crate::{
+    software::{self, Entry},
     tui_theme::{
-        ACCENT, BAD, DIM, FRAME_W, GOOD, INK, MUTED, TRACK, WARN, hanging, modal, panel, pulse_bar,
-        scroll_panel,
+        ACCENT, BAD, DIM, FRAME_W, GOOD, INK, MUTED, TRACK, WARN, hanging, modal, panel,
+        progress_bar, pulse_bar, scroll_panel,
     },
     updates::{self, Action, Package, Running},
 };
@@ -22,6 +23,7 @@ pub struct Actions {
     pub list: fn() -> anyhow::Result<Vec<Package>>,
     pub simulate: fn(&Action) -> anyhow::Result<Vec<Package>>,
     pub start: fn(&Action) -> anyhow::Result<Running>,
+    pub catalog: fn() -> anyhow::Result<Vec<Entry>>,
 }
 
 impl Actions {
@@ -30,6 +32,7 @@ impl Actions {
             list: updates::available,
             simulate: updates::simulate,
             start: updates::start,
+            catalog: software::catalog,
         }
     }
 }
@@ -66,8 +69,18 @@ enum Stage {
 
 const WORD: &str = "UPGRADE";
 
+fn word(action: &Action) -> &'static str {
+    if matches!(action, Action::Install(_)) {
+        "INSTALL"
+    } else {
+        WORD
+    }
+}
+
 pub struct UpdateScreen {
     packages: Vec<Package>,
+    /// The programs screen instead of the updates one.
+    catalog: Option<Vec<Entry>>,
     chosen: BTreeSet<String>,
     selected: usize,
     scroll: u16,
@@ -81,6 +94,7 @@ impl UpdateScreen {
     pub fn new(packages: Vec<Package>, actions: Actions) -> Self {
         Self {
             packages,
+            catalog: None,
             chosen: BTreeSet::new(),
             selected: 0,
             scroll: 0,
@@ -88,6 +102,40 @@ impl UpdateScreen {
             changed: false,
             stage: Stage::Browse,
             actions,
+        }
+    }
+
+    /// The programs screen: pick tools and install them.
+    pub fn software(actions: Actions) -> Self {
+        let mut screen = Self::new(Vec::new(), actions);
+        match (actions.catalog)() {
+            Ok(list) => screen.catalog = Some(list),
+            Err(e) => {
+                screen.catalog = Some(Vec::new());
+                screen.stage = Stage::Message {
+                    title: "Not available",
+                    text: format!("{e:#}"),
+                };
+            }
+        }
+        screen
+    }
+
+    pub fn installing(&self) -> bool {
+        self.catalog.is_some()
+    }
+
+    fn rows(&self) -> usize {
+        self.catalog.as_ref().map_or(self.packages.len(), Vec::len)
+    }
+
+    fn current_name(&self) -> Option<String> {
+        match &self.catalog {
+            Some(list) => list
+                .get(self.selected)
+                .filter(|e| !e.installed)
+                .map(|e| e.name.to_owned()),
+            None => self.packages.get(self.selected).map(|p| p.name.clone()),
         }
     }
 
@@ -116,19 +164,19 @@ impl UpdateScreen {
 
     /// Asks for consent for the whole list or the ticked packages.
     pub fn propose(&mut self, all: bool) {
-        let action = if all {
-            Action::All
-        } else if self.chosen.is_empty() {
-            Action::Only(
-                self.packages
-                    .get(self.selected)
-                    .map(|p| vec![p.name.clone()])
-                    .unwrap_or_default(),
-            )
+        let names: Vec<String> = if self.chosen.is_empty() {
+            self.current_name().into_iter().collect()
         } else {
-            Action::Only(self.chosen.iter().cloned().collect())
+            self.chosen.iter().cloned().collect()
         };
-        if self.packages.is_empty() {
+        let action = if self.installing() {
+            Action::Install(names.clone())
+        } else if all {
+            Action::All
+        } else {
+            Action::Only(names.clone())
+        };
+        if self.rows() == 0 || (!all && names.is_empty()) {
             return;
         }
         self.plan(action, None);
@@ -160,7 +208,11 @@ impl UpdateScreen {
                 let list = changes
                     .iter()
                     .map(|p| {
-                        if p.old.is_empty() {
+                        let asked =
+                            matches!(&action, Action::Install(names) if names.contains(&p.name));
+                        if asked {
+                            format!("  • {} {}", p.name, p.new)
+                        } else if p.old.is_empty() {
                             format!("  • {} {} (new dependency)", p.name, p.new)
                         } else {
                             format!("  • {} {} → {}", p.name, p.old, p.new)
@@ -168,15 +220,33 @@ impl UpdateScreen {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
+                let mut plan = format!("{} package(s) will change:\n{list}", changes.len());
+                if let Action::Install(names) = &action {
+                    for name in names.iter().filter(|n| software::is_snap(n)) {
+                        plan.push_str(&format!(
+                            "\n\n{name} is the maker's official snap and is installed with full access to the system (classic)."
+                        ));
+                    }
+                    for vendor in software::needed(names) {
+                        plan.push_str(&format!(
+                            "\n\nFirst connects the official {} repository\n{}\nwith its signing key, used for its own packages only.",
+                            vendor.name, vendor.url
+                        ));
+                    }
+                }
                 Stage::Consent {
-                    plan: format!("{} package(s) will change:\n{list}", changes.len()),
+                    plan,
                     action,
                     changes,
                     input: String::new(),
                 }
             }
             Err(error) => Stage::Message {
-                title: "Cannot upgrade",
+                title: if matches!(action, Action::Install(_)) {
+                    "Cannot install"
+                } else {
+                    "Cannot upgrade"
+                },
                 text: format!("{error:#}"),
             },
         };
@@ -247,11 +317,16 @@ impl UpdateScreen {
         let last = updates::tail(&run.log, 6);
         let refresh = *refresh;
         self.changed = true;
+        if self.catalog.is_some()
+            && let Ok(list) = (self.actions.catalog)()
+        {
+            self.catalog = Some(list);
+        }
         let listed = (self.actions.list)();
         let list_error = listed.as_ref().err().map(|e| format!("{e:#}"));
         self.packages = listed.unwrap_or_default();
         self.chosen.clear();
-        self.selected = 0;
+        self.selected = self.selected.min(self.rows().saturating_sub(1));
         self.stage = if let (true, Some(error)) = (status, list_error) {
             Stage::Message {
                 title: "Finished, but",
@@ -260,7 +335,9 @@ impl UpdateScreen {
                 ),
             }
         } else if status {
-            let mut text = if refresh {
+            let mut text = if self.catalog.is_some() && !refresh {
+                "Installed.".to_owned()
+            } else if refresh {
                 format!(
                     "Package lists refreshed: {} update(s) waiting.",
                     self.packages.len()
@@ -268,7 +345,7 @@ impl UpdateScreen {
             } else {
                 format!("Done. {} update(s) still waiting.", self.packages.len())
             };
-            if !refresh {
+            if !refresh && self.catalog.is_none() {
                 text.push_str(
                     "\nPackages may have restarted their own services. Others that still need a restart are listed in the log.",
                 );
@@ -317,7 +394,7 @@ impl UpdateScreen {
                 KeyCode::Down => self.scroll = self.scroll.saturating_add(1),
                 KeyCode::Char(c) if input.len() < 16 => input.push(c),
                 KeyCode::Enter => {
-                    if input.trim() == WORD {
+                    if input.trim() == word(action) {
                         let action = action.clone();
                         let changes = changes.clone();
                         self.plan(action, Some(changes));
@@ -339,13 +416,25 @@ impl UpdateScreen {
                 KeyCode::Down if self.right_focus => self.scroll = self.scroll.saturating_add(1),
                 KeyCode::Up => self.selected = self.selected.saturating_sub(1),
                 KeyCode::Down => {
-                    self.selected = (self.selected + 1).min(self.packages.len().saturating_sub(1));
+                    self.selected = (self.selected + 1).min(self.rows().saturating_sub(1));
                 }
                 KeyCode::Char(' ') => {
-                    if let Some(p) = self.packages.get(self.selected)
-                        && !self.chosen.remove(&p.name)
+                    if let Some(name) = self.current_name()
+                        && !self.chosen.remove(&name)
                     {
-                        self.chosen.insert(p.name.clone());
+                        self.chosen.insert(name);
+                    }
+                }
+                // Tick everything missing in the category under the cursor.
+                KeyCode::Char('a') if self.installing() => {
+                    if let Some(list) = &self.catalog
+                        && let Some(current) = list.get(self.selected)
+                    {
+                        self.chosen.extend(
+                            list.iter()
+                                .filter(|e| e.category == current.category && !e.installed)
+                                .map(|e| e.name.to_owned()),
+                        );
                     }
                 }
                 KeyCode::Char('s') => {
@@ -416,23 +505,129 @@ impl UpdateScreen {
         lines
     }
 
+    fn catalog_rows(&self, list: &[Entry]) -> Vec<ListItem<'static>> {
+        let mut previous = "";
+        list.iter()
+            .flat_map(|e| {
+                // A heading is a row of its own, so the cursor never sits on it.
+                let heading = (e.category != previous).then(|| {
+                    previous = e.category;
+                    ListItem::new(Span::styled(
+                        e.category.to_uppercase(),
+                        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    ))
+                });
+                let ticked = self.chosen.contains(e.name);
+                let (mark, color) = if e.installed {
+                    (" ✔  ", GOOD)
+                } else if ticked {
+                    ("[x] ", GOOD)
+                } else {
+                    ("[ ] ", MUTED)
+                };
+                let row = ListItem::new(Line::from(vec![
+                    Span::styled(mark, Style::default().fg(color)),
+                    Span::styled(
+                        format!("{:<20}", e.name),
+                        if e.installed {
+                            Style::default().fg(DIM)
+                        } else {
+                            Style::default()
+                        },
+                    ),
+                    Span::styled(e.about, Style::default().fg(DIM)),
+                    Span::styled(
+                        e.source
+                            .filter(|_| !e.installed)
+                            .map(|s| format!("  · from {s}"))
+                            .unwrap_or_default(),
+                        Style::default().fg(WARN),
+                    ),
+                ]));
+                heading.into_iter().chain([row])
+            })
+            .collect()
+    }
+
+    fn catalog_summary(&self, list: &[Entry]) -> Vec<Line<'static>> {
+        let installed = list.iter().filter(|e| e.installed).count();
+        let mut lines = vec![
+            Line::from(vec![
+                Span::styled(
+                    format!("{installed:>3}  "),
+                    Style::default().fg(GOOD).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(format!("of {} already installed", list.len())),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    format!("{:>3}  ", self.chosen.len()),
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw("ticked by you"),
+            ]),
+            Line::from(""),
+        ];
+        for name in &self.chosen {
+            lines.push(Line::from(format!("  • {name}")));
+        }
+        if !self.chosen.is_empty() {
+            lines.push(Line::from(""));
+        }
+        for (key, what) in [
+            ("Space", "tick a program"),
+            ("a", "tick the whole category"),
+            ("n", "clear the ticks"),
+            ("Enter", "install"),
+            ("r", "refresh the package lists"),
+            ("Esc", "back"),
+        ] {
+            lines.push(Line::from(vec![
+                Span::styled(format!("{key:<7}"), Style::default().fg(ACCENT)),
+                Span::raw(what),
+            ]));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Nothing is removed. Some programs start a service when installed.",
+            Style::default().fg(WARN),
+        )));
+        lines
+    }
+
     pub fn render(&mut self, frame: &mut Frame, area: Rect, tick: usize, open: f64) {
         if let Stage::Running { run, refresh } = &self.stage {
             let title = if *refresh {
                 "Refreshing the package lists"
+            } else if self.catalog.is_some() {
+                "Installing programs"
             } else {
                 "Upgrading packages"
             };
             let width = area.width.saturating_sub(FRAME_W);
+            let done = updates::progress(&std::fs::read_to_string(&run.log).unwrap_or_default());
+            let gauge = match &done {
+                Some((share, _)) => {
+                    let mut spans = progress_bar(*share, usize::from(width.saturating_sub(7)));
+                    spans.push(Span::styled(
+                        format!("  {:>3.0}%", share * 100.0),
+                        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    ));
+                    Line::from(spans)
+                }
+                // apt has not reported anything yet.
+                None => Line::from(pulse_bar(usize::from(width), tick)),
+            };
             let mut lines = vec![
-                Line::from(pulse_bar(usize::from(width), tick)),
+                gauge,
+                Line::from(done.map(|d| d.1).unwrap_or_default()),
                 Line::from(Span::styled(
                     "Keys are ignored until apt ends. Losing the connection normally does not stop it.",
                     Style::default().fg(DIM),
                 )),
                 Line::from(""),
             ];
-            let room = usize::from(area.height.saturating_sub(7));
+            let room = usize::from(area.height.saturating_sub(8));
             let tail = updates::tail(&run.log, room);
             lines.extend(hanging(
                 tail.lines().map(|l| Line::from(l.to_owned())).collect(),
@@ -446,38 +641,41 @@ impl UpdateScreen {
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(62), Constraint::Percentage(38)])
             .split(area);
-        let rows: Vec<ListItem> = self
-            .packages
-            .iter()
-            .map(|p| {
-                let ticked = self.chosen.contains(&p.name);
-                ListItem::new(Line::from(vec![
-                    Span::styled(
-                        if ticked { "[x] " } else { "[ ] " },
-                        Style::default().fg(if ticked { GOOD } else { MUTED }),
-                    ),
-                    Span::styled(
-                        if p.security { "SEC " } else { "    " },
-                        Style::default().fg(BAD).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::raw(format!("{:<28} ", p.name)),
-                    Span::styled(p.new.clone(), Style::default().fg(DIM)),
-                ]))
-            })
-            .collect();
-        let mut block = panel("Package updates")
-            .border_style(Style::default().fg(if self.right_focus { TRACK } else { ACCENT }));
-        if !self.packages.is_empty() {
+        let rows: Vec<ListItem> = if let Some(list) = &self.catalog {
+            self.catalog_rows(list)
+        } else {
+            self.packages
+                .iter()
+                .map(|p| {
+                    let ticked = self.chosen.contains(&p.name);
+                    ListItem::new(Line::from(vec![
+                        Span::styled(
+                            if ticked { "[x] " } else { "[ ] " },
+                            Style::default().fg(if ticked { GOOD } else { MUTED }),
+                        ),
+                        Span::styled(
+                            if p.security { "SEC " } else { "    " },
+                            Style::default().fg(BAD).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::raw(format!("{:<28} ", p.name)),
+                        Span::styled(p.new.clone(), Style::default().fg(DIM)),
+                    ]))
+                })
+                .collect()
+        };
+        let count = self.rows();
+        let mut block = panel(if self.installing() {
+            "Programs"
+        } else {
+            "Package updates"
+        })
+        .border_style(Style::default().fg(if self.right_focus { TRACK } else { ACCENT }));
+        if count > 0 {
             block = block.title_bottom(
-                Line::from(format!(
-                    " {} of {} ",
-                    self.selected + 1,
-                    self.packages.len()
-                ))
-                .right_aligned(),
+                Line::from(format!(" {} of {count} ", self.selected + 1)).right_aligned(),
             );
         }
-        if self.packages.is_empty() {
+        if count == 0 {
             frame.render_widget(
                 ratatui::widgets::Paragraph::new(
                     "No updates are waiting according to the package lists on disk.\n\nPress r to refresh the lists.",
@@ -497,11 +695,20 @@ impl UpdateScreen {
                 .highlight_symbol("▌ ")
                 .block(block);
             let mut state = ListState::default();
-            state.select(Some(self.selected));
+            // Category headings shift the programs down.
+            let headings = self.catalog.as_ref().map_or(0, |list| {
+                let shown = &list[..(self.selected + 1).min(list.len())];
+                shown.chunk_by(|a, b| a.category == b.category).count()
+            });
+            state.select(Some(self.selected + headings));
             frame.render_stateful_widget(list, cols[0], &mut state);
         }
         let width = cols[1].width.saturating_sub(FRAME_W);
-        let lines = hanging(self.summary(), width);
+        let summary = match &self.catalog {
+            Some(list) => self.catalog_summary(list),
+            None => self.summary(),
+        };
+        let lines = hanging(summary, width);
         let mut side = if matches!(self.stage, Stage::Browse) {
             self.scroll
         } else {
@@ -554,10 +761,15 @@ impl UpdateScreen {
                     open,
                 );
             }
-            Stage::Consent { plan, input, .. } => {
+            Stage::Consent {
+                action,
+                plan,
+                input,
+                ..
+            } => {
                 let mut lines = vec![
                     Line::from(Span::styled(
-                        format!("Type {WORD} and press Enter:"),
+                        format!("Type {} and press Enter:", word(action)),
                         Style::default().add_modifier(Modifier::BOLD),
                     )),
                     Line::from(vec![
@@ -566,7 +778,11 @@ impl UpdateScreen {
                         Span::styled("▌", Style::default().fg(DIM)),
                     ]),
                     Line::from(Span::styled(
-                        "This cannot be rolled back. Services such as Docker or a database can restart while their packages are upgraded.",
+                        if matches!(action, Action::Install(_)) {
+                            "Some programs start a service as soon as they are installed. Remove them later with apt."
+                        } else {
+                            "This cannot be rolled back. Services such as Docker or a database can restart while their packages are upgraded."
+                        },
                         Style::default().fg(WARN),
                     )),
                     Line::from(""),
@@ -574,7 +790,11 @@ impl UpdateScreen {
                 lines.extend(plan.lines().map(|l| Line::from(l.to_owned())));
                 modal(
                     frame,
-                    "Confirm upgrade",
+                    if matches!(action, Action::Install(_)) {
+                        "Confirm installation"
+                    } else {
+                        "Confirm upgrade"
+                    },
                     WARN,
                     lines,
                     &[("Enter", "confirm"), ("↑/↓", "scroll"), ("Esc", "cancel")],
@@ -621,6 +841,24 @@ mod tests {
             Actions {
                 list: || Ok(Vec::new()),
                 simulate: |_| Ok(vec![package("openssl", true)]),
+                catalog: || {
+                    Ok(vec![
+                        Entry {
+                            category: "A",
+                            name: "mc",
+                            about: "",
+                            installed: false,
+                            source: None,
+                        },
+                        Entry {
+                            category: "A",
+                            name: "nano",
+                            about: "",
+                            installed: true,
+                            source: None,
+                        },
+                    ])
+                },
                 start: |_| {
                     Ok(Running {
                         child: std::process::Command::new("true").spawn()?,
@@ -660,6 +898,25 @@ mod tests {
             s.poll();
         }
         assert!(s.packages().is_empty(), "the list is read again");
+    }
+
+    #[test]
+    fn programs_are_ticked_by_category_and_installed_after_the_word() {
+        let actions = screen().actions;
+        let mut s = UpdateScreen::software(actions);
+        s.key(KeyCode::Char('a'));
+        assert_eq!(
+            s.chosen.iter().collect::<Vec<_>>(),
+            ["mc"],
+            "not the installed one"
+        );
+        s.key(KeyCode::Enter);
+        typed(&mut s, "UPGRADE");
+        assert!(!s.running(), "the upgrade word does not install");
+        s.key(KeyCode::Enter);
+        s.key(KeyCode::Enter);
+        typed(&mut s, "INSTALL");
+        assert!(s.running() || matches!(s.stage, Stage::Preparing { .. }));
     }
 
     #[test]

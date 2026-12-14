@@ -25,6 +25,8 @@ pub enum Action {
     Refresh,
     All,
     Only(Vec<String>),
+    /// New packages (and whatever they depend on).
+    Install(Vec<String>),
 }
 
 /// `Inst name [old] (new origin [arch])` lines of `apt-get -s`.
@@ -67,14 +69,18 @@ pub fn arguments(action: &Action) -> Result<Vec<String>> {
         "-o",
         "DPkg::Lock::Timeout=60",
     ];
+    // Progress as machine-readable lines in the output.
+    const STATUS: [&str; 2] = ["-o", "APT::Status-Fd=1"];
     let mut args: Vec<String> = KEEP.iter().map(|s| (*s).to_owned()).collect();
     let words: &[&str] = match action {
         Action::Refresh => &["update", "--error-on=any"],
         Action::All => &["upgrade", "--no-remove", "-y"],
         Action::Only(_) => &["install", "--only-upgrade", "--no-remove", "-y"],
+        Action::Install(_) => &["install", "--no-remove", "-y"],
     };
+    args.extend(STATUS.iter().map(|s| (*s).to_owned()));
     args.extend(words.iter().map(|s| (*s).to_owned()));
-    if let Action::Only(names) = action {
+    if let Action::Only(names) | Action::Install(names) = action {
         anyhow::ensure!(!names.is_empty(), "No package is selected");
         for name in names {
             anyhow::ensure!(valid_name(name), "Unexpected package name `{name}`");
@@ -93,6 +99,23 @@ fn simulate_args(action: &Action) -> Result<Vec<String>> {
 
 /// What the action would install, without changing anything. Works without root.
 pub fn simulate(action: &Action) -> Result<Vec<Package>> {
+    // apt cannot plan for a snap, or for a repository that is not connected yet: show what
+    // was asked for.
+    if let Action::Install(names) = action
+        && (!crate::software::needed(names).is_empty()
+            || names.iter().any(|n| crate::software::is_snap(n)))
+    {
+        arguments(action)?;
+        return Ok(names
+            .iter()
+            .map(|name| Package {
+                name: name.clone(),
+                old: String::new(),
+                new: "(latest)".into(),
+                security: false,
+            })
+            .collect());
+    }
     let out = Command::new("apt-get")
         .args(simulate_args(action)?)
         .env("LC_ALL", "C")
@@ -157,7 +180,7 @@ pub fn start(action: &Action) -> Result<Running> {
         .as_secs();
     let log = dir.join(format!("upgrade-{stamp}-{}.log", std::process::id()));
     let mut out = fs::File::create(&log)?;
-    if *action != Action::Refresh {
+    if matches!(action, Action::All | Action::Only(_)) {
         // No backup, no upgrade.
         let saved = crate::ops::backup_before_upgrade()
             .context("the backup failed, so nothing was upgraded")?;
@@ -167,9 +190,38 @@ pub fn start(action: &Action) -> Result<Running> {
             saved.display()
         )?;
     }
-    let mut command = Command::new("apt-get");
+    let mut program = "apt-get";
+    let mut args = arguments(action)?;
+    if let Action::Install(names) = action {
+        let (snaps, packages): (Vec<String>, Vec<String>) = names
+            .iter()
+            .cloned()
+            .partition(|n| crate::software::is_snap(n));
+        if !snaps.is_empty() {
+            let mut install = vec!["install".to_owned(), "--classic".to_owned()];
+            install.extend(snaps);
+            if packages.is_empty() {
+                (program, args) = ("snap", install);
+            } else {
+                // The snap first, then apt in the background as usual.
+                let status = Command::new("snap")
+                    .args(&install)
+                    .stdin(Stdio::null())
+                    .stdout(out.try_clone()?)
+                    .stderr(out.try_clone()?)
+                    .status()
+                    .context("could not start snap")?;
+                anyhow::ensure!(status.success(), "snap could not install; see the log");
+                args = arguments(&Action::Install(packages.clone()))?;
+            }
+        }
+        if !packages.is_empty() {
+            crate::software::connect(&packages, &mut out)?;
+        }
+    }
+    let mut command = Command::new(program);
     command
-        .args(arguments(action)?)
+        .args(args)
         .env("LC_ALL", "C")
         .env("DEBIAN_FRONTEND", "noninteractive")
         // needrestart only lists what needs a restart. Packages can still restart their own
@@ -185,15 +237,49 @@ pub fn start(action: &Action) -> Result<Running> {
             Ok(())
         });
     }
-    let child = command.spawn().context("could not start apt-get")?;
+    let child = command
+        .spawn()
+        .with_context(|| format!("could not start {program}"))?;
     Ok(Running { child, log })
+}
+
+/// Share done and what apt is doing, from the status lines in a log. Downloading counts as
+/// the first third, installing as the rest.
+pub fn progress(log: &str) -> Option<(f64, String)> {
+    let mut downloaded = false;
+    let mut last = None;
+    for line in log.lines() {
+        let mut fields = line.splitn(4, ':');
+        let kind = fields.next()?;
+        if !matches!(kind, "dlstatus" | "pmstatus") {
+            continue;
+        }
+        let (Some(_), Some(percent), Some(text)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let Ok(percent) = percent.parse::<f64>() else {
+            continue;
+        };
+        let share = (percent / 100.0).clamp(0.0, 1.0);
+        downloaded |= kind == "dlstatus";
+        last = Some(match kind {
+            "dlstatus" => (share / 3.0, text.to_owned()),
+            _ if downloaded => (1.0 / 3.0 + share * 2.0 / 3.0, text.to_owned()),
+            _ => (share, text.to_owned()),
+        });
+    }
+    last
 }
 
 /// The last lines of a log, for showing progress.
 pub fn tail(log: &Path, lines: usize) -> String {
     let text = fs::read(log).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
-    let all: Vec<&str> = text.lines().collect();
+    let all: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.starts_with("pmstatus:") && !l.starts_with("dlstatus:"))
+        .collect();
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
@@ -227,6 +313,23 @@ mod tests {
             ("apt", "2.7.14build2")
         );
         assert!(list[0].security && !list[1].security);
+    }
+
+    #[test]
+    fn progress_follows_download_then_install() {
+        assert_eq!(progress("Reading package lists..."), None);
+        let log = "dlstatus:1:50.0:Retrieving file 1 of 2\n";
+        assert!((progress(log).unwrap().0 - 1.0 / 6.0).abs() < 1e-9);
+        let log =
+            "dlstatus:2:100:Retrieving\nGet:1 ...\npmstatus:mc:50.0000:Unpacking mc (amd64)\n";
+        let (share, text) = progress(log).unwrap();
+        assert!((share - 2.0 / 3.0).abs() < 1e-9);
+        assert_eq!(text, "Unpacking mc (amd64)");
+        let install = arguments(&Action::Install(vec!["mc".into()])).unwrap();
+        assert!(
+            install.contains(&"--no-remove".into()) && !install.contains(&"--only-upgrade".into())
+        );
+        assert!(arguments(&Action::Install(vec!["--purge".into()])).is_err());
     }
 
     #[test]

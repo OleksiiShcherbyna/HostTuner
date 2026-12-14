@@ -17,6 +17,7 @@ pub mod profiles;
 pub mod report;
 pub mod rollback;
 pub mod scan;
+pub mod software;
 pub mod tui;
 pub mod tui_fixes;
 pub mod tui_jobs;

@@ -1,0 +1,693 @@
+//! A short catalogue of tools people install on a new server, and which of them are present.
+use anyhow::{Context, Result};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::OnceLock,
+};
+
+const CLOUDS: &str = "Clouds and infrastructure";
+const CUSTOM: &str = "Your repositories";
+
+/// Repositories added by the administrator of this server.
+pub const CUSTOM_FILE: &str = "/etc/tunewright/repos.toml";
+
+/// Snap packages for tools whose maker publishes no apt repository:
+/// (name, apt package that replaces it where one exists, description, program it provides)
+const SNAPS: &[(&str, &str, &str, &str)] = &[(
+    "aws-cli",
+    "awscli",
+    "aws, for Amazon Web Services (official snap)",
+    "/snap/bin/aws",
+)];
+
+pub fn is_snap(name: &str) -> bool {
+    SNAPS.iter().any(|s| s.0 == name)
+}
+
+/// An official repository of the maker, used for tools the distribution does not carry or
+/// carries only in an old version.
+pub struct Vendor {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub key_url: &'static str,
+    pub url: &'static str,
+    /// Releases the repository publishes. `{codename}` in `source` stands for them.
+    pub codenames: &'static [&'static str],
+    /// Suite and component, as written in the sources list.
+    pub source: &'static str,
+    pub packages: &'static [(&'static str, &'static str)],
+}
+
+pub const VENDORS: &[Vendor] = &[
+    Vendor {
+        id: "hashicorp",
+        name: "HashiCorp",
+        key_url: "https://apt.releases.hashicorp.com/gpg",
+        url: "https://apt.releases.hashicorp.com",
+        codenames: &["noble", "trixie"],
+        source: "{codename} main",
+        packages: &[
+            ("terraform", "infrastructure as code for any cloud"),
+            ("packer", "builds machine images"),
+            ("vault", "secrets management"),
+        ],
+    },
+    Vendor {
+        id: "google-cloud",
+        name: "Google Cloud",
+        key_url: "https://packages.cloud.google.com/apt/doc/apt-key.gpg",
+        url: "https://packages.cloud.google.com/apt",
+        codenames: &["noble", "trixie"],
+        source: "cloud-sdk main",
+        packages: &[("google-cloud-cli", "gcloud, for Google Cloud (large)")],
+    },
+    Vendor {
+        id: "azure",
+        name: "Microsoft",
+        key_url: "https://packages.microsoft.com/keys/microsoft.asc",
+        url: "https://packages.microsoft.com/repos/azure-cli/",
+        codenames: &["noble"],
+        source: "{codename} main",
+        packages: &[("azure-cli", "az, for Microsoft Azure (large)")],
+    },
+    Vendor {
+        id: "kubernetes",
+        name: "Kubernetes",
+        key_url: "https://pkgs.k8s.io/core:/stable:/v1.37/deb/Release.key",
+        url: "https://pkgs.k8s.io/core:/stable:/v1.37/deb/",
+        codenames: &["noble", "trixie"],
+        source: "/",
+        packages: &[("kubectl", "controls Kubernetes clusters")],
+    },
+    Vendor {
+        id: "helm",
+        name: "Helm",
+        key_url: "https://packages.buildkite.com/helm-linux/helm-debian/gpgkey",
+        url: "https://packages.buildkite.com/helm-linux/helm-debian/any/",
+        codenames: &["noble", "trixie"],
+        source: "any main",
+        packages: &[("helm", "installs applications into Kubernetes")],
+    },
+];
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CustomFile {
+    #[serde(default)]
+    repo: Vec<CustomRepo>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CustomRepo {
+    name: String,
+    key_url: String,
+    url: String,
+    /// Suite and component; `{codename}` stands for the release.
+    source: String,
+    codenames: Vec<String>,
+    /// Package name to a short description.
+    packages: BTreeMap<String, String>,
+}
+
+fn keep(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+fn parse_custom(text: &str) -> Result<Vec<Vendor>> {
+    let file: CustomFile = toml::from_str(text).context("could not parse repos.toml")?;
+    let address = |u: &str| {
+        u.starts_with("https://")
+            && u.chars()
+                .all(|c| c.is_ascii_graphic() && c != '[' && c != ']')
+    };
+    file.repo
+        .into_iter()
+        .map(|r| {
+            let id: String = r
+                .name
+                .to_ascii_lowercase()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect();
+            anyhow::ensure!(!id.is_empty(), "a repository needs a name");
+            anyhow::ensure!(
+                address(&r.url) && address(&r.key_url),
+                "{}: url and key_url must be https addresses without spaces",
+                r.name
+            );
+            let host = r.url["https://".len()..]
+                .split('/')
+                .next()
+                .unwrap_or_default();
+            // The pin would push the distribution's own packages aside.
+            anyhow::ensure!(
+                !host.ends_with("ubuntu.com") && !host.ends_with("debian.org"),
+                "{}: the distribution's own servers cannot be added here",
+                r.name
+            );
+            anyhow::ensure!(
+                r.source
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " -_./{}".contains(c)),
+                "{}: unexpected characters in source",
+                r.name
+            );
+            anyhow::ensure!(
+                !r.packages.is_empty() && r.packages.keys().all(|n| crate::updates::valid_name(n)),
+                "{}: packages must list valid package names",
+                r.name
+            );
+            let packages: Vec<(&'static str, &'static str)> = r
+                .packages
+                .into_iter()
+                .map(|(n, about)| {
+                    let about: String = about.chars().filter(|c| !c.is_control()).collect();
+                    (keep(n), keep(about))
+                })
+                .collect();
+            let codenames: Vec<&'static str> = r.codenames.into_iter().map(keep).collect();
+            Ok(Vendor {
+                id: keep(format!("custom-{id}")),
+                name: keep(r.name.chars().filter(|c| !c.is_control()).collect()),
+                key_url: keep(r.key_url),
+                url: keep(r.url),
+                codenames: Box::leak(codenames.into_boxed_slice()),
+                source: keep(r.source),
+                packages: Box::leak(packages.into_boxed_slice()),
+            })
+        })
+        .collect()
+}
+
+fn load_custom() -> Result<Vec<Vendor>> {
+    let path = Path::new(CUSTOM_FILE);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    // Whoever can write this file chooses what root installs.
+    crate::monitor::only_root_can_change(path)?;
+    parse_custom(&fs::read_to_string(path)?)
+}
+
+/// The built-in makers and the administrator's own repositories, read once.
+fn vendors() -> &'static (Vec<&'static Vendor>, Option<String>) {
+    static ALL: OnceLock<(Vec<&'static Vendor>, Option<String>)> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all: Vec<&'static Vendor> = VENDORS.iter().collect();
+        match load_custom() {
+            Ok(custom) => {
+                all.extend(Vec::leak(custom).iter());
+                (all, None)
+            }
+            Err(error) => (all, Some(format!("{error:#}"))),
+        }
+    })
+}
+
+fn codename() -> String {
+    fs::read_to_string("/etc/os-release")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| l.strip_prefix("VERSION_CODENAME="))
+        .unwrap_or_default()
+        .trim_matches('"')
+        .to_owned()
+}
+
+fn list_path(root: &Path, vendor: &Vendor) -> PathBuf {
+    root.join(format!(
+        "etc/apt/sources.list.d/tunewright-{}.list",
+        vendor.id
+    ))
+}
+
+/// The repositories these packages need that are not connected yet.
+pub fn needed_in(root: &Path, release: &str, names: &[String]) -> Vec<&'static Vendor> {
+    vendors()
+        .0
+        .iter()
+        .copied()
+        .filter(|v| {
+            v.codenames.contains(&release)
+                && v.packages.iter().any(|p| names.iter().any(|n| n == p.0))
+                && !list_path(root, v).exists()
+        })
+        .collect()
+}
+
+pub fn needed(names: &[String]) -> Vec<&'static Vendor> {
+    needed_in(Path::new("/"), &codename(), names)
+}
+
+/// The key, the source and a pin that keeps the repository away from everything else.
+pub fn repository_files(vendor: &Vendor, release: &str, armored: bool) -> [(PathBuf, String); 2] {
+    let key = format!(
+        "/etc/apt/keyrings/tunewright-{}.{}",
+        vendor.id,
+        if armored { "asc" } else { "gpg" }
+    );
+    let host = vendor
+        .url
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    let names: Vec<&str> = vendor.packages.iter().map(|p| p.0).collect();
+    [
+        (
+            PathBuf::from(format!(
+                "etc/apt/sources.list.d/tunewright-{}.list",
+                vendor.id
+            )),
+            format!(
+                "# Managed by Tunewright\ndeb [signed-by={key}] {} {}\n",
+                vendor.url,
+                vendor.source.replace("{codename}", release)
+            ),
+        ),
+        (
+            PathBuf::from(format!("etc/apt/preferences.d/tunewright-{}", vendor.id)),
+            // Priority 1 never replaces what the distribution installed.
+            format!(
+                "Package: *\nPin: origin {host}\nPin-Priority: 1\n\nPackage: {}\nPin: origin {host}\nPin-Priority: 500\n",
+                names.join(" ")
+            ),
+        ),
+    ]
+}
+
+fn create(path: &Path, content: &[u8]) -> Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(path)
+        .with_context(|| format!("cannot write {}", path.display()))?;
+    file.write_all(content)?;
+    // apt reads these as an unprivileged user.
+    file.set_permissions(fs::Permissions::from_mode(0o644))?;
+    Ok(())
+}
+
+/// Connect the repositories the packages need and refresh the lists. Returns the files it
+/// added; on any failure they are removed again, so apt keeps working.
+pub fn connect(names: &[String], log: &mut fs::File) -> Result<()> {
+    let vendors = needed(names);
+    if vendors.is_empty() {
+        return Ok(());
+    }
+    let release = codename();
+    let mut added: Vec<PathBuf> = Vec::new();
+    let result = (|| -> Result<()> {
+        for vendor in &vendors {
+            writeln!(
+                log,
+                "Connecting the {} repository {}",
+                vendor.name, vendor.url
+            )?;
+            let key = Command::new("curl")
+                .args([
+                    "-fsSL",
+                    "--proto",
+                    "=https",
+                    "--max-time",
+                    "60",
+                    vendor.key_url,
+                ])
+                .stdin(Stdio::null())
+                .output()
+                .context("curl is needed to fetch the signing key: install curl first")?;
+            anyhow::ensure!(
+                key.status.success() && !key.stdout.is_empty(),
+                "could not fetch the signing key of {}: {}",
+                vendor.name,
+                String::from_utf8_lossy(&key.stderr).trim()
+            );
+            let armored = key.stdout.starts_with(b"-----BEGIN PGP");
+            let path = PathBuf::from(format!(
+                "/etc/apt/keyrings/tunewright-{}.{}",
+                vendor.id,
+                if armored { "asc" } else { "gpg" }
+            ));
+            added.push(path.clone());
+            create(&path, &key.stdout)?;
+            for (file, content) in repository_files(vendor, &release, armored) {
+                let path = Path::new("/").join(file);
+                added.push(path.clone());
+                create(&path, content.as_bytes())?;
+            }
+        }
+        let status = Command::new("apt-get")
+            .args(["-o", "DPkg::Lock::Timeout=60", "update", "--error-on=any"])
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log.try_clone()?)
+            .status()?;
+        anyhow::ensure!(status.success(), "apt could not read the new repository");
+        Ok(())
+    })();
+    if result.is_err() {
+        for path in added {
+            let _ = fs::remove_file(path);
+        }
+    }
+    result
+}
+
+/// (category, [(package, what it gives you)])
+pub const CATALOG: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Files and editors",
+        &[
+            ("mc", "Midnight Commander, a two-panel file manager"),
+            ("nano", "a simple editor"),
+            ("vim", "the vim editor"),
+            (
+                "micro",
+                "an editor with the usual shortcuts and mouse support",
+            ),
+            ("tmux", "keeps sessions running after you disconnect"),
+            ("screen", "the older session keeper"),
+            ("ncdu", "shows what fills the disk"),
+            ("tree", "prints directories as a tree"),
+            ("ripgrep", "fast search in files (rg)"),
+            ("fd-find", "fast search for files (fdfind)"),
+            ("bat", "cat with colors (batcat)"),
+            ("fzf", "fuzzy finder for lists and history"),
+            ("jq", "reads and filters JSON"),
+            ("rsync", "copies only what changed"),
+            ("zip", "creates zip archives"),
+            ("unzip", "unpacks zip archives"),
+        ],
+    ),
+    (
+        CLOUDS,
+        &[
+            ("ansible", "configures many servers over SSH"),
+            ("awscli", "aws, for Amazon Web Services"),
+            ("azure-cli", "az, for Microsoft Azure (large)"),
+            ("rclone", "syncs files with cloud storage"),
+            ("s3cmd", "works with S3 compatible storage"),
+            ("gh", "GitHub from the command line"),
+        ],
+    ),
+    (
+        "Monitoring",
+        &[
+            ("htop", "processes and CPU load"),
+            ("btop", "a graphical resource monitor"),
+            ("atop", "load history, including past minutes"),
+            ("iotop", "which processes use the disk"),
+            ("iftop", "traffic per connection"),
+            ("nload", "network speed graph"),
+            ("sysstat", "iostat, mpstat, sar"),
+            ("glances", "one screen with everything"),
+        ],
+    ),
+    (
+        "Network",
+        &[
+            ("iproute2", "ss and ip: sockets, addresses, routes"),
+            ("lsof", "which process holds a file or a port"),
+            ("mtr-tiny", "mtr: traceroute and ping in one"),
+            ("bind9-dnsutils", "dig and nslookup"),
+            ("whois", "who owns a domain or an address"),
+            ("traceroute", "the route to a host"),
+            ("net-tools", "netstat and ifconfig"),
+            ("tcpdump", "captures packets"),
+            ("nmap", "scans ports; only on hosts you may test"),
+            ("iperf3", "measures network speed"),
+            ("curl", "talks HTTP from the command line"),
+            ("wget", "downloads files"),
+        ],
+    ),
+    (
+        "Containers",
+        &[
+            (
+                "docker.io",
+                "Docker from the distribution; starts a daemon and changes firewall rules",
+            ),
+            ("docker-compose-v2", "docker compose (Ubuntu)"),
+            ("docker-compose", "docker compose (Debian)"),
+            ("podman", "containers without a daemon"),
+        ],
+    ),
+    (
+        "Development",
+        &[
+            ("git", "version control"),
+            ("build-essential", "compiler and make"),
+            ("python3-pip", "installs Python packages"),
+            ("python3-venv", "Python virtual environments"),
+        ],
+    ),
+    (
+        "Security and maintenance",
+        &[
+            ("ufw", "a simple firewall; installing does not switch it on"),
+            (
+                "fail2ban",
+                "blocks addresses that guess passwords; starts a service",
+            ),
+            ("unattended-upgrades", "installs security updates by itself"),
+            ("needrestart", "finds services that need a restart"),
+        ],
+    ),
+    (
+        "Web and data",
+        &[
+            ("nginx", "web server; starts at once on port 80"),
+            ("certbot", "free TLS certificates"),
+            ("postgresql-client", "psql"),
+            ("redis-tools", "redis-cli"),
+        ],
+    ),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Entry {
+    pub category: &'static str,
+    pub name: &'static str,
+    pub about: &'static str,
+    pub installed: bool,
+    /// The maker whose repository it comes from, when not the distribution.
+    pub source: Option<&'static str>,
+}
+
+/// `apt-cache policy` output: package to whether it is installed. Packages the system does
+/// not offer have no candidate and are left out.
+pub fn parse_policy(text: &str) -> BTreeMap<String, bool> {
+    let mut out = BTreeMap::new();
+    let mut name = "";
+    let mut installed = false;
+    for line in text.lines() {
+        if !line.starts_with(' ') {
+            name = line.strip_suffix(':').unwrap_or("");
+        } else if let Some(v) = line.trim().strip_prefix("Installed: ") {
+            installed = v != "(none)";
+        } else if let Some(v) = line.trim().strip_prefix("Candidate: ")
+            && (installed || v != "(none)")
+        {
+            out.insert(name.to_owned(), installed);
+        }
+    }
+    out
+}
+
+fn entries(
+    known: &BTreeMap<String, bool>,
+    release: &str,
+    makers: &[&'static Vendor],
+    snap: bool,
+) -> Vec<Entry> {
+    let mut seen = BTreeSet::new();
+    let mut list = Vec::new();
+    // Vendor packages first, so that they win over an old copy in the distribution.
+    for vendor in makers.iter().filter(|v| v.codenames.contains(&release)) {
+        for (name, about) in vendor.packages {
+            seen.insert(*name);
+            list.push(Entry {
+                category: if vendor.id.starts_with("custom-") {
+                    CUSTOM
+                } else {
+                    CLOUDS
+                },
+                name,
+                about,
+                installed: known.get(*name).copied().unwrap_or(false),
+                source: Some(vendor.name),
+            });
+        }
+    }
+    for (name, package, about, program) in SNAPS {
+        if snap && !known.contains_key(*package) {
+            list.push(Entry {
+                category: CLOUDS,
+                name,
+                about,
+                installed: Path::new(program).exists(),
+                source: Some("snap"),
+            });
+        }
+    }
+    for (category, packages) in CATALOG {
+        for (name, about) in *packages {
+            if let Some(installed) = known.get(*name)
+                && seen.insert(name)
+            {
+                list.push(Entry {
+                    category,
+                    name,
+                    about,
+                    installed: *installed,
+                    source: None,
+                });
+            }
+        }
+    }
+    // Keep each category together, in the order of the catalogue.
+    list.sort_by_key(|e| {
+        CATALOG
+            .iter()
+            .position(|c| c.0 == e.category)
+            .unwrap_or(usize::MAX)
+    });
+    list
+}
+
+/// The catalogue as this system offers it.
+pub fn catalog() -> Result<Vec<Entry>> {
+    let (makers, broken) = vendors();
+    if let Some(error) = broken {
+        anyhow::bail!("{CUSTOM_FILE}: {error}");
+    }
+    let out = Command::new("apt-cache")
+        .arg("policy")
+        .args(CATALOG.iter().flat_map(|c| c.1.iter().map(|p| p.0)))
+        .args(makers.iter().flat_map(|v| v.packages.iter().map(|p| p.0)))
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .context("apt-cache is not available; this works on Debian and Ubuntu")?;
+    Ok(entries(
+        &parse_policy(&String::from_utf8_lossy(&out.stdout)),
+        &codename(),
+        makers,
+        Path::new("/usr/bin/snap").exists(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn policy_output_marks_installed_and_drops_unknown_packages() {
+        let text = "mc:\n  Installed: (none)\n  Candidate: 3:4.8\n  Version table:\nnano:\n  Installed: 7.2\n  Candidate: 7.2\nbtop:\n  Installed: (none)\n  Candidate: (none)\n";
+        let known = parse_policy(text);
+        assert_eq!(known.get("mc"), Some(&false));
+        assert_eq!(known.get("nano"), Some(&true));
+        assert!(!known.contains_key("btop"));
+        let list = entries(&known, "unknown", &[], false);
+        assert_eq!(list.len(), 2);
+        assert!(list[1].installed && list[1].name == "nano");
+    }
+
+    #[test]
+    fn vendor_repositories_are_pinned_and_only_offered_where_published() {
+        let builtin: Vec<&'static Vendor> = VENDORS.iter().collect();
+        let noble = entries(&BTreeMap::new(), "noble", &builtin, true);
+        assert!(
+            noble
+                .iter()
+                .any(|e| e.name == "aws-cli" && e.source == Some("snap"))
+        );
+        assert!(
+            noble
+                .iter()
+                .any(|e| e.name == "terraform" && e.source == Some("HashiCorp"))
+        );
+        assert!(noble.iter().any(|e| e.name == "azure-cli"));
+        let known = [
+            ("azure-cli".to_owned(), false),
+            ("awscli".to_owned(), false),
+        ]
+        .into();
+        let trixie = entries(&known, "trixie", &builtin, true);
+        assert!(
+            !trixie.iter().any(|e| e.name == "aws-cli"),
+            "Debian has awscli"
+        );
+        let azure = trixie.iter().find(|e| e.name == "azure-cli").unwrap();
+        assert_eq!(azure.source, None, "Debian carries it itself");
+
+        let root = tempfile::tempdir().unwrap();
+        let names = vec!["terraform".to_owned(), "mc".to_owned()];
+        assert_eq!(needed_in(root.path(), "noble", &names).len(), 1);
+        let [(list, source), (_, pin)] = repository_files(&VENDORS[0], "noble", true);
+        assert!(source.contains("signed-by=/etc/apt/keyrings/tunewright-hashicorp.asc"));
+        assert!(source.ends_with("https://apt.releases.hashicorp.com noble main\n"));
+        assert!(
+            pin.starts_with(
+                "Package: *\nPin: origin apt.releases.hashicorp.com\nPin-Priority: 1\n"
+            )
+        );
+        let list = root.path().join(list);
+        fs::create_dir_all(list.parent().unwrap()).unwrap();
+        fs::write(&list, source).unwrap();
+        assert!(needed_in(root.path(), "noble", &names).is_empty());
+    }
+
+    #[test]
+    fn own_repositories_are_checked_before_use() {
+        let good = "[[repo]]\nname = \"PostgreSQL\"\nkey_url = \"https://www.postgresql.org/media/keys/ACCC4CF8.asc\"\nurl = \"https://apt.postgresql.org/pub/repos/apt\"\nsource = \"{codename}-pgdg main\"\ncodenames = [\"noble\"]\npackages = { \"postgresql-17\" = \"PostgreSQL 17\" }\n";
+        let repos = parse_custom(good).unwrap();
+        assert_eq!(repos[0].id, "custom-postgresql");
+        let makers: Vec<&'static Vendor> = Vec::leak(repos).iter().collect();
+        let list = entries(&BTreeMap::new(), "noble", &makers, false);
+        assert_eq!((list[0].category, list[0].name), (CUSTOM, "postgresql-17"));
+        for bad in [
+            good.replace("https://apt.", "http://apt."),
+            good.replace(
+                "apt.postgresql.org/pub/repos/apt",
+                "archive.ubuntu.com/ubuntu",
+            ),
+            good.replace("{codename}-pgdg main", "x\\ndeb evil"),
+            good.replace("\"postgresql-17\" =", "\"--purge\" ="),
+        ] {
+            assert!(parse_custom(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn every_catalogue_name_is_a_valid_package_listed_once() {
+        let mut names: Vec<&str> = CATALOG
+            .iter()
+            .flat_map(|c| c.1.iter().map(|p| p.0))
+            .collect();
+        assert!(
+            VENDORS
+                .iter()
+                .flat_map(|v| v.packages)
+                .all(|p| crate::updates::valid_name(p.0))
+        );
+        // azure-cli is in both on purpose.
+        names.extend(VENDORS.iter().flat_map(|v| v.packages.iter().map(|p| p.0)));
+        names.retain(|n| *n != "azure-cli");
+        let unique: std::collections::BTreeSet<_> = names.iter().collect();
+        assert_eq!(unique.len(), names.len());
+        assert!(names.iter().all(|n| crate::updates::valid_name(n)));
+    }
+}
