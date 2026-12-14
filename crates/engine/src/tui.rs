@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::tui_fixes::{Actions, FixScreen};
 use crate::tui_jobs::{self, CheckData, Job, Kind, Output};
 
 use crate::wizard::PURPOSES;
@@ -68,9 +69,15 @@ pub fn run() -> anyhow::Result<()> {
     let options = crate::bench::Options::default();
     let warning = options.warning()?;
     let mut scroll = 0u16;
+    let mut side_scroll = 0u16;
+    // Which of the two text panels the arrow keys move.
+    let mut right_focus = false;
+    let mut fixing: Option<FixScreen> = None;
     loop {
         let tick = (started.elapsed().as_millis() / 80) as usize;
-        let shown = if help {
+        let shown = if let Some(screen) = &fixing {
+            screen.popup_kind()
+        } else if help {
             Some(1u8)
         } else if confirm_apply {
             Some(2)
@@ -86,7 +93,6 @@ pub fn run() -> anyhow::Result<()> {
             _ => (kind, Instant::now()),
         });
         let open = popup.map_or(0.0, |(_, since)| since.elapsed().as_secs_f64() / 0.18);
-        let under_scroll = if confirm_apply { 0 } else { scroll };
         match &busy {
             Some(job) => {
                 if job_since != Some(job.started) {
@@ -127,7 +133,7 @@ pub fn run() -> anyhow::Result<()> {
             1
         };
         terminal.draw(|frame| {
-            use crate::tui_theme::{ACCENT, DIM, FRAME_W, GOOD, INK, WARN, banner, hanging, header, highlight, hints, modal, panel, purpose_color, purpose_icon, purpose_info};
+            use crate::tui_theme::{ACCENT, DIM, FRAME_W, GOOD, INK, WARN, banner, hanging, header, highlight, hints, modal, panel, scroll_panel, purpose_color, purpose_icon, purpose_info};
             use ratatui::text::{Line, Span};
             let areas = Layout::default().direction(Direction::Vertical).horizontal_margin(1)
                 .constraints([Constraint::Length(5), Constraint::Min(5), Constraint::Length(1)])
@@ -139,33 +145,42 @@ pub fn run() -> anyhow::Result<()> {
             if let Some(job) = &busy {
                 tui_jobs::render_job(frame, areas[1], job, tick, gauge);
                 frame.render_widget(footer(&[("wait", "working; keys are ignored until it ends")]), areas[2]);
+            } else if let Some(screen) = fixing.as_mut() {
+                screen.render(frame, areas[1], open);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("←/→", "read"), ("Enter", "apply"), ("u", "undo"), ("Esc", "back")]), areas[2]);
             } else if let Some(text) = &result {
                 let chart_view = charts.as_ref().filter(|(_, shown_for, _)| view != 3 && shown_for == text);
                 if let Some((data, _, analysis)) = chart_view {
                     let title = ["Before / after", "Before / after", "Analysis", ""][view.min(3)];
-                    let side = |frame: &mut ratatui::Frame, area: ratatui::layout::Rect| {
+                    let parts = |area: ratatui::layout::Rect| {
                         let show_change = data.has_after && !data.rows.is_empty();
-                        let change_h = if show_change { (data.rows.len() as u16 + 6).min(area.height / 2) } else { 0 };
-                        let parts = Layout::default().direction(Direction::Vertical)
-                            .constraints([Constraint::Length(change_h), Constraint::Min(3)]).split(area);
-                        if show_change {
-                            frame.render_widget(Paragraph::new(crate::chart_view::change_lines(data, parts[0].width.saturating_sub(FRAME_W)))
-                                .block(panel("Change by metric")), parts[0]);
-                        }
-                        frame.render_widget(Paragraph::new(highlight(analysis, parts[1].width.saturating_sub(FRAME_W))).wrap(Wrap { trim: false })
-                            .scroll((under_scroll, 0)).block(panel("Analysis")), parts[1]);
+                        let change_h = if show_change { (data.rows.len() as u16 + 7).min(area.height / 2) } else { 0 };
+                        Layout::default().direction(Direction::Vertical)
+                            .constraints([Constraint::Length(change_h), Constraint::Min(3)]).split(area)
                     };
-                    let charts_widget = |width: u16| Paragraph::new(crate::chart_view::lines_with(data, width.saturating_sub(FRAME_W), true))
-                        .scroll((under_scroll, 0)).block(panel(title));
-                    match view {
-                        1 => frame.render_widget(charts_widget(areas[1].width), areas[1]),
-                        2 => side(frame, areas[1]),
+                    let (left, right) = match view {
+                        1 => (Some(areas[1]), None),
+                        2 => (None, Some(areas[1])),
                         _ => {
                             let panes = Layout::default().direction(Direction::Horizontal)
                                 .constraints([Constraint::Percentage(58), Constraint::Percentage(42)]).split(areas[1]);
-                            frame.render_widget(charts_widget(panes[0].width), panes[0]);
-                            side(frame, panes[1]);
+                            (Some(panes[0]), Some(panes[1]))
                         }
+                    };
+                    let both = left.is_some() && right.is_some();
+                    if let Some(area) = left {
+                        let lines = hanging(crate::chart_view::lines_with(data, area.width.saturating_sub(FRAME_W), true), area.width.saturating_sub(FRAME_W));
+                        scroll_panel(frame, area, title, lines, &mut scroll, !both || !right_focus);
+                    }
+                    if let Some(area) = right {
+                        let parts = parts(area);
+                        if parts[0].height > 0 {
+                            frame.render_widget(Paragraph::new(crate::chart_view::change_lines(data, parts[0].width.saturating_sub(FRAME_W)))
+                                .block(panel("Change by metric")), parts[0]);
+                        }
+                        let lines = highlight(analysis, parts[1].width.saturating_sub(FRAME_W));
+                        let at = if both { &mut side_scroll } else { &mut scroll };
+                        scroll_panel(frame, parts[1], "Analysis", lines, at, !both || right_focus);
                     }
                 } else if let (Some(counts), Some(chk), true) = (plan_ctx, check.as_ref(), text == &plan_preview) {
                     let rows = Layout::default().direction(Direction::Vertical)
@@ -179,15 +194,16 @@ pub fn run() -> anyhow::Result<()> {
                         .wrap(Wrap { trim: true }).block(banner("Next", color)), rows[0]);
                     let cols = Layout::default().direction(Direction::Horizontal)
                         .constraints([Constraint::Percentage(58), Constraint::Percentage(42)]).split(rows[1]);
-                    frame.render_widget(Paragraph::new(highlight(text, cols[0].width.saturating_sub(FRAME_W))).wrap(Wrap { trim: false })
-                        .scroll((under_scroll, 0)).block(panel("Plan details")), cols[0]);
+                    let lines = highlight(text, cols[0].width.saturating_sub(FRAME_W));
+                    scroll_panel(frame, cols[0], "Plan details", lines, &mut scroll, !right_focus);
                     let side = Layout::default().direction(Direction::Vertical)
                         .constraints([Constraint::Length(8), Constraint::Min(5)]).split(cols[1]);
                     frame.render_widget(tui_jobs::card("Verdict", tui_jobs::verdict_lines(counts, has_baseline, chk.host.virtualization.is_some()), side[0].width), side[0]);
-                    frame.render_widget(tui_jobs::card("Security audit", tui_jobs::security_lines(&chk.audit), side[1].width).scroll((under_scroll, 0)), side[1]);
+                    let lines = hanging(tui_jobs::security_lines(&chk.audit), side[1].width.saturating_sub(FRAME_W));
+                    scroll_panel(frame, side[1], "Security audit", lines, &mut side_scroll, right_focus);
                 } else {
-                    frame.render_widget(Paragraph::new(highlight(text, areas[1].width.saturating_sub(FRAME_W))).wrap(Wrap { trim: false })
-                        .scroll((under_scroll, 0)).block(panel("Result")), areas[1]);
+                    let lines = highlight(text, areas[1].width.saturating_sub(FRAME_W));
+                    scroll_panel(frame, areas[1], "Result", lines, &mut scroll, true);
                 }
                 let bar = if applied_id.is_some() {
                     if needs_ssh_confirm {
@@ -196,7 +212,7 @@ pub fn run() -> anyhow::Result<()> {
                         footer(&[("m", "measure after"), ("k", "keep"), ("r", "roll back"), ("Tab", "view"), ("↑/↓", "scroll"), ("?", "help"), ("q", "quit")])
                     }
                 } else {
-                    footer(&[("m", "measure"), ("a", "apply"), ("Tab", "view"), ("p", "back"), ("↑/↓", "scroll"), ("?", "help"), ("q", "quit")])
+                    footer(&[("m", "measure"), ("a", "apply"), ("f", "fix"), ("←/→", "window"), ("↑/↓", "scroll"), ("p", "back"), ("?", "help"), ("q", "quit")])
                 };
                 frame.render_widget(bar, areas[2]);
             } else {
@@ -253,11 +269,13 @@ pub fn run() -> anyhow::Result<()> {
                     info.push(Line::from(Span::styled("Never reads validator keys. Never restarts clients.", Style::default().fg(WARN))));
                 }
                 frame.render_widget(Paragraph::new(hanging(info, panes[1].width.saturating_sub(FRAME_W))).wrap(Wrap { trim: false }).block(panel("About this choice")), panes[1]);
-                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "prepare the plan"), ("i", "icons"), ("?", "help"), ("q", "quit")]), areas[2]);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "prepare the plan"), ("f", "fix problems"), ("i", "icons"), ("?", "help"), ("q", "quit")]), areas[2]);
             }
             if help {
                 let rows = [
                     ("↑ / ↓", "choose or scroll"),
+                    ("← / →", "pick the window to scroll"),
+                    ("f", "fix the problems that were found"),
                     ("Enter", "prepare the plan for the chosen task"),
                     ("m, then M", "measure (needs capital M to start)"),
                     ("a, then !", "review the plan and apply"),
@@ -352,6 +370,8 @@ pub fn run() -> anyhow::Result<()> {
                     }
                 }
                 scroll = 0;
+                side_scroll = 0;
+                right_focus = false;
                 continue;
             }
         }
@@ -360,6 +380,14 @@ pub fn run() -> anyhow::Result<()> {
         }
         if let Event::Key(key) = event::read()? {
             if busy.is_some() {
+                continue;
+            }
+            if let Some(screen) = fixing.as_mut() {
+                if !screen.key(key.code) {
+                    fixing = None;
+                    // Show the state after the fixes, not before them.
+                    busy = Some(tui_jobs::spawn_check());
+                }
                 continue;
             }
             if help {
@@ -442,6 +470,19 @@ pub fn run() -> anyhow::Result<()> {
             match key.code {
                 KeyCode::Char('q') | KeyCode::Esc => break,
                 KeyCode::Char('i') => crate::tui_theme::toggle_icons(),
+                KeyCode::Char('f') if !needs_ssh_confirm => {
+                    if let Some(chk) = &check {
+                        fixing = Some(FixScreen::new(&chk.audit, Actions::real()));
+                    }
+                }
+                KeyCode::Left => right_focus = false,
+                KeyCode::Right => right_focus = true,
+                KeyCode::Up if result.is_some() && right_focus => {
+                    side_scroll = side_scroll.saturating_sub(1)
+                }
+                KeyCode::Down if result.is_some() && right_focus => {
+                    side_scroll = side_scroll.saturating_add(1)
+                }
                 KeyCode::Up if result.is_some() => scroll = scroll.saturating_sub(1),
                 KeyCode::Down if result.is_some() => scroll = scroll.saturating_add(1),
                 KeyCode::Up => selected = selected.saturating_sub(1),

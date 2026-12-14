@@ -547,7 +547,7 @@ pub fn security_lines(items: &[AuditItem]) -> Vec<Line<'static>> {
         )));
     } else {
         lines.push(Line::from(Span::styled(
-            "Fixes are made with `tw fix`, outside this wizard.",
+            "Press f to see and fix them here.",
             Style::default().fg(DIM),
         )));
     }

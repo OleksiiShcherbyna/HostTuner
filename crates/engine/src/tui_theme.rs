@@ -1,10 +1,13 @@
 //! Look and feel of the TUI: colors, borders, stepper, key hints and text highlighting.
 use crate::wizard::STEPS;
 use ratatui::{
-    layout::Rect,
+    layout::{Margin, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph},
+    widgets::{
+        Block, BorderType, Borders, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation,
+        ScrollbarState,
+    },
 };
 
 /// One palette for the whole TUI. Body text keeps the terminal's own color.
@@ -111,6 +114,13 @@ pub fn modal(
         .border_style(Style::default().fg(color))
         .padding(Padding::new(3, 3, 1, 1))
         .title(heading(title, color).into_centered_line());
+    let mut block = block;
+    let shown = height.saturating_sub(6);
+    if open >= 1.0 && u16::try_from(lines.len()).unwrap_or(u16::MAX) > shown {
+        block = block.title_bottom(
+            Line::from(Span::styled(" ▲▼ scroll ", Style::default().fg(color))).right_aligned(),
+        );
+    }
     let inner = block.inner(rect);
     frame.render_widget(Clear, rect);
     frame.render_widget(block, rect);
@@ -140,6 +150,61 @@ pub fn modal(
         Paragraph::new(Line::from(row).centered()),
         Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
     );
+}
+
+/// A panel with its own scroll position. When the text does not fit, a scrollbar and a line
+/// count show that there is more; `focused` marks the panel the arrow keys move.
+/// `scroll` is clamped so that it never runs past the end.
+pub fn scroll_panel(
+    frame: &mut ratatui::Frame,
+    area: Rect,
+    title: &str,
+    lines: Vec<Line<'static>>,
+    scroll: &mut u16,
+    focused: bool,
+) {
+    let block = panel(title);
+    let height = block.inner(area).height;
+    let total = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let hidden = total.saturating_sub(height);
+    *scroll = (*scroll).min(hidden);
+    let color = if focused && hidden > 0 { ACCENT } else { TRACK };
+    let mut block = block.border_style(Style::default().fg(color));
+    if hidden > 0 {
+        let below = hidden - *scroll;
+        let note = match (*scroll > 0, below > 0) {
+            (true, true) => format!(" ▲▼ {below} more below "),
+            (false, true) => format!(" ▼ {below} more below "),
+            _ => " ▲ end ".to_owned(),
+        };
+        block = block.title_bottom(
+            Line::from(Span::styled(
+                note,
+                Style::default()
+                    .fg(if focused { ACCENT } else { MUTED })
+                    .add_modifier(Modifier::BOLD),
+            ))
+            .right_aligned(),
+        );
+    }
+    frame.render_widget(
+        Paragraph::new(lines).scroll((*scroll, 0)).block(block),
+        area,
+    );
+    if hidden > 0 {
+        let mut state = ScrollbarState::new(usize::from(hidden) + 1).position(usize::from(*scroll));
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None)
+                .track_symbol(Some("│"))
+                .thumb_symbol("┃")
+                .track_style(Style::default().fg(TRACK))
+                .thumb_style(Style::default().fg(if focused { ACCENT } else { MUTED })),
+            area.inner(Margin::new(0, 1)),
+            &mut state,
+        );
+    }
 }
 
 /// Wraps lines so that a continuation starts under the text, not at the left edge. The indent is

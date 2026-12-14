@@ -1,0 +1,451 @@
+//! "Fix problems" screen: the audit findings, what each fix changes, and applying one after the
+//! same typed consent as `tw fix apply`.
+use crate::{
+    audit::{AuditItem, Severity},
+    fixes::{self, FixKind},
+    tui_theme::{
+        ACCENT, BAD, DIM, FRAME_W, GOOD, INK, MUTED, WARN, hanging, highlight, modal, panel,
+        scroll_panel,
+    },
+};
+use crossterm::event::KeyCode;
+use ratatui::{
+    Frame,
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{List, ListItem, ListState},
+};
+use std::{collections::BTreeMap, path::Path};
+
+/// What the screen asks the system to do. Tests replace these.
+#[derive(Clone, Copy)]
+pub struct Actions {
+    pub preview: fn(&str) -> anyhow::Result<String>,
+    pub apply: fn(&str) -> anyhow::Result<String>,
+    pub undo: fn(&str) -> anyhow::Result<String>,
+}
+
+impl Actions {
+    pub fn real() -> Self {
+        Self {
+            preview: |id| fixes::preview(Path::new("/"), id, &fixes::RealSsh),
+            apply: |id| {
+                crate::tui::ensure_root()?;
+                fixes::apply(
+                    Path::new("/"),
+                    id,
+                    true,
+                    &fixes::RealSsh,
+                    &crate::network_guard::SystemdFixGuard,
+                )
+            },
+            undo: |tx| {
+                crate::tui::ensure_root()?;
+                fixes::rollback(
+                    Path::new("/"),
+                    tx,
+                    &fixes::RealSsh,
+                    &crate::network_guard::SystemdFixGuard,
+                )
+            },
+        }
+    }
+}
+
+enum Stage {
+    Browse,
+    /// Typing consent: which of the words, and what has been typed so far.
+    Consent {
+        word: usize,
+        input: String,
+    },
+    Message {
+        title: &'static str,
+        text: String,
+    },
+}
+
+/// The words `tw fix apply` asks for, each with its question.
+fn consent_words(id: &str) -> Vec<(&'static str, &'static str)> {
+    let mut words = vec![("APPLY", "Apply this change?")];
+    if id == "ssh-password-off" {
+        words.push((
+            "KEY LOGIN OK",
+            "Passwords will stop working. Continue only if you logged in with your SSH key from a separate session and it worked.",
+        ));
+    }
+    words
+}
+
+fn advice(area: &str) -> &'static str {
+    match area {
+        "updates" => {
+            "Install waiting updates yourself at a time that suits you:\n  sudo apt update\n  sudo apt upgrade\nServices can restart during the upgrade."
+        }
+        "firewall" => {
+            "Check the current state:\n  sudo ufw status verbose\n  sudo nft list ruleset"
+        }
+        "ssh" => "Check what sshd really uses:\n  sudo sshd -T",
+        _ => "There is no automatic fix for this. Review it by hand.",
+    }
+}
+
+pub struct FixScreen {
+    items: Vec<AuditItem>,
+    selected: usize,
+    /// Explanation of the selected item, computed once per selection.
+    explanation: Option<(usize, String)>,
+    scroll: u16,
+    stage: Stage,
+    /// Fix ID to the ID that undoes it.
+    applied: BTreeMap<&'static str, String>,
+    actions: Actions,
+}
+
+impl FixScreen {
+    pub fn new(audit: &[AuditItem], actions: Actions) -> Self {
+        let mut items: Vec<AuditItem> = audit
+            .iter()
+            .filter(|i| i.severity >= Severity::Warn)
+            .cloned()
+            .collect();
+        items.sort_by_key(|i| (i.fix.is_none(), std::cmp::Reverse(i.severity)));
+        Self {
+            items,
+            selected: 0,
+            explanation: None,
+            scroll: 0,
+            stage: Stage::Browse,
+            applied: BTreeMap::new(),
+            actions,
+        }
+    }
+
+    /// Which popup is open, so that its opening can be animated.
+    pub fn popup_kind(&self) -> Option<u8> {
+        match self.stage {
+            Stage::Browse => None,
+            Stage::Consent { word, .. } => Some(10 + word as u8),
+            Stage::Message { .. } => Some(20),
+        }
+    }
+
+    fn current_fix(&self) -> Option<&'static str> {
+        self.items.get(self.selected).and_then(|i| i.fix)
+    }
+
+    /// Handles a key. `false` means the screen should close.
+    pub fn key(&mut self, code: KeyCode) -> bool {
+        match &mut self.stage {
+            Stage::Message { .. } => self.stage = Stage::Browse,
+            Stage::Consent { word, input } => match code {
+                KeyCode::Esc => self.stage = Stage::Browse,
+                KeyCode::Backspace => {
+                    input.pop();
+                }
+                KeyCode::Char(c) if input.len() < 24 => input.push(c),
+                KeyCode::Enter => {
+                    let word = *word;
+                    let typed = input.clone();
+                    self.consent(word, &typed);
+                }
+                _ => {}
+            },
+            Stage::Browse => match code {
+                KeyCode::Esc | KeyCode::Char('q' | 'f' | 'p') => return false,
+                KeyCode::Up => {
+                    self.selected = self.selected.saturating_sub(1);
+                    self.scroll = 0;
+                }
+                KeyCode::Down => {
+                    self.selected = (self.selected + 1).min(self.items.len().saturating_sub(1));
+                    self.scroll = 0;
+                }
+                KeyCode::PageUp | KeyCode::Left => self.scroll = self.scroll.saturating_sub(5),
+                KeyCode::PageDown | KeyCode::Right => self.scroll = self.scroll.saturating_add(5),
+                KeyCode::Enter => {
+                    if let Some(id) = self.current_fix()
+                        && !self.applied.contains_key(id)
+                    {
+                        self.stage = Stage::Consent {
+                            word: 0,
+                            input: String::new(),
+                        };
+                    }
+                }
+                KeyCode::Char('u') => self.undo(),
+                _ => {}
+            },
+        }
+        true
+    }
+
+    fn consent(&mut self, word: usize, typed: &str) {
+        let Some(id) = self.current_fix() else {
+            self.stage = Stage::Browse;
+            return;
+        };
+        let words = consent_words(id);
+        if typed.trim() != words[word].0 {
+            self.stage = Stage::Message {
+                title: "Nothing changed",
+                text: "The confirmation did not match.".into(),
+            };
+        } else if word + 1 < words.len() {
+            self.stage = Stage::Consent {
+                word: word + 1,
+                input: String::new(),
+            };
+        } else {
+            self.stage = match (self.actions.apply)(id) {
+                Ok(tx) => {
+                    let text = if fixes::info(id).is_ok_and(|f| f.kind == FixKind::AutoUpdates) {
+                        format!("Done.\n\nUndo: press u here, or run\n  sudo tw fix rollback {tx}")
+                    } else {
+                        format!(
+                            "Applied for now. Do NOT close this session.\n\n1. Open a NEW terminal and log in to this server.\n2. If that works, run there within {} minutes:\n  sudo tw fix confirm {tx}\n\nIf you do nothing, the change is undone automatically.\nUndo now: press u here, or run\n  sudo tw fix rollback {tx}",
+                            fixes::CONFIRM_WINDOW / 60
+                        )
+                    };
+                    self.applied.insert(id, tx);
+                    self.explanation = None;
+                    Stage::Message {
+                        title: "Applied",
+                        text,
+                    }
+                }
+                Err(error) => Stage::Message {
+                    title: "Not applied",
+                    text: format!("{error:#}"),
+                },
+            };
+        }
+    }
+
+    fn undo(&mut self) {
+        let Some((id, tx)) = self
+            .current_fix()
+            .and_then(|id| self.applied.get(id).map(|tx| (id, tx.clone())))
+        else {
+            return;
+        };
+        self.stage = match (self.actions.undo)(&tx) {
+            Ok(_) => {
+                self.applied.remove(id);
+                self.explanation = None;
+                Stage::Message {
+                    title: "Undone",
+                    text: "The previous settings are active again.".into(),
+                }
+            }
+            Err(error) => Stage::Message {
+                title: "Undo failed",
+                text: format!("{error:#}"),
+            },
+        };
+    }
+
+    fn explain(&mut self) -> &str {
+        if self.explanation.as_ref().map(|e| e.0) != Some(self.selected) {
+            let text = match self.items.get(self.selected) {
+                None => "The check found no problems and no warnings.".into(),
+                Some(item) => match item.fix {
+                    Some(id) => {
+                        let preview = (self.actions.preview)(id)
+                            .unwrap_or_else(|e| format!("Could not prepare the fix: {e:#}"));
+                        let state = match self.applied.get(id) {
+                            Some(tx) => format!("APPLIED. Undo: press u (ID {tx})"),
+                            None => "Press Enter to apply. You type APPLY to confirm.".into(),
+                        };
+                        format!("{}\n\n{state}\n\n{preview}", item.text)
+                    }
+                    None => format!(
+                        "{}\n\nNo automatic fix.\n\n{}",
+                        item.text,
+                        advice(item.area)
+                    ),
+                },
+            };
+            self.explanation = Some((self.selected, text));
+        }
+        self.explanation.as_ref().map_or("", |e| e.1.as_str())
+    }
+
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, open: f64) {
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Length((area.width * 44 / 100).clamp(36, 56)),
+                Constraint::Min(30),
+            ])
+            .split(area);
+        let rows: Vec<ListItem> = self
+            .items
+            .iter()
+            .map(|item| {
+                let (mark, color) = match item.fix {
+                    Some(id) if self.applied.contains_key(id) => ("done", GOOD),
+                    Some(_) => ("fix ", ACCENT),
+                    None => ("info", MUTED),
+                };
+                let dot = if item.severity == Severity::Problem {
+                    BAD
+                } else {
+                    WARN
+                };
+                ListItem::new(Line::from(vec![
+                    Span::styled("● ", Style::default().fg(dot)),
+                    Span::styled(format!("{mark}  "), Style::default().fg(color)),
+                    Span::raw(item.fix.map_or_else(
+                        || item.area.to_owned(),
+                        |id| {
+                            fixes::info(id)
+                                .map_or_else(|_| item.area.to_owned(), |f| f.title.to_owned())
+                        },
+                    )),
+                ]))
+            })
+            .collect();
+        let list = List::new(rows)
+            .highlight_style(
+                Style::default()
+                    .fg(INK)
+                    .bg(ACCENT)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("▌ ")
+            .block(panel("Problems  ↑↓"));
+        let mut state = ListState::default();
+        state.select((!self.items.is_empty()).then_some(self.selected));
+        frame.render_stateful_widget(list, cols[0], &mut state);
+        let width = cols[1].width.saturating_sub(FRAME_W);
+        let text = self.explain().to_owned();
+        scroll_panel(
+            frame,
+            cols[1],
+            "What it does  ←→",
+            highlight(&text, width),
+            &mut self.scroll,
+            true,
+        );
+        match &self.stage {
+            Stage::Browse => {}
+            Stage::Consent { word, input } => {
+                let id = self.current_fix().unwrap_or_default();
+                let (expected, question) = consent_words(id)[*word];
+                let title = fixes::info(id).map_or("Fix", |f| f.title);
+                let lines = vec![
+                    Line::from(Span::styled(
+                        title,
+                        Style::default().add_modifier(Modifier::BOLD),
+                    )),
+                    Line::from(""),
+                    Line::from(question),
+                    Line::from(""),
+                    Line::from(format!("Type {expected} and press Enter:")),
+                    Line::from(vec![
+                        Span::styled("› ", Style::default().fg(ACCENT)),
+                        Span::styled(input.clone(), Style::default().add_modifier(Modifier::BOLD)),
+                        Span::styled("▌", Style::default().fg(DIM)),
+                    ]),
+                ];
+                modal(
+                    frame,
+                    "Confirm",
+                    WARN,
+                    lines,
+                    &[("Enter", "confirm"), ("Esc", "cancel")],
+                    70,
+                    0,
+                    open,
+                );
+            }
+            Stage::Message { title, text } => {
+                let lines = hanging(text.lines().map(|l| Line::from(l.to_owned())).collect(), 60);
+                let color = if matches!(*title, "Applied" | "Undone") {
+                    GOOD
+                } else {
+                    WARN
+                };
+                modal(
+                    frame,
+                    title,
+                    color,
+                    lines,
+                    &[("any key", "close")],
+                    70,
+                    0,
+                    open,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(fix: Option<&'static str>) -> AuditItem {
+        AuditItem {
+            area: "ssh",
+            severity: Severity::Problem,
+            text: "root".into(),
+            fix,
+        }
+    }
+
+    fn screen(fix: &'static str) -> FixScreen {
+        FixScreen::new(
+            &[item(None), item(Some(fix))],
+            Actions {
+                preview: |_| Ok("preview".into()),
+                apply: |_| Ok("tx-1".into()),
+                undo: |_| Ok(String::new()),
+            },
+        )
+    }
+
+    fn typed(s: &mut FixScreen, word: &str) {
+        word.chars().for_each(|c| {
+            s.key(KeyCode::Char(c));
+        });
+        s.key(KeyCode::Enter);
+    }
+
+    #[test]
+    fn a_fix_needs_its_typed_word_and_can_be_undone() {
+        let mut s = screen("ssh-root-login-off");
+        assert_eq!(s.current_fix(), Some("ssh-root-login-off"), "fixable first");
+        s.key(KeyCode::Enter);
+        typed(&mut s, "apply");
+        assert!(s.applied.is_empty(), "lower case is not consent");
+        s.key(KeyCode::Char('x'));
+        s.key(KeyCode::Enter);
+        typed(&mut s, "APPLY");
+        assert_eq!(s.applied.get("ssh-root-login-off").unwrap(), "tx-1");
+        s.key(KeyCode::Char('x'));
+        s.key(KeyCode::Char('u'));
+        assert!(s.applied.is_empty());
+    }
+
+    #[test]
+    fn turning_passwords_off_needs_the_second_word() {
+        let mut s = screen("ssh-password-off");
+        s.key(KeyCode::Enter);
+        typed(&mut s, "APPLY");
+        assert!(s.applied.is_empty());
+        typed(&mut s, "KEY LOGIN OK");
+        assert_eq!(s.applied.len(), 1);
+    }
+
+    #[test]
+    fn advice_only_items_cannot_be_applied() {
+        let mut s = screen("ssh-root-login-off");
+        s.key(KeyCode::Down);
+        s.key(KeyCode::Enter);
+        assert!(s.popup_kind().is_none());
+        assert!(!s.key(KeyCode::Esc));
+    }
+}
