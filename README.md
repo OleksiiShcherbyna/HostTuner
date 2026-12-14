@@ -2,6 +2,18 @@
 
 One Rust binary for checking and carefully tuning Ubuntu 24.04 and Debian 13 servers (x86-64, and aarch64 for Multipass on Apple Silicon). It checks, measures, tunes, proves the effect with before/after charts, and rolls back. It covers diagnostics, profiles (web, low-latency, database, file server, Ethereum node), a security audit with one-at-a-time fixes, repeated benchmarks with reports, a guided wizard, and a careful custom-kernel workflow. Later stages are described in [ROADMAP.md](ROADMAP.md).
 
+## Screenshots
+
+Taken by `tests/screenshots.py` in a throwaway Ubuntu 24.04 container.
+
+| | |
+|---|---|
+| ![Updates offered after the check](docs/screenshots/01-updates-offer.svg) | ![Picking packages](docs/screenshots/02-updates.svg) |
+| ![Start screen](docs/screenshots/03-start.svg) | ![Problems with explanations](docs/screenshots/04-problems.svg) |
+| ![Typed confirmation](docs/screenshots/05-confirm.svg) | ![History of changes](docs/screenshots/06-history.svg) |
+| ![Diagnosis](docs/screenshots/07-diagnosis.svg) | ![Plan](docs/screenshots/08-plan.svg) |
+| ![Charts](docs/screenshots/09-charts.svg) | ![Key list](docs/screenshots/10-keys.svg) |
+
 ## Install (released binary)
 
 Download the static binary and `SHA256SUMS` from the release page, then:
@@ -28,6 +40,47 @@ Nothing is changed until you type the word `APPLY` (or press `!` in the wizard).
 ## Trying it on a Mac with Multipass
 
 Tunewright tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there is no macOS binary. On a Linux machine run `tests/release.sh` (it builds `x86_64` and `aarch64` static files and one `SHA256SUMS`). Copy `dist/` to the Mac and run `tests/multipass.sh` (read-only checks) or `tests/multipass.sh apply` (also measures, applies and rolls back inside the VM). The script deletes its VM when it ends and never touches the Mac.
+
+## The full-screen program
+
+`sudo tw` opens it. Without `sudo` it only looks: nothing can change.
+
+| Key | What it does |
+|---|---|
+| `Enter` | prepare the plan for the chosen task |
+| `Tab` | next window; the arrows move only the focused one |
+| `f` | problems found, what each fix changes and its risk; apply after typing `APPLY` |
+| `U` | package updates: everything, ticked packages, or skip |
+| `S` | services still running old code after an upgrade, restart one at a time |
+| `H` | everything Tunewright changed here, with rollback |
+| `D` | what is slow right now, and advice about Docker containers |
+| `w` | save the full report as HTML |
+| `m`, `a` | measure; review and apply the plan |
+| `v` | switch between the chart views |
+| `?` | all keys |
+
+Updates are also offered once after the first check. **A package upgrade cannot be rolled back**,
+and packages can restart their own services (Docker, a database). Before upgrading, the package
+list and `/etc` are saved to `/var/backups/tunewright/` (root only, five newest kept). Nothing is
+removed and the server is never rebooted.
+
+## Daily check and other commands
+
+```sh
+tw check                      # security problems, serious load problems and waiting updates
+sudo tw schedule on           # run the check every day; `off` removes the timer
+tw containers                 # health checks that cost CPU, missing memory limits, restart loops
+sudo tw history               # what was changed and how to undo it
+```
+
+`tw check --notify` (used by the timer) sends a message only when something needs attention.
+Set the destination in `/etc/tunewright/notify.toml`, owned by root with `chmod 600`:
+
+```toml
+telegram_token = "123456:your-bot-token"
+telegram_chat = "123456789"
+# email = "admin@example.org"   # needs a working sendmail
+```
 
 ## Security audit and fixes
 
@@ -71,14 +124,15 @@ Tunewright never compiles a kernel and never reboots. The build script downloads
 
 ## Limits
 
-- Ubuntu 24.04 and Debian 13 only. x86-64 is tested in QEMU guests. aarch64 builds exist for Multipass on Apple Silicon but have not been verified by the author yet. Other systems get diagnostics, not changes.
+- Ubuntu 24.04 and Debian 13 only. x86-64 is tested in QEMU guests. aarch64 was checked on Ubuntu 24.04 in Multipass on Apple Silicon, not on Debian. Other systems get diagnostics, not changes.
 - Tunewright is tested in QEMU virtual machines. A virtual machine does not show real CPU governor, IRQ, disk controller or network behaviour. Charts from a VM prove the program works, not that your hardware gets faster. The program says so when it detects a hypervisor.
 - A measurement error, a timeout or a different target means "unconfirmed"; the program then recommends a rollback.
 - Settings that need evidence (swap pressure, NVMe, a running database or file service, bare metal) stay off without it.
 - Reboot-dependent settings need separate consent; Tunewright never reboots the server.
 - Ethereum nodes: Tunewright never reads, copies or prints keys, keystores or passwords and never starts, stops or restarts clients or validators. Testnet is the default; mainnet needs a separate typed confirmation.
 - The auto-rollback timer protects network and SSH changes. It cannot help when the server hangs or the machine is unreachable at the network level.
-- Not covered yet: firewall changes, other bootloaders than GRUB, non-Debian-family systems, ARM.
+- The update, service, history and daily check features have unit tests only; try them in a VM first.
+- Not covered yet: other bootloaders than GRUB and non-Debian-family systems.
 
 ```sh
 cargo build --release -p tw
@@ -115,7 +169,7 @@ Consent is given by typing exact words: `MEASURE` before any load, `APPLY` for c
 
 ### Look of the wizard
 
-The wizard shows a gradient step gauge, icons, colored charts and a diagram of the change per metric. Press `Tab` to cycle the views, `?` for the key list and `i` to switch icons. The icons are Font Awesome glyphs from a [Nerd Font](https://www.nerdfonts.com/); set that font in your terminal. Without such a font press `i` or start with `TW_ICONS=plain` to get plain characters.
+The wizard shows a gradient step gauge, icons, colored charts and a diagram of the change per metric. Press `v` to cycle the views, `Tab` to move between windows, `?` for the key list and `i` to switch icons. The icons are Font Awesome glyphs from a [Nerd Font](https://www.nerdfonts.com/); set that font in your terminal. Without such a font press `i` or start with `TW_ICONS=plain` to get plain characters.
 
 ## Plan and transactional apply
 
