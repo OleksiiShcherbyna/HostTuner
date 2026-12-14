@@ -268,10 +268,10 @@ impl Vm {
             booted: "attached".into(),
         };
         vm.wait_ssh(10)?;
-        if let Some(p) = prefer {
-            if vm.sudo(&format!("test -e {}", attach_marker(p)))?.ok() {
-                vm.booted = p.to_owned();
-            }
+        if let Some(p) = prefer
+            && vm.sudo(&format!("test -e {}", attach_marker(p)))?.ok()
+        {
+            vm.booted = p.to_owned();
         }
         println!("{} attached on port {port} ({})", d.name, vm.booted);
         Ok(vm)

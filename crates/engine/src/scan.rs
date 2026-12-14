@@ -245,10 +245,8 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
         .lines()
         .find(|l| l.starts_with("MemTotal:"))
         .and_then(|l| l.split_whitespace().nth(1)?.parse().ok());
-    s.virtualization = detect_virtualization(
-        root,
-        &read(proc_root.join("cpuinfo")).unwrap_or_default(),
-    );
+    s.virtualization =
+        detect_virtualization(root, &read(proc_root.join("cpuinfo")).unwrap_or_default());
     s.mounts = read(proc_root.join("self/mounts"))
         .unwrap_or_default()
         .lines()
@@ -550,7 +548,10 @@ mod tests {
         fs::create_dir_all(&dmi).unwrap();
         // Bare metal: no flag, a real vendor.
         fs::write(dmi.join("sys_vendor"), "Ampere Computing\n").unwrap();
-        assert_eq!(detect_virtualization(root.path(), "Features\t: fp asimd\n"), None);
+        assert_eq!(
+            detect_virtualization(root.path(), "Features\t: fp asimd\n"),
+            None
+        );
         // ARM64 guest under QEMU: no `hypervisor` flag in /proc/cpuinfo.
         fs::write(dmi.join("sys_vendor"), "QEMU\n").unwrap();
         assert_eq!(
@@ -562,12 +563,18 @@ mod tests {
         fs::write(dmi.join("product_name"), "m7g.metal\n").unwrap();
         assert_eq!(detect_virtualization(root.path(), ""), None);
         fs::write(dmi.join("product_name"), "m7g.large\n").unwrap();
-        assert_eq!(detect_virtualization(root.path(), "").as_deref(), Some("amazon"));
+        assert_eq!(
+            detect_virtualization(root.path(), "").as_deref(),
+            Some("amazon")
+        );
         // The x86 flag still wins; a word inside another flag does not count.
         assert!(detect_virtualization(root.path(), "flags\t: fpu hypervisor\n").is_some());
         fs::write(dmi.join("sys_vendor"), "Dell Inc.\n").unwrap();
         fs::write(dmi.join("product_name"), "PowerEdge\n").unwrap();
-        assert_eq!(detect_virtualization(root.path(), "flags\t: fpu nohypervisorx\n"), None);
+        assert_eq!(
+            detect_virtualization(root.path(), "flags\t: fpu nohypervisorx\n"),
+            None
+        );
     }
     #[test]
     fn listener_parser_keeps_only_listening_tcp_and_udp() {
