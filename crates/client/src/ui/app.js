@@ -189,7 +189,8 @@ async function start(action, ids, params, consent) {
     // A very quick job may already have been fetched by the timer.
     if (ui.fetched.has(id)) {
       const job = byAction[action];
-      if (job?.state === 'failed') toast(serverById(ids[i])?.name + ': ' + job.error, 'error');
+      // finishedJob has already announced a changed host key.
+      if (job?.state === 'failed' && job.kind !== 'hostkey-changed') toast(serverById(ids[i])?.name + ': ' + job.error, 'error');
       return Promise.resolve(job);
     }
     byAction[action] = { id, server: ids[i], action, state: 'queued' };
@@ -240,7 +241,7 @@ function finishedJob(job) {
   const name = server ? server.name : '';
   if (job.state === 'failed') {
     if (job.kind === 'hostkey' && job.fingerprints.length) askHostKey(job);
-    else if (job.kind === 'hostkey-changed') toast(name + ': ' + t('hostChanged') + '\n' + job.error, 'error');
+    else if (job.kind === 'hostkey-changed') toast(name + ': ' + t('hostChanged'), 'error');
     else if (resolve) toast(name + ': ' + job.error, 'error');
   }
   if (resolve) { ui.waiting.delete(job.id); resolve(job); }
@@ -394,7 +395,7 @@ function actionButton(id, action, label, params, extra) {
 function failure(id, action) {
   const job = jobOf(id, action);
   if (job?.state !== 'failed') return null;
-  return h('div', { class: 'banner error' }, h('div', { class: 'grow' }, job.error),
+  return h('div', { class: 'banner error' }, h('div', { class: 'grow' }, job.kind === 'hostkey-changed' ? t('hostChanged') + '\n' + job.error : job.error),
     job.kind === 'hostkey' && job.fingerprints?.length ? h('button', { onclick: () => askHostKey(job) }, t('trust')) : null);
 }
 
@@ -870,7 +871,8 @@ function mainView() {
         h('button', { onclick: close }, t('cancel')),
         h('button', { class: 'danger', onclick: async () => { close(); await api('/api/remove', { id: s.id }); ui.selected = null; ui.checked.delete(s.id); poll(); } }, t('remove')),
       ]) }, t('remove'))),
-    s.state === 'error' || s.state === 'hostkey' ? h('div', { class: 'banner error' }, s.message) : null,
+    // The failed action below says the same, so it is not repeated.
+    (s.state === 'error' || s.state === 'hostkey') && !(ui.tab === 'overview' && jobOf(s.id, 'overview')?.state === 'failed') ? h('div', { class: 'banner error' }, s.message) : null,
     h('nav', { class: 'tabs' }, Object.keys(TABS).map((key) => h('button', { class: ui.tab === key ? 'on' : '', onclick: () => { ui.tab = key; render(); } }, t('t_' + key)))),
     h('div', { class: 'stack' }, TABS[ui.tab](s)));
 }
@@ -881,7 +883,7 @@ function render(force) {
   document.documentElement.lang = lang;
   const app = document.getElementById('app');
   const tree = [
-    h('header', null, h('div', { class: 'logo' }, 'tw'), h('div', null, h('div', { class: 'title' }, 'Tunewright'), h('div', { class: 'muted small' }, t('subtitle'))),
+    h('header', null, h('div', { class: 'logo' }, 'tw'), h('div', null, h('div', { class: 'title' }, 'Tunewright'), h('div', { class: 'muted small subtitle' }, t('subtitle'))),
       h('span', { class: 'spacer' }),
       ['ru', 'en'].map((code) => h('button', { class: 'chip ' + (lang === code ? 'on' : ''), onclick: () => { lang = code; try { localStorage.setItem('twc-lang', code); } catch (e) { /* kept for this visit */ } render(true); } }, code.toUpperCase())),
       h('button', { class: 'ghost', onclick: settingsDialog }, '⚙ ' + t('settings')),

@@ -214,7 +214,9 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         }
         "measure" => {
             output = Output::Text;
-            let mut args = list(&["bench", "--cpu-only"]);
+            minutes = 30;
+            // Every test that is available, as in the TUI wizard.
+            let mut args = list(&["bench"]);
             if params["after"] == true {
                 args.push("--after".into());
             }
