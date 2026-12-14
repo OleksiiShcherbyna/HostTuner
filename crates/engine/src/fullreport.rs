@@ -10,6 +10,8 @@ pub struct Parts<'a> {
     pub plan: &'a [Recommendation],
     /// Markdown of the before/after comparison, when both measurements exist.
     pub comparison: Option<String>,
+    /// Bottleneck diagnosis over a short window.
+    pub diagnosis: Option<&'a crate::diagnose::Diagnosis>,
 }
 
 fn cell(text: &str) -> String {
@@ -65,6 +67,21 @@ pub fn render(p: &Parts) -> String {
     ];
     for (k, v) in rows {
         m.push_str(&format!("| {k} | {} |\n", cell(&v)));
+    }
+    if let Some(d) = p.diagnosis {
+        m.push_str(&format!("\n## Bottleneck ({:.0} s window)\n\n", d.seconds));
+        if d.findings.is_empty() {
+            m.push_str("Nothing crossed a threshold. Repeat while the server is slow.\n");
+        }
+        for f in &d.findings {
+            m.push_str(&format!(
+                "- **{} — {}:** {}\n",
+                f.level.label(),
+                f.area,
+                f.text
+            ));
+            m.push_str(&format!("  - Next: {}\n", f.next.replace('`', "'")));
+        }
     }
     m.push_str("\n## Security audit\n\n");
     let shown: Vec<_> = p
@@ -279,6 +296,7 @@ mod tests {
             profile_title: "Web",
             plan: &[],
             comparison: None,
+            diagnosis: None,
         };
         let text = render(&parts);
         for part in [

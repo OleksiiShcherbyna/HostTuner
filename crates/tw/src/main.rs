@@ -484,6 +484,7 @@ fn main() -> anyhow::Result<()> {
             let items = audit::audit(&host, &facts);
             let lat = lowlat::gather(root, host.virtualization.is_some(), &lowlat::system_runner);
             let findings = lowlat::findings(&lat, None);
+            let diagnosis = tw_engine::diagnose::run(root, 5, None)?;
             let comparison = tw_engine::bench::load_pair(root)
                 .ok()
                 .map(|(b, a)| tw_engine::bench::export_markdown(&b, &a));
@@ -495,6 +496,7 @@ fn main() -> anyhow::Result<()> {
                 profile_title: &p.title,
                 plan: &plan,
                 comparison,
+                diagnosis: Some(&diagnosis),
             });
             match output {
                 Some(path) => {

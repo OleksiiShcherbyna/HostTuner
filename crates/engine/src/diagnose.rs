@@ -36,6 +36,13 @@ struct Proc {
 }
 
 #[derive(Debug, Clone, Default)]
+struct Group {
+    usage_usec: u64,
+    periods: u64,
+    throttled: u64,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Sample {
     cpu: Cpu,
     cpus: u64,
@@ -49,6 +56,11 @@ pub struct Sample {
     tcp_out: u64,
     tcp_retrans: u64,
     softnet_dropped: u64,
+    listen_drops: u64,
+    /// Tracked connections and the table size; `None` without the conntrack module.
+    conntrack: Option<(u64, u64)>,
+    /// Container cgroups (cgroup v2), by short ID.
+    groups: HashMap<String, Group>,
     disks: HashMap<String, Disk>,
     processes: HashMap<u32, Proc>,
 }
@@ -59,6 +71,16 @@ pub enum Level {
     Info,
     Warn,
     Problem,
+}
+
+impl Level {
+    pub fn label(self) -> &'static str {
+        match self {
+            Level::Problem => "Problem",
+            Level::Warn => "Warning",
+            Level::Info => "Info",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,6 +110,14 @@ pub struct TopProcess {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct TopContainer {
+    pub id: String,
+    pub cpu_percent: f64,
+    /// Share of scheduling periods in which the CPU limit stopped the container.
+    pub throttled_percent: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Peer {
     pub address: String,
     pub attempts: u32,
@@ -112,6 +142,7 @@ pub struct Diagnosis {
     pub disks: Vec<DiskRate>,
     pub top_cpu: Vec<TopProcess>,
     pub top_memory: Vec<TopProcess>,
+    pub top_containers: Vec<TopContainer>,
     pub peer: Option<Peer>,
     /// Worst first. Empty when nothing crossed a threshold in this window.
     pub findings: Vec<Finding>,
@@ -170,6 +201,43 @@ fn processes(proc: &Path, page_kib: u64) -> HashMap<u32, Proc> {
         .collect()
 }
 
+/// The short container ID in a cgroup directory name such as `docker-<64 hex>.scope`.
+fn container_id(name: &str) -> Option<&str> {
+    let name = name.strip_suffix(".scope").unwrap_or(name);
+    let id = name.rsplit('-').next()?;
+    (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| &id[..12])
+}
+
+/// Walks the cgroup tree; Kubernetes nests containers a few levels deep.
+fn containers(dir: &Path, depth: u8, out: &mut HashMap<String, Group>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if let Some(id) = entry.file_name().to_str().and_then(container_id) {
+            let text = fs::read_to_string(entry.path().join("cpu.stat")).unwrap_or_default();
+            let at = |key: &str| {
+                text.lines()
+                    .find_map(|l| l.strip_prefix(key)?.trim().parse().ok())
+                    .unwrap_or(0)
+            };
+            out.insert(
+                id.to_owned(),
+                Group {
+                    usage_usec: at("usage_usec "),
+                    periods: at("nr_periods "),
+                    throttled: at("nr_throttled "),
+                },
+            );
+        } else if depth > 0 {
+            containers(&entry.path(), depth - 1, out);
+        }
+    }
+}
+
 /// Reads one sample. `root` is `/` outside tests.
 pub fn sample(root: &Path) -> Result<Sample> {
     let read = |p: &str| fs::read_to_string(root.join(p)).unwrap_or_default();
@@ -223,6 +291,11 @@ pub fn sample(root: &Path) -> Result<Sample> {
         .lines()
         .filter_map(|l| u64::from_str_radix(l.split_whitespace().nth(1)?, 16).ok())
         .sum();
+    s.listen_drops = snmp(&read("proc/net/netstat"), "TcpExt:", "ListenDrops").unwrap_or(0);
+    let number = |file: &str| read(file).trim().parse::<u64>().ok();
+    s.conntrack = number("proc/sys/net/netfilter/nf_conntrack_count")
+        .zip(number("proc/sys/net/netfilter/nf_conntrack_max"));
+    containers(&root.join("sys/fs/cgroup"), 4, &mut s.groups);
     for line in read("proc/diskstats").lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         let Some(&name) = f.get(2) else { continue };
@@ -352,6 +425,26 @@ pub fn analyse(a: &Sample, b: &Sample, seconds: f64, peer: Option<Peer>) -> Diag
     top_memory.sort_by(|x, y| y.rss_mib.cmp(&x.rss_mib).then(x.pid.cmp(&y.pid)));
     top_memory.truncate(5);
 
+    let mut top_containers: Vec<TopContainer> = b
+        .groups
+        .iter()
+        .filter_map(|(id, now)| {
+            let was = a.groups.get(id)?;
+            let periods = delta(was.periods, now.periods);
+            Some(TopContainer {
+                id: id.clone(),
+                cpu_percent: delta(was.usage_usec, now.usage_usec) / seconds / 10_000.0,
+                throttled_percent: 100.0 * delta(was.throttled, now.throttled) / periods.max(1.0),
+            })
+        })
+        .filter(|c| c.cpu_percent >= 1.0 || c.throttled_percent >= 1.0)
+        .collect();
+    top_containers.sort_by(|x, y| {
+        y.cpu_percent
+            .total_cmp(&x.cpu_percent)
+            .then(x.id.cmp(&y.id))
+    });
+
     let mut findings = Vec::new();
     let mut add = |area, level: Option<Level>, text: String, next| {
         if let Some(level) = level {
@@ -431,6 +524,33 @@ pub fn analyse(a: &Sample, b: &Sample, seconds: f64, peer: Option<Peer>) -> Diag
         format!("The kernel dropped {dropped:.0} incoming packets: its input queue was full."),
         "Check interrupt distribution before raising net.core.netdev_max_backlog.",
     );
+    let refused = delta(a.listen_drops, b.listen_drops);
+    add(
+        "network",
+        (refused > 0.0).then_some(Level::Warn),
+        format!("{refused:.0} incoming connections were dropped at a full or slow listener."),
+        "Find the listener with a full queue in `ss -ltn`; check that the program still accepts.",
+    );
+    if let Some((used, max)) = b.conntrack {
+        let fill = 100.0 * used as f64 / max.max(1) as f64;
+        add(
+            "network",
+            level(fill, 80.0, 95.0),
+            format!("The connection tracking table is {fill:.0}% full ({used} of {max})."),
+            "New connections fail when it is full; see net.netfilter.nf_conntrack_max.",
+        );
+    }
+    for c in &top_containers {
+        add(
+            "containers",
+            level(c.throttled_percent, 10.0, 50.0),
+            format!(
+                "Container {} was stopped by its CPU limit in {:.0}% of periods.",
+                c.id, c.throttled_percent
+            ),
+            "Raise the limit or reduce the work; `docker ps` shows the name.",
+        );
+    }
     add(
         "interrupts",
         level(softirq, 15.0, 35.0),
@@ -464,6 +584,7 @@ pub fn analyse(a: &Sample, b: &Sample, seconds: f64, peer: Option<Peer>) -> Diag
     }
     // Stable sort: among equal levels the order above decides.
     findings.sort_by_key(|f| std::cmp::Reverse(f.level));
+    top_containers.truncate(5);
 
     Diagnosis {
         seconds,
@@ -479,6 +600,7 @@ pub fn analyse(a: &Sample, b: &Sample, seconds: f64, peer: Option<Peer>) -> Diag
         disks,
         top_cpu,
         top_memory,
+        top_containers,
         peer,
         findings,
     }
@@ -514,11 +636,7 @@ impl Diagnosis {
             None => out.push_str("No bottleneck seen in this window. Repeat while it is slow.\n\n"),
         }
         for f in &self.findings {
-            let tag = match f.level {
-                Level::Problem => "PROBLEM",
-                Level::Warn => "WARNING",
-                Level::Info => "INFO",
-            };
+            let tag = f.level.label().to_uppercase();
             out.push_str(&format!(
                 "{tag:8} {:11} {}\n         Next: {}\n",
                 f.area, f.text, f.next
@@ -553,6 +671,15 @@ impl Diagnosis {
                 p.failed,
                 p.attempts
             ));
+        }
+        if !self.top_containers.is_empty() {
+            out.push_str("\nContainers (100% is one CPU):\n");
+            for c in &self.top_containers {
+                out.push_str(&format!(
+                    "  {}  {:>5.0}%  limited in {:.0}% of periods\n",
+                    c.id, c.cpu_percent, c.throttled_percent
+                ));
+            }
         }
         out.push_str("\nMost CPU:\n");
         for p in &self.top_cpu {
@@ -635,6 +762,39 @@ mod tests {
         assert!(d.findings.is_empty() && !d.has_problem());
         assert_eq!(d.tcp_retransmit_percent, None);
         assert!(d.render().contains("No bottleneck seen"));
+    }
+
+    #[test]
+    fn reports_a_throttled_container_and_a_full_connection_table() {
+        let group = format!(
+            "sys/fs/cgroup/system.slice/docker-{}.scope/cpu.stat",
+            "ab".repeat(32)
+        );
+        let at = |usage: u64, throttled: u64| {
+            host(&[
+                ("proc/stat", "cpu  1 0 0 1 0 0 0 0\ncpu0 1\n"),
+                ("proc/meminfo", "MemTotal: 1000 kB\nMemAvailable: 900 kB\n"),
+                ("proc/sys/net/netfilter/nf_conntrack_count", "96\n"),
+                ("proc/sys/net/netfilter/nf_conntrack_max", "100\n"),
+                (
+                    &group,
+                    &format!("usage_usec {usage}\nnr_periods {usage}\nnr_throttled {throttled}\n"),
+                ),
+            ])
+        };
+        let (a, b) = (at(0, 0), at(1_000_000, 600_000));
+        let d = analyse(
+            &sample(a.path()).unwrap(),
+            &sample(b.path()).unwrap(),
+            1.0,
+            None,
+        );
+        assert_eq!(d.top_containers[0].id, "abababababab");
+        assert_eq!(d.top_containers[0].cpu_percent, 100.0);
+        assert_eq!(d.top_containers[0].throttled_percent, 60.0);
+        let areas: Vec<_> = d.findings.iter().map(|f| f.area).collect();
+        assert_eq!(areas, ["network", "containers"]);
+        assert!(d.render().contains("limited in 60%"));
     }
 
     #[test]

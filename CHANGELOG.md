@@ -4,6 +4,7 @@
 
 First release candidate.
 
+- `tw diagnose` also reports container CPU use and CPU-limit throttling, the connection tracking table and dropped incoming connections; the full report includes the diagnosis.
 - `--json` for `tw scan` and `tw audit`; `--fail-on-problem` makes `audit` and `diagnose` exit with code 2.
 - `tw rollback <id> --only <setting>`: undo one setting of a transaction and keep the others.
 - `tw diagnose`: read-only bottleneck diagnosis (CPU, steal, memory pressure, disk IOPS and wait, TCP retransmits, dropped packets, soft interrupts, context switches, top processes, connect time to a peer), as text or JSON, with exit code 2 on request.

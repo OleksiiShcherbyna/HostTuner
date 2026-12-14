@@ -185,7 +185,7 @@ tw latency --isolate 2-7        # check your own CPU list and show the GRUB line
 tw plan low-latency --dry-run   # exactly which files each change touches, and lines to pin the plan
 sudo tw apply low-latency --consent APPLY            # no typing; needs a saved baseline as always
 sudo tw apply -c deploy.toml                         # profile, consent words and an optional pinned plan
-tw report --full --profile web -o report.md          # one Markdown file with everything
+tw report --full --profile web -o report.md          # one Markdown file with everything, including the diagnosis
 tw report --full -o report.html                      # the same as a self-contained HTML page
 tw profile check my-profile.toml                     # validate a custom profile and see what it does here
 ```
