@@ -221,7 +221,8 @@ impl Vm {
             sleep(Duration::from_millis(100));
         }
         if !ready.exists() {
-            vm.wait_ssh(90)?;
+            // A first boot under software emulation on a busy host can take well over 15 minutes.
+            vm.wait_ssh(360)?;
             vm.run_plain("cloud-init status --wait || test $? = 2")?;
             vm.save_snapshot("clean")?;
             fs::write(&ready, "")?;

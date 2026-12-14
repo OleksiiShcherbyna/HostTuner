@@ -54,19 +54,20 @@ fn need_has(out: &Out, needle: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
-/// First ID printed after `marker` (digits and dashes).
+/// Last ID printed after `marker` (digits and dashes). Mentions without an ID,
+/// such as `sudo tw rollback ID` in a consent prompt, are skipped.
 fn id_after(text: &str, marker: &str) -> Result<String> {
-    let rest = text
-        .split(marker)
-        .nth(1)
-        .with_context(|| format!("`{marker}` not found in: {text}"))?;
-    let id: String = rest
-        .trim_start()
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '-')
-        .collect();
-    ensure!(!id.is_empty(), "no ID after `{marker}`");
-    Ok(id)
+    text.split(marker)
+        .skip(1)
+        .map(|rest| {
+            rest.trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '-')
+                .collect::<String>()
+        })
+        .filter(|id| !id.is_empty())
+        .last()
+        .with_context(|| format!("no ID after `{marker}` in: {text}"))
 }
 
 fn workspace_version() -> Result<String> {
@@ -1521,4 +1522,16 @@ fn show(vm: &Vm, log: &mut Log) -> Result<()> {
     )?;
     log.pass(&format!("recorded {} bytes", t.raw.len()));
     Ok(())
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::id_after;
+
+    #[test]
+    fn skips_the_placeholder_and_takes_the_last_id() {
+        let text = "`sudo tw rollback ID`. old: sudo tw rollback 1-2. sudo tw rollback 17-3-0004.";
+        assert_eq!(id_after(text, "sudo tw rollback ").unwrap(), "17-3-0004");
+        assert!(id_after("sudo tw rollback ID", "sudo tw rollback ").is_err());
+    }
 }
