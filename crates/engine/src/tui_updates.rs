@@ -39,10 +39,18 @@ enum Stage {
     /// apt is working out the plan; this can take a minute, so it runs aside.
     Preparing {
         action: Action,
+        /// The plan the person agreed to, when this is the check made just before running.
+        approved: Option<Vec<Package>>,
         result: mpsc::Receiver<anyhow::Result<Vec<Package>>>,
+    },
+    /// The backup is being saved and apt started.
+    Starting {
+        refresh: bool,
+        result: mpsc::Receiver<anyhow::Result<Running>>,
     },
     Consent {
         action: Action,
+        changes: Vec<Package>,
         plan: String,
         input: String,
     },
@@ -64,6 +72,7 @@ pub struct UpdateScreen {
     selected: usize,
     scroll: u16,
     right_focus: bool,
+    changed: bool,
     stage: Stage,
     actions: Actions,
 }
@@ -76,6 +85,7 @@ impl UpdateScreen {
             selected: 0,
             scroll: 0,
             right_focus: false,
+            changed: false,
             stage: Stage::Browse,
             actions,
         }
@@ -84,14 +94,20 @@ impl UpdateScreen {
     pub fn popup_kind(&self) -> Option<u8> {
         match self.stage {
             Stage::Preparing { .. } => Some(29),
+            Stage::Starting { .. } => Some(28),
             Stage::Consent { .. } => Some(30),
             Stage::Message { .. } => Some(31),
             _ => None,
         }
     }
 
+    /// Whether apt ran, so that the check should run again.
+    pub fn changed(&self) -> bool {
+        self.changed
+    }
+
     pub fn running(&self) -> bool {
-        matches!(self.stage, Stage::Running { .. })
+        matches!(self.stage, Stage::Running { .. } | Stage::Starting { .. })
     }
 
     pub fn packages(&self) -> &[Package] {
@@ -115,13 +131,21 @@ impl UpdateScreen {
         if self.packages.is_empty() {
             return;
         }
+        self.plan(action, None);
+    }
+
+    fn plan(&mut self, action: Action, approved: Option<Vec<Package>>) {
         let (tx, result) = mpsc::channel();
         let simulate = self.actions.simulate;
         let asked = action.clone();
         std::thread::spawn(move || {
             let _ = tx.send(simulate(&asked));
         });
-        self.stage = Stage::Preparing { action, result };
+        self.stage = Stage::Preparing {
+            action,
+            approved,
+            result,
+        };
         self.scroll = 0;
     }
 
@@ -147,6 +171,7 @@ impl UpdateScreen {
                 Stage::Consent {
                     plan: format!("{} package(s) will change:\n{list}", changes.len()),
                     action,
+                    changes,
                     input: String::new(),
                 }
             }
@@ -159,21 +184,42 @@ impl UpdateScreen {
 
     fn launch(&mut self, action: &Action) {
         self.scroll = 0;
-        self.stage = match (self.actions.start)(action) {
-            Ok(run) => Stage::Running {
-                run,
-                refresh: *action == Action::Refresh,
-            },
-            Err(error) => Stage::Message {
-                title: "Not started",
-                text: format!("{error:#}"),
-            },
+        let (tx, result) = mpsc::channel();
+        let start = self.actions.start;
+        let asked = action.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(start(&asked));
+        });
+        self.stage = Stage::Starting {
+            refresh: *action == Action::Refresh,
+            result,
         };
     }
 
     /// Notices that apt has finished, either planning or upgrading.
     pub fn poll(&mut self) {
-        if let Stage::Preparing { action, result } = &self.stage {
+        if let Stage::Starting { refresh, result } = &self.stage {
+            let refresh = *refresh;
+            self.stage = match result.try_recv() {
+                Ok(Ok(run)) => Stage::Running { run, refresh },
+                Ok(Err(error)) => Stage::Message {
+                    title: "Not started",
+                    text: format!("{error:#}"),
+                },
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => Stage::Message {
+                    title: "Not started",
+                    text: "starting apt stopped unexpectedly".into(),
+                },
+            };
+            return;
+        }
+        if let Stage::Preparing {
+            action,
+            approved,
+            result,
+        } = &self.stage
+        {
             let ready = match result.try_recv() {
                 Ok(changes) => changes,
                 Err(mpsc::TryRecvError::Empty) => return,
@@ -182,7 +228,11 @@ impl UpdateScreen {
                 }
             };
             let action = action.clone();
-            self.prepared(action, ready);
+            match (approved.clone(), ready) {
+                // Run only what was shown: the lists may have changed since.
+                (Some(approved), Ok(now)) if approved == now => self.launch(&action),
+                (_, ready) => self.prepared(action, ready),
+            }
             return;
         }
         let Stage::Running { run, refresh } = &mut self.stage else {
@@ -196,13 +246,20 @@ impl UpdateScreen {
         let log = run.log.display().to_string();
         let last = updates::tail(&run.log, 6);
         let refresh = *refresh;
-        match (self.actions.list)() {
-            Ok(list) => self.packages = list,
-            Err(_) => self.packages.clear(),
-        }
+        self.changed = true;
+        let listed = (self.actions.list)();
+        let list_error = listed.as_ref().err().map(|e| format!("{e:#}"));
+        self.packages = listed.unwrap_or_default();
         self.chosen.clear();
         self.selected = 0;
-        self.stage = if status {
+        self.stage = if let (true, Some(error)) = (status, list_error) {
+            Stage::Message {
+                title: "Finished, but",
+                text: format!(
+                    "apt succeeded, but the updates could not be listed: {error}\nLog: {log}"
+                ),
+            }
+        } else if status {
             let mut text = if refresh {
                 format!(
                     "Package lists refreshed: {} update(s) waiting.",
@@ -219,7 +276,9 @@ impl UpdateScreen {
                     text.push_str("\nA reboot is required. Tunewright never reboots by itself.");
                 }
             }
-            text.push_str(&format!("\nLog: {log}"));
+            text.push_str(&format!(
+                "\nLog: {log}\nPress S on the main screen to restart services."
+            ));
             Stage::Message {
                 title: "Finished",
                 text,
@@ -236,7 +295,7 @@ impl UpdateScreen {
     pub fn key(&mut self, code: KeyCode) -> bool {
         match &mut self.stage {
             // apt must finish: leaving would only hide it.
-            Stage::Running { .. } => {}
+            Stage::Running { .. } | Stage::Starting { .. } => {}
             Stage::Message { .. } => self.stage = Stage::Browse,
             // Nothing has started yet, so this can be left at any time.
             Stage::Preparing { .. } => {
@@ -244,7 +303,12 @@ impl UpdateScreen {
                     self.stage = Stage::Browse;
                 }
             }
-            Stage::Consent { action, input, .. } => match code {
+            Stage::Consent {
+                action,
+                changes,
+                input,
+                ..
+            } => match code {
                 KeyCode::Esc => self.stage = Stage::Browse,
                 KeyCode::Backspace => {
                     input.pop();
@@ -255,7 +319,8 @@ impl UpdateScreen {
                 KeyCode::Enter => {
                     if input.trim() == WORD {
                         let action = action.clone();
-                        self.launch(&action);
+                        let changes = changes.clone();
+                        self.plan(action, Some(changes));
                     } else {
                         self.stage = Stage::Message {
                             title: "Nothing changed",
@@ -345,7 +410,7 @@ impl UpdateScreen {
         }
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            "Upgrades cannot be rolled back and can restart services. Nothing is removed, your configuration files are kept, the server is not rebooted.",
+            "Upgrades cannot be rolled back and can restart services. The package list and /etc are saved first. Nothing is removed and the server is not rebooted.",
             Style::default().fg(WARN),
         )));
         lines
@@ -362,7 +427,7 @@ impl UpdateScreen {
             let mut lines = vec![
                 Line::from(pulse_bar(usize::from(width), tick)),
                 Line::from(Span::styled(
-                    "Keys are ignored until apt ends. Closing the connection does not stop it.",
+                    "Keys are ignored until apt ends. Losing the connection normally does not stop it.",
                     Style::default().fg(DIM),
                 )),
                 Line::from(""),
@@ -454,6 +519,23 @@ impl UpdateScreen {
             self.scroll = side;
         }
         match &self.stage {
+            Stage::Starting { .. } => {
+                let lines = vec![
+                    Line::from(pulse_bar(48, tick)),
+                    Line::from(""),
+                    Line::from("Saving the package list and /etc, then starting apt."),
+                ];
+                modal(
+                    frame,
+                    "Please wait",
+                    ACCENT,
+                    lines,
+                    &[("wait", "do not close")],
+                    60,
+                    0,
+                    open,
+                );
+            }
             Stage::Preparing { .. } => {
                 let lines = vec![
                     Line::from(pulse_bar(48, tick)),
@@ -568,6 +650,9 @@ mod tests {
         s.key(KeyCode::Char('x'));
         s.key(KeyCode::Char('a'));
         typed(&mut s, WORD);
+        while matches!(s.stage, Stage::Preparing { .. } | Stage::Starting { .. }) {
+            s.poll();
+        }
         assert!(s.running());
         assert!(s.key(KeyCode::Esc), "cannot leave while apt runs");
         assert!(s.running());

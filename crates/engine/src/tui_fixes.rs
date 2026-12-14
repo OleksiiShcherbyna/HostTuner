@@ -60,6 +60,9 @@ enum Stage {
         word: usize,
         input: String,
     },
+    UndoConsent {
+        input: String,
+    },
     Message {
         title: &'static str,
         text: String,
@@ -81,7 +84,7 @@ fn consent_words(id: &str) -> Vec<(&'static str, &'static str)> {
 fn advice(area: &str) -> &'static str {
     match area {
         "updates" => {
-            "Install waiting updates yourself at a time that suits you:\n  sudo apt update\n  sudo apt upgrade\nServices can restart during the upgrade."
+            "Press Esc, then U: upgrade everything or pick packages. Services can restart during the upgrade."
         }
         "firewall" => {
             "Check the current state:\n  sudo ufw status verbose\n  sudo nft list ruleset"
@@ -101,6 +104,7 @@ pub struct FixScreen {
     stage: Stage,
     /// Fix ID to the ID that undoes it.
     applied: BTreeMap<&'static str, String>,
+    changed: bool,
     actions: Actions,
 }
 
@@ -120,8 +124,14 @@ impl FixScreen {
             right_focus: false,
             stage: Stage::Browse,
             applied: BTreeMap::new(),
+            changed: false,
             actions,
         }
+    }
+
+    /// Whether the server was changed, so that the check should run again.
+    pub fn changed(&self) -> bool {
+        self.changed
     }
 
     /// Which popup is open, so that its opening can be animated.
@@ -129,6 +139,7 @@ impl FixScreen {
         match self.stage {
             Stage::Browse => None,
             Stage::Consent { word, .. } => Some(10 + word as u8),
+            Stage::UndoConsent { .. } => Some(19),
             Stage::Message { .. } => Some(20),
         }
     }
@@ -140,7 +151,27 @@ impl FixScreen {
     /// Handles a key. `false` means the screen should close.
     pub fn key(&mut self, code: KeyCode) -> bool {
         match &mut self.stage {
-            Stage::Message { .. } => self.stage = Stage::Browse,
+            // Typed-ahead keys must not throw away the confirmation command.
+            Stage::Message { .. } => {
+                if matches!(code, KeyCode::Enter | KeyCode::Esc) {
+                    self.stage = Stage::Browse;
+                }
+            }
+            Stage::UndoConsent { input } => match code {
+                KeyCode::Esc => self.stage = Stage::Browse,
+                KeyCode::Backspace => {
+                    input.pop();
+                }
+                KeyCode::Char(c) if input.len() < 8 => input.push(c),
+                KeyCode::Enter => {
+                    if input.trim() == "UNDO" {
+                        self.undo();
+                    } else {
+                        self.stage = Stage::Browse;
+                    }
+                }
+                _ => {}
+            },
             Stage::Consent { word, input } => match code {
                 KeyCode::Esc => self.stage = Stage::Browse,
                 KeyCode::Backspace => {
@@ -181,7 +212,15 @@ impl FixScreen {
                         };
                     }
                 }
-                KeyCode::Char('u') => self.undo(),
+                KeyCode::Char('u')
+                    if self
+                        .current_fix()
+                        .is_some_and(|id| self.applied.contains_key(id)) =>
+                {
+                    self.stage = Stage::UndoConsent {
+                        input: String::new(),
+                    };
+                }
                 _ => {}
             },
         }
@@ -216,6 +255,7 @@ impl FixScreen {
                         )
                     };
                     self.applied.insert(id, tx);
+                    self.changed = true;
                     self.explanation = None;
                     Stage::Message {
                         title: "Applied",
@@ -240,6 +280,7 @@ impl FixScreen {
         self.stage = match (self.actions.undo)(&tx) {
             Ok(_) => {
                 self.applied.remove(id);
+                self.changed = true;
                 self.explanation = None;
                 Stage::Message {
                     title: "Undone",
@@ -262,7 +303,9 @@ impl FixScreen {
                         let preview = (self.actions.preview)(id)
                             .unwrap_or_else(|e| format!("Could not prepare the fix: {e:#}"));
                         let state = match self.applied.get(id) {
-                            Some(tx) => format!("APPLIED. Undo: press u (ID {tx})"),
+                            Some(tx) => format!(
+                                "APPLIED. Undo: press u (ID {tx}). SSH and firewall changes must also be confirmed from a NEW session: sudo tw fix confirm {tx}"
+                            ),
                             None => "Press Enter to apply. You type APPLY to confirm.".into(),
                         };
                         format!("{}\n\n{state}\n\n{preview}", item.text)
@@ -344,6 +387,24 @@ impl FixScreen {
         );
         match &self.stage {
             Stage::Browse => {}
+            Stage::UndoConsent { input } => {
+                let lines = vec![
+                    Line::from("Undo this fix and restore the previous settings?"),
+                    Line::from(""),
+                    Line::from("Type UNDO and press Enter:"),
+                    Line::from(format!("› {input}▌")),
+                ];
+                modal(
+                    frame,
+                    "Confirm",
+                    WARN,
+                    lines,
+                    &[("Enter", "confirm"), ("Esc", "cancel")],
+                    70,
+                    0,
+                    open,
+                );
+            }
             Stage::Consent { word, input } => {
                 let id = self.current_fix().unwrap_or_default();
                 let (expected, question) = consent_words(id)[*word];
@@ -386,7 +447,7 @@ impl FixScreen {
                     title,
                     color,
                     lines,
-                    &[("any key", "close")],
+                    &[("Enter", "close")],
                     70,
                     0,
                     open,
@@ -434,12 +495,14 @@ mod tests {
         s.key(KeyCode::Enter);
         typed(&mut s, "apply");
         assert!(s.applied.is_empty(), "lower case is not consent");
-        s.key(KeyCode::Char('x'));
+        s.key(KeyCode::Enter);
         s.key(KeyCode::Enter);
         typed(&mut s, "APPLY");
         assert_eq!(s.applied.get("ssh-root-login-off").unwrap(), "tx-1");
-        s.key(KeyCode::Char('x'));
+        s.key(KeyCode::Enter);
         s.key(KeyCode::Char('u'));
+        assert_eq!(s.applied.len(), 1, "undo asks first");
+        typed(&mut s, "UNDO");
         assert!(s.applied.is_empty());
     }
 

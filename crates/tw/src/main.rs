@@ -14,6 +14,27 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// One read-only check of security, load and updates; with --notify it sends the result.
+    Check {
+        /// Send to Telegram or e-mail from /etc/tunewright/notify.toml when something needs attention.
+        #[arg(long)]
+        notify: bool,
+    },
+    /// Run `tw check --notify` every day through a systemd timer: `on` or `off`.
+    Schedule {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
+    /// Read-only advice about running Docker containers.
+    Containers {
+        #[arg(long)]
+        json: bool,
+    },
+    /// What Tunewright changed here and how to undo it (needs sudo).
+    History {
+        #[arg(long)]
+        json: bool,
+    },
     Scan {
         /// Machine-readable output.
         #[arg(long)]
@@ -375,6 +396,55 @@ fn main() -> anyhow::Result<()> {
                 std::process::exit(2);
             }
         }
+        Command::Check { notify } => {
+            let summary = tw_engine::monitor::check();
+            println!("{}", summary.text);
+            if notify && summary.attention {
+                let to = tw_engine::monitor::load_notify()?;
+                let sent = tw_engine::monitor::send(&to, &summary.text)?;
+                println!("Sent by {}.", sent.join(" and "));
+            }
+        }
+        Command::Schedule { state } => {
+            tw_engine::monitor::schedule(state == "on")?;
+            println!("Daily check is {state}.");
+            if state == "on"
+                && let Err(e) = tw_engine::monitor::load_notify()
+            {
+                println!("Warning: no message can be sent yet: {e:#}");
+            }
+        }
+        Command::Containers { json } => {
+            let report = tw_engine::containers::scan()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", report.render());
+            }
+        }
+        Command::History { json } => {
+            require_root()?;
+            let list = tw_engine::ops::history(std::path::Path::new("/"));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+            } else if list.is_empty() {
+                println!("Nothing has been changed by Tunewright.");
+            } else {
+                for c in list {
+                    println!(
+                        "{}  {:<12} {}{}",
+                        tw_engine::tui_tools::utc(c.unix_time),
+                        c.state,
+                        c.what.join(", "),
+                        if c.can_undo() {
+                            format!("\n    undo: {}", c.command())
+                        } else {
+                            String::new()
+                        }
+                    );
+                }
+            }
+        }
         Command::Audit {
             json,
             fail_on_problem,
@@ -472,32 +542,8 @@ fn main() -> anyhow::Result<()> {
             output,
             ..
         } => {
-            use tw_engine::{fullreport, lowlat};
-            let root = std::path::Path::new("/");
-            let host = scan_host();
-            let p = profiles::load(
-                &profile,
-                &[std::path::PathBuf::from("/etc/tunewright/profiles")],
-            )?;
-            let plan = build_plan(&p, &host);
-            let facts = audit::gather(root);
-            let items = audit::audit(&host, &facts);
-            let lat = lowlat::gather(root, host.virtualization.is_some(), &lowlat::system_runner);
-            let findings = lowlat::findings(&lat, None);
-            let diagnosis = tw_engine::diagnose::run(root, 5, None)?;
-            let comparison = tw_engine::bench::load_pair(root)
-                .ok()
-                .map(|(b, a)| tw_engine::bench::export_markdown(&b, &a));
-            let text = fullreport::render(&fullreport::Parts {
-                host: &host,
-                audit: &items,
-                latency: &lat,
-                findings: &findings,
-                profile_title: &p.title,
-                plan: &plan,
-                comparison,
-                diagnosis: Some(&diagnosis),
-            });
+            use tw_engine::fullreport;
+            let text = fullreport::collect(std::path::Path::new("/"), &profile)?;
             match output {
                 Some(path) => {
                     let text = if path.extension().is_some_and(|e| e == "html") {

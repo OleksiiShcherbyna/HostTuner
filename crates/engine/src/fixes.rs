@@ -163,6 +163,8 @@ impl SshControl for RealSsh {
         for unit in ["ssh", "sshd"] {
             let active = Command::new("/usr/bin/systemctl")
                 .args(["is-active", "--quiet", unit])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .status()?;
             if active.success() {
                 let out = Command::new("/usr/bin/systemctl")
@@ -285,7 +287,7 @@ pub struct FixJournal {
 fn dropin_path(root: &Path, fix: &str) -> PathBuf {
     root.join(format!("etc/ssh/sshd_config.d/00-tunewright-{fix}.conf"))
 }
-fn journal_dir(root: &Path) -> PathBuf {
+pub(crate) fn journal_dir(root: &Path) -> PathBuf {
     root.join("var/lib/tunewright/fixes")
 }
 fn safe_id(id: &str) -> bool {
