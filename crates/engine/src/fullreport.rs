@@ -18,6 +18,34 @@ fn cell(text: &str) -> String {
     text.replace('|', "\\|").replace('\n', " ")
 }
 
+/// Gathers everything the full report needs. Read-only; the diagnosis samples for 5 seconds.
+pub fn collect(root: &std::path::Path, profile: &str) -> anyhow::Result<String> {
+    let host = crate::scan_host();
+    let p = crate::profiles::load(
+        profile,
+        &[std::path::PathBuf::from("/etc/tunewright/profiles")],
+    )?;
+    let plan = crate::build_plan(&p, &host);
+    let facts = audit::gather(root);
+    let items = audit::audit(&host, &facts);
+    let lat = lowlat::gather(root, host.virtualization.is_some(), &lowlat::system_runner);
+    let findings = lowlat::findings(&lat, None);
+    let diagnosis = crate::diagnose::run(root, 5, None)?;
+    let comparison = crate::bench::load_pair(root)
+        .ok()
+        .map(|(b, a)| crate::bench::export_markdown(&b, &a));
+    Ok(render(&Parts {
+        host: &host,
+        audit: &items,
+        latency: &lat,
+        findings: &findings,
+        profile_title: &p.title,
+        plan: &plan,
+        comparison,
+        diagnosis: Some(&diagnosis),
+    }))
+}
+
 pub fn render(p: &Parts) -> String {
     let h = p.host;
     let mut m = String::from("# Tunewright report\n\n");

@@ -15,6 +15,8 @@ impl Conflicts {
                 || (root == Path::new("/")
                     && std::process::Command::new("/usr/bin/systemctl")
                         .args(["is-active", "--quiet", "tuned.service"])
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
                         .status()
                         .is_ok_and(|s| s.success())),
             ..Self::default()

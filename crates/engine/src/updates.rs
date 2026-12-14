@@ -4,6 +4,7 @@
 use anyhow::{Context, Result};
 use std::{
     fs,
+    io::Write,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -68,7 +69,7 @@ pub fn arguments(action: &Action) -> Result<Vec<String>> {
     ];
     let mut args: Vec<String> = KEEP.iter().map(|s| (*s).to_owned()).collect();
     let words: &[&str] = match action {
-        Action::Refresh => &["update"],
+        Action::Refresh => &["update", "--error-on=any"],
         Action::All => &["upgrade", "--no-remove", "-y"],
         Action::Only(_) => &["install", "--only-upgrade", "--no-remove", "-y"],
     };
@@ -155,7 +156,17 @@ pub fn start(action: &Action) -> Result<Running> {
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
     let log = dir.join(format!("upgrade-{stamp}-{}.log", std::process::id()));
-    let out = fs::File::create(&log)?;
+    let mut out = fs::File::create(&log)?;
+    if *action != Action::Refresh {
+        // No backup, no upgrade.
+        let saved = crate::ops::backup_before_upgrade()
+            .context("the backup failed, so nothing was upgraded")?;
+        writeln!(
+            out,
+            "Saved the package list and /etc to {}",
+            saved.display()
+        )?;
+    }
     let mut command = Command::new("apt-get");
     command
         .args(arguments(action)?)

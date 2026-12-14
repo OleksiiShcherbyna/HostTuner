@@ -1,0 +1,224 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1014 670" width="1014">
+<rect width="100%" height="100%" rx="10" fill="#0f172a"/>
+<g font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="15" xml:space="preserve">
+<text x="21" y="26" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">╭</text>
+<text x="48" y="26" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">TUNEWRIGHT</text>
+<text x="138" y="26" textLength="207" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">  server tuning wizard </text>
+<text x="345" y="26" textLength="378" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────────────────────────────────────</text>
+<text x="723" y="26" textLength="261" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre"> Ubuntu 24.04.5 LTS · v0.1.0 </text>
+<text x="984" y="26" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">╮</text>
+<text x="21" y="45" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="48" y="45" textLength="126" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">2  Step 2 of 9</text>
+<text x="174" y="45" textLength="225" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" font-weight="bold" style="white-space:pre">   What the server is for</text>
+<text x="939" y="45" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" font-weight="bold" style="white-space:pre">16%</text>
+<text x="984" y="45" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="48" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">━━━━━━━━━━━</text>
+<text x="156" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━</text>
+<text x="165" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#ffffff" style="white-space:pre">━</text>
+<text x="174" y="64" textLength="81" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━━━━━━━</text>
+<text x="264" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">───────────</text>
+<text x="372" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">───────────</text>
+<text x="480" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
+<text x="579" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
+<text x="678" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
+<text x="777" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
+<text x="876" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
+<text x="984" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="83" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="48" y="83" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">Check      </text>
+<text x="156" y="83" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#9894f3" font-weight="bold" style="white-space:pre">Task       </text>
+<text x="264" y="83" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">Before     </text>
+<text x="372" y="83" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">Plan       </text>
+<text x="480" y="83" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">Consent   </text>
+<text x="579" y="83" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">Apply     </text>
+<text x="678" y="83" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">Access    </text>
+<text x="777" y="83" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">After     </text>
+<text x="876" y="83" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">Decide    </text>
+<text x="984" y="83" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="102" textLength="972" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
+<text x="21" y="121" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">╭</text>
+<text x="30" y="121" textLength="153" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre"> PACKAGE UPDATES </text>
+<text x="183" y="121" textLength="441" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">────────────────────────────────────────────────╮</text>
+<text x="624" y="121" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">╭</text>
+<text x="633" y="121" textLength="108" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre"> WHAT TO DO </text>
+<text x="741" y="121" textLength="252" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">───────────────────────────╮</text>
+<text x="21" y="140" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="140" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="140" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="140" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="159" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<rect x="48" y="145" width="549" height="19" fill="#a78bfa"/>
+<text x="48" y="159" textLength="549" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre">▌ [x] SEC gcc-14-base                  14.2.0-4ubuntu2~24.04.</text>
+<text x="615" y="159" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="159" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="159" textLength="54" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">   8  </text>
+<text x="705" y="159" textLength="279" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">updates waiting                </text>
+<text x="984" y="159" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="178" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="66" y="178" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">[ ] </text>
+<text x="102" y="178" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#f87171" font-weight="bold" style="white-space:pre">SEC </text>
+<text x="138" y="178" textLength="261" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">libc-bin                     </text>
+<text x="399" y="178" textLength="144" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">2.39-0ubuntu8.13</text>
+<text x="615" y="178" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="178" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="178" textLength="54" lengthAdjust="spacingAndGlyphs" fill="#f87171" font-weight="bold" style="white-space:pre">   7  </text>
+<text x="705" y="178" textLength="279" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">of them security               </text>
+<text x="984" y="178" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="197" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="66" y="197" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">[ ] </text>
+<text x="102" y="197" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#f87171" font-weight="bold" style="white-space:pre">SEC </text>
+<text x="138" y="197" textLength="261" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">libc6                        </text>
+<text x="399" y="197" textLength="144" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">2.39-0ubuntu8.13</text>
+<text x="615" y="197" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="197" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="197" textLength="54" lengthAdjust="spacingAndGlyphs" fill="#4ade80" font-weight="bold" style="white-space:pre">   1  </text>
+<text x="705" y="197" textLength="279" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">ticked by you                  </text>
+<text x="984" y="197" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="66" y="216" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">[ ] </text>
+<text x="102" y="216" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#f87171" font-weight="bold" style="white-space:pre">SEC </text>
+<text x="138" y="216" textLength="261" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">libgcc-s1                    </text>
+<text x="399" y="216" textLength="198" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">14.2.0-4ubuntu2~24.04.</text>
+<text x="615" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="66" y="235" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">[ ] </text>
+<text x="102" y="235" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#f87171" font-weight="bold" style="white-space:pre">SEC </text>
+<text x="138" y="235" textLength="261" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">libstdc++6                   </text>
+<text x="399" y="235" textLength="198" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">14.2.0-4ubuntu2~24.04.</text>
+<text x="615" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="235" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">a      </text>
+<text x="714" y="235" textLength="270" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">upgrade everything            </text>
+<text x="984" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="254" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="66" y="254" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">[ ] </text>
+<text x="102" y="254" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#f87171" font-weight="bold" style="white-space:pre">SEC </text>
+<text x="138" y="254" textLength="261" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">libzstd1                     </text>
+<text x="399" y="254" textLength="198" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">1.5.5+dfsg2-2ubuntu0.1</text>
+<text x="615" y="254" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="254" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="254" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">Space  </text>
+<text x="714" y="254" textLength="270" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">tick a package                </text>
+<text x="984" y="254" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="273" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="66" y="273" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">[ ] </text>
+<text x="102" y="273" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#f87171" font-weight="bold" style="white-space:pre">SEC </text>
+<text x="138" y="273" textLength="261" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">tar                          </text>
+<text x="399" y="273" textLength="180" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">1.35+dfsg-3ubuntu0.5</text>
+<text x="615" y="273" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="273" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="273" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">s      </text>
+<text x="714" y="273" textLength="270" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">tick all security updates     </text>
+<text x="984" y="273" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="292" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="66" y="292" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">[ ] </text>
+<text x="138" y="292" textLength="261" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">gpgv                         </text>
+<text x="399" y="292" textLength="153" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">2.4.4-2ubuntu17.7</text>
+<text x="615" y="292" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="292" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="292" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">n      </text>
+<text x="714" y="292" textLength="270" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">clear the ticks               </text>
+<text x="984" y="292" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="311" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="311" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="311" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="311" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">Enter  </text>
+<text x="714" y="311" textLength="270" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">upgrade the ticked ones       </text>
+<text x="984" y="311" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="330" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="330" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="330" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="330" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">r      </text>
+<text x="714" y="330" textLength="270" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">refresh the package lists     </text>
+<text x="984" y="330" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="349" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="349" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="349" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="349" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">Esc    </text>
+<text x="714" y="349" textLength="270" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">skip for now                  </text>
+<text x="984" y="349" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="368" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="368" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="368" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="368" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="387" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="387" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="387" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="387" textLength="315" lengthAdjust="spacingAndGlyphs" fill="#fbbf24" style="white-space:pre">Upgrades cannot be rolled back and </text>
+<text x="984" y="387" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="406" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="406" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="406" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="406" textLength="306" lengthAdjust="spacingAndGlyphs" fill="#fbbf24" style="white-space:pre">can restart services. The package </text>
+<text x="984" y="406" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="425" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="425" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="425" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="425" textLength="279" lengthAdjust="spacingAndGlyphs" fill="#fbbf24" style="white-space:pre">list and /etc are saved first. </text>
+<text x="984" y="425" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="444" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="444" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="444" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="444" textLength="306" lengthAdjust="spacingAndGlyphs" fill="#fbbf24" style="white-space:pre">Nothing is removed and the server </text>
+<text x="984" y="444" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="463" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="463" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="463" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="651" y="463" textLength="144" lengthAdjust="spacingAndGlyphs" fill="#fbbf24" style="white-space:pre">is not rebooted.</text>
+<text x="984" y="463" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="482" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="482" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="482" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="482" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="501" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="501" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="501" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="501" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="520" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="520" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="520" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="520" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="539" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="539" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="539" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="539" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="558" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="558" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="558" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="558" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="577" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="577" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="577" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="577" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="596" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="596" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="596" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="596" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="615" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="615" y="615" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="624" y="615" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="984" y="615" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
+<text x="21" y="634" textLength="603" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">╰───────────────────────────────────────────────────────── 1 of 8 ╯</text>
+<text x="624" y="634" textLength="369" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">╰───────────────────────────────────────╯</text>
+<rect x="21" y="639" width="27" height="19" fill="#a78bfa"/>
+<text x="21" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> a </text>
+<text x="48" y="653" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> all</text>
+<rect x="93" y="639" width="63" height="19" fill="#a78bfa"/>
+<text x="93" y="653" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> Space </text>
+<text x="156" y="653" textLength="45" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> tick</text>
+<rect x="210" y="639" width="63" height="19" fill="#a78bfa"/>
+<text x="210" y="653" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> Enter </text>
+<text x="273" y="653" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> ticked</text>
+<rect x="345" y="639" width="27" height="19" fill="#a78bfa"/>
+<text x="345" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> r </text>
+<text x="372" y="653" textLength="72" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> refresh</text>
+<rect x="453" y="639" width="45" height="19" fill="#a78bfa"/>
+<text x="453" y="653" textLength="45" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> Tab </text>
+<text x="498" y="653" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> window</text>
+<rect x="570" y="639" width="45" height="19" fill="#a78bfa"/>
+<text x="570" y="653" textLength="45" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> Esc </text>
+<text x="615" y="653" textLength="45" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> skip</text>
+</g></svg>

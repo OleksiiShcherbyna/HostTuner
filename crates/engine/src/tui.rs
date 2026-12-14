@@ -20,6 +20,7 @@ use std::{
 
 use crate::tui_fixes::{Actions, FixScreen};
 use crate::tui_jobs::{self, CheckData, Job, Kind, Output};
+use crate::tui_tools::{Tool, ToolScreen};
 use crate::tui_updates::{Actions as UpdateActions, UpdateScreen};
 
 use crate::wizard::PURPOSES;
@@ -74,6 +75,10 @@ pub fn run() -> anyhow::Result<()> {
     // The panel the arrow keys move; Tab goes to the next one.
     let mut focus = 0usize;
     let mut upgrading: Option<UpdateScreen> = None;
+    let mut tool: Option<ToolScreen> = None;
+    // Saving the report samples the system for a few seconds.
+    let mut saving: Option<mpsc::Receiver<String>> = None;
+    let mut notice: Option<String> = None;
     // Updates are offered once, after the first check.
     let mut offer = false;
     let mut offered = std::env::var_os("TW_NO_UPDATE_OFFER").is_some();
@@ -83,7 +88,22 @@ pub fn run() -> anyhow::Result<()> {
         if let Some(screen) = upgrading.as_mut() {
             screen.poll();
         }
-        let shown = if let Some(screen) = &upgrading {
+        if let Some(screen) = tool.as_mut() {
+            screen.poll();
+        }
+        if let Some(rx) = &saving
+            && let Ok(text) = rx.try_recv()
+        {
+            saving = None;
+            notice = Some(text);
+        }
+        let shown = if saving.is_some() {
+            Some(60)
+        } else if notice.is_some() {
+            Some(61)
+        } else if let Some(screen) = &tool {
+            screen.popup_kind()
+        } else if let Some(screen) = &upgrading {
             screen.popup_kind()
         } else if offer {
             Some(40)
@@ -157,6 +177,9 @@ pub fn run() -> anyhow::Result<()> {
             if let Some(job) = &busy {
                 tui_jobs::render_job(frame, areas[1], job, tick, gauge);
                 frame.render_widget(footer(&[("wait", "working; keys are ignored until it ends")]), areas[2]);
+            } else if let Some(screen) = tool.as_mut() {
+                screen.render(frame, areas[1], tick, open);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Tab", "window"), ("Enter", "act"), ("r", "reload"), ("Esc", "back")]), areas[2]);
             } else if let Some(screen) = upgrading.as_mut() {
                 screen.render(frame, areas[1], tick, open);
                 let keys: &[(&str, &str)] = if screen.running() { &[("wait", "apt is working")] } else { &[("a", "all"), ("Space", "tick"), ("Enter", "ticked"), ("r", "refresh"), ("Tab", "window"), ("Esc", "skip")] };
@@ -292,13 +315,21 @@ pub fn run() -> anyhow::Result<()> {
                 }
                 let info = hanging(info, panes[1].width.saturating_sub(FRAME_W));
                 scroll_panel(frame, panes[1], "About this choice", info, &mut scroll, focus == 2);
-                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "plan"), ("Tab", "window"), ("f", "fix"), ("U", "updates"), ("?", "help"), ("q", "quit")]), areas[2]);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "plan"), ("Tab", "window"), ("f", "fix"), ("U", "updates"), ("H", "history"), ("D", "diagnose"), ("S", "services"), ("w", "report"), ("?", "help"), ("q", "quit")]), areas[2]);
             }
-            if help {
+            if saving.is_some() {
+                let lines = vec![Line::from(crate::tui_theme::pulse_bar(48, tick)), Line::from(""), Line::from("Collecting the report. Nothing is changed.")];
+                modal(frame, "Please wait", ACCENT, lines, &[("wait", "a few seconds")], 60, 0, open);
+            } else if let Some(text) = &notice {
+                let lines = text.lines().map(|l| Line::from(l.to_owned())).collect();
+                modal(frame, "Report", GOOD, lines, &[("any key", "close")], 78, 0, open);
+            } else if help {
                 let rows = [
                     ("↑ / ↓", "choose or scroll"),
                     ("Tab", "next window (also ← / →)"),
                     ("U", "package updates"),
+                    ("H / D / S", "history, diagnosis, services"),
+                    ("w", "save the report as HTML"),
                     ("f", "fix the problems that were found"),
                     ("Enter", "prepare the plan for the chosen task"),
                     ("m, then M", "measure (needs capital M to start)"),
@@ -419,10 +450,25 @@ pub fn run() -> anyhow::Result<()> {
             if busy.is_some() {
                 continue;
             }
+            if saving.is_some() {
+                continue;
+            }
+            if notice.is_some() {
+                notice = None;
+                continue;
+            }
+            if let Some(screen) = tool.as_mut() {
+                if !screen.key(key.code) {
+                    tool = None;
+                }
+                continue;
+            }
             if let Some(screen) = upgrading.as_mut() {
                 if !screen.key(key.code) {
+                    if screen.changed() {
+                        busy = Some(tui_jobs::spawn_check());
+                    }
                     upgrading = None;
-                    busy = Some(tui_jobs::spawn_check());
                 }
                 continue;
             }
@@ -442,9 +488,11 @@ pub fn run() -> anyhow::Result<()> {
             }
             if let Some(screen) = fixing.as_mut() {
                 if !screen.key(key.code) {
-                    fixing = None;
                     // Show the state after the fixes, not before them.
-                    busy = Some(tui_jobs::spawn_check());
+                    if screen.changed() {
+                        busy = Some(tui_jobs::spawn_check());
+                    }
+                    fixing = None;
                 }
                 continue;
             }
@@ -533,7 +581,26 @@ pub fn run() -> anyhow::Result<()> {
                         fixing = Some(FixScreen::new(&chk.audit, Actions::real()));
                     }
                 }
-                KeyCode::Char('U') => {
+                KeyCode::Char('H') if !needs_ssh_confirm => {
+                    tool = Some(ToolScreen::new(Tool::History))
+                }
+                KeyCode::Char('D') => tool = Some(ToolScreen::new(Tool::Diagnose)),
+                KeyCode::Char('S') if !needs_ssh_confirm => {
+                    tool = Some(ToolScreen::new(Tool::Services))
+                }
+                KeyCode::Char('w') => {
+                    let (tx, rx) = mpsc::channel();
+                    let profile = profile_id.clone().unwrap_or_else(|| "common".into());
+                    std::thread::spawn(move || {
+                        let dir = std::env::current_dir().unwrap_or_else(|_| "/tmp".into());
+                        let _ = tx.send(match crate::ops::save_report(&dir, &profile) {
+                            Ok(path) => format!("Saved to\n{}", path.display()),
+                            Err(e) => format!("Could not save the report:\n{e:#}"),
+                        });
+                    });
+                    saving = Some(rx);
+                }
+                KeyCode::Char('U') if !needs_ssh_confirm => {
                     if let Some(chk) = &check {
                         upgrading = Some(UpdateScreen::new(
                             chk.updates.clone(),
