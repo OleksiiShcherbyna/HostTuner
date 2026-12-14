@@ -213,7 +213,7 @@ impl UpdateScreen {
             };
             if !refresh {
                 text.push_str(
-                    "\nServices were not restarted on purpose; restart the ones you need.",
+                    "\nPackages may have restarted their own services. Others that still need a restart are listed in the log.",
                 );
                 if updates::reboot_required() {
                     text.push_str("\nA reboot is required. Tunewright never reboots by itself.");
@@ -345,7 +345,7 @@ impl UpdateScreen {
         }
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            "Upgrades cannot be rolled back. Nothing is removed, your configuration files are kept, the server is not rebooted.",
+            "Upgrades cannot be rolled back and can restart services. Nothing is removed, your configuration files are kept, the server is not rebooted.",
             Style::default().fg(WARN),
         )));
         lines
@@ -484,7 +484,7 @@ impl UpdateScreen {
                         Span::styled("▌", Style::default().fg(DIM)),
                     ]),
                     Line::from(Span::styled(
-                        "This cannot be rolled back.",
+                        "This cannot be rolled back. Services such as Docker or a database can restart while their packages are upgraded.",
                         Style::default().fg(WARN),
                     )),
                     Line::from(""),

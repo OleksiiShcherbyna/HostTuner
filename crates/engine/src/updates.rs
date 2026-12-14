@@ -161,7 +161,8 @@ pub fn start(action: &Action) -> Result<Running> {
         .args(arguments(action)?)
         .env("LC_ALL", "C")
         .env("DEBIAN_FRONTEND", "noninteractive")
-        // List services that need a restart instead of restarting them.
+        // needrestart only lists what needs a restart. Packages can still restart their own
+        // services from their install scripts.
         .env("NEEDRESTART_MODE", "l")
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
