@@ -47,6 +47,11 @@ enum Command {
         #[command(subcommand)]
         action: remote::UpdatesAction,
     },
+    /// Install common tools from a catalogue, including their makers' repositories.
+    Programs {
+        #[command(subcommand)]
+        action: remote::ProgramsAction,
+    },
     /// Services that need a restart after an upgrade.
     Services {
         #[command(subcommand)]
@@ -316,6 +321,7 @@ fn main() -> anyhow::Result<()> {
     match command {
         Command::Overview { .. } => remote::overview()?,
         Command::Updates { action } => remote::updates_command(action)?,
+        Command::Programs { action } => remote::programs_command(action)?,
         Command::Services { action } => remote::services_command(action)?,
         Command::Scan { json: true } => {
             println!("{}", serde_json::to_string_pretty(&scan_host())?);

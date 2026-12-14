@@ -6,7 +6,7 @@ use std::{
     io::{Read, Seek, Write},
     path::Path,
 };
-use tw_engine::{audit, fixes, network_guard::SystemdFixGuard, ops, scan_host, updates};
+use tw_engine::{audit, fixes, network_guard::SystemdFixGuard, ops, scan_host, software, updates};
 
 #[derive(clap::Args)]
 #[group(required = true, multiple = false)]
@@ -30,7 +30,11 @@ pub enum UpdatesAction {
         json: bool,
     },
     /// `apt-get update`: fetch the package lists, change no package.
-    Refresh,
+    Refresh {
+        /// Report progress as `@progress SHARE TEXT` lines.
+        #[arg(long)]
+        progress: bool,
+    },
     /// What an upgrade would install. Changes nothing.
     Preview {
         #[command(flatten)]
@@ -46,6 +50,37 @@ pub enum UpdatesAction {
         /// install exactly that.
         #[arg(long)]
         expect_stdin: bool,
+        /// Report progress as `@progress SHARE TEXT` lines.
+        #[arg(long)]
+        progress: bool,
+    },
+}
+
+#[derive(clap::Subcommand)]
+pub enum ProgramsAction {
+    /// The catalogue of common tools as this server offers it, with what is installed.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// What installing these programs would do. Changes nothing.
+    Preview {
+        #[arg(required = true)]
+        names: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install programs from the catalogue after the word INSTALL. Nothing is removed.
+    Install {
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// First read two lines, the previewed packages as `[["name","old","new"],...]` and
+        /// the repositories as `["pin",...]`, and refuse unless both are still right.
+        #[arg(long)]
+        expect_stdin: bool,
+        /// Report progress as `@progress SHARE TEXT` lines.
+        #[arg(long)]
+        progress: bool,
     },
 }
 
@@ -139,20 +174,46 @@ fn readable(pending: &mut Vec<u8>, last: bool) -> Vec<u8> {
         .collect()
 }
 
+/// `@progress 0.420 Unpacking mc`, when apt has said how far it is.
+fn progress_line(log: &[u8]) -> Option<String> {
+    let (share, text) = updates::progress(&String::from_utf8_lossy(log))?;
+    Some(format!("@progress {share:.3} {}", text.trim()))
+}
+
 /// Shows apt's log while it runs. apt has its own session, so a lost connection ends this
 /// program but not the upgrade.
-fn follow(action: &updates::Action) -> Result<()> {
+fn follow(action: &updates::Action, progress: bool) -> Result<()> {
     let mut running = updates::start(action)?;
     println!("Log: {}", running.log.display());
     let mut log = std::fs::File::open(&running.log)?;
     let mut position = 0;
     // An unfinished last line waits for its end.
     let mut pending = Vec::new();
+    let mut everything = Vec::new();
+    let mut reported = None;
     loop {
         let status = running.child.try_wait()?;
         log.seek(std::io::SeekFrom::Start(position))?;
-        position += log.read_to_end(&mut pending)? as u64;
+        let mut new = Vec::new();
+        let read = log.read_to_end(&mut new)?;
+        position += read as u64;
+        pending.extend_from_slice(&new);
         std::io::stdout().write_all(&readable(&mut pending, status.is_some()))?;
+        if progress && read > 0 {
+            everything.extend_from_slice(&new);
+            // Only whole lines: half a number would be read as another number.
+            let whole = everything
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map_or(0, |i| i + 1);
+            let line = progress_line(&everything[..whole]);
+            if line != reported
+                && let Some(line) = &line
+            {
+                println!("{line}");
+                reported = Some(line.clone());
+            }
+        }
         std::io::stdout().flush()?;
         if let Some(status) = status {
             anyhow::ensure!(
@@ -203,9 +264,9 @@ pub fn updates_command(action: UpdatesAction) -> Result<()> {
                 println!("{} update(s) waiting.", packages.len());
             }
         }
-        UpdatesAction::Refresh => {
+        UpdatesAction::Refresh { progress } => {
             crate::require_root()?;
-            follow(&updates::Action::Refresh)?;
+            follow(&updates::Action::Refresh, progress)?;
         }
         UpdatesAction::Preview { selection, json } => {
             let plan = updates::simulate(&chosen(selection)?)?;
@@ -221,6 +282,7 @@ pub fn updates_command(action: UpdatesAction) -> Result<()> {
         UpdatesAction::Apply {
             selection,
             expect_stdin,
+            progress,
         } => {
             crate::require_root()?;
             let expected = expect_stdin.then(read_expected).transpose()?;
@@ -247,7 +309,7 @@ pub fn updates_command(action: UpdatesAction) -> Result<()> {
                 ),
                 "UPGRADE",
             )?;
-            follow(&action)?;
+            follow(&action, progress)?;
             println!("Done.");
             if updates::reboot_required() {
                 println!("A reboot is required. Tunewright never reboots by itself.");
@@ -255,6 +317,168 @@ pub fn updates_command(action: UpdatesAction) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What of a selection this server can install. The same selection is sent to several servers,
+/// so some of it may be there already or not be offered by their release.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Chosen {
+    install: Vec<String>,
+    installed: Vec<String>,
+    unavailable: Vec<String>,
+}
+
+/// Only names from the catalogue are ever installed.
+fn choose(catalog: &[software::Entry], names: &[String]) -> Chosen {
+    let mut chosen = Chosen::default();
+    let mut seen = std::collections::BTreeSet::new();
+    for name in names.iter().filter(|n| seen.insert(n.as_str())) {
+        let list = match catalog.iter().find(|e| e.name == name) {
+            Some(entry) if entry.installed => &mut chosen.installed,
+            Some(_) => &mut chosen.install,
+            None => &mut chosen.unavailable,
+        };
+        list.push(name.clone());
+    }
+    chosen
+}
+
+/// Everything about a repository that decides what it may install.
+fn pin(vendor: &software::Vendor) -> String {
+    format!("{} {} {}", vendor.url, vendor.source, vendor.key_url)
+}
+
+struct Preview {
+    chosen: Chosen,
+    plan: Vec<updates::Package>,
+    repositories: Vec<&'static software::Vendor>,
+}
+
+fn preview_programs(names: &[String]) -> Result<Preview> {
+    let chosen = choose(&software::catalog()?, names);
+    let (plan, repositories) = if chosen.install.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            updates::simulate(&updates::Action::Install(chosen.install.clone()))?,
+            software::needed(&chosen.install),
+        )
+    };
+    Ok(Preview {
+        chosen,
+        plan,
+        repositories,
+    })
+}
+
+fn describe(preview: &Preview) {
+    for p in &preview.plan {
+        if p.old.is_empty() {
+            println!("{} {}", p.name, p.new);
+        } else {
+            println!("{} {} -> {}", p.name, p.old, p.new);
+        }
+    }
+    for name in preview
+        .chosen
+        .install
+        .iter()
+        .filter(|n| software::is_snap(n))
+    {
+        println!("{name} is the maker's official snap with full access to the system (classic).");
+    }
+    for vendor in &preview.repositories {
+        println!(
+            "First connects the {} repository {}",
+            vendor.name, vendor.url
+        );
+    }
+    if !preview.chosen.installed.is_empty() {
+        println!("Already installed: {}", preview.chosen.installed.join(", "));
+    }
+    if !preview.chosen.unavailable.is_empty() {
+        println!(
+            "Not offered here: {}",
+            preview.chosen.unavailable.join(", ")
+        );
+    }
+}
+
+pub fn programs_command(action: ProgramsAction) -> Result<()> {
+    match action {
+        ProgramsAction::List { json } => {
+            let list = software::catalog()?;
+            if json {
+                print_json(&json!(list));
+            } else {
+                for e in list {
+                    let mark = if e.installed { "installed" } else { "" };
+                    println!("{:<22} {:<10} {}", e.name, mark, e.about);
+                }
+            }
+        }
+        ProgramsAction::Preview { names, json } => {
+            let preview = preview_programs(&names)?;
+            if json {
+                let repositories: Vec<Value> = preview
+                    .repositories
+                    .iter()
+                    .map(|v| json!({"name": v.name, "url": v.url, "pin": pin(v)}))
+                    .collect();
+                let snaps: Vec<&String> = preview
+                    .chosen
+                    .install
+                    .iter()
+                    .filter(|n| software::is_snap(n))
+                    .collect();
+                print_json(&json!({
+                    "names": preview.chosen.install,
+                    "installed": preview.chosen.installed,
+                    "unavailable": preview.chosen.unavailable,
+                    "plan": preview.plan,
+                    "repositories": repositories,
+                    "snaps": snaps,
+                }));
+            } else {
+                describe(&preview);
+            }
+        }
+        ProgramsAction::Install {
+            names,
+            expect_stdin,
+            progress,
+        } => {
+            crate::require_root()?;
+            let expected = expect_stdin
+                .then(|| anyhow::Ok((read_expected()?, read_pins()?)))
+                .transpose()?;
+            let preview = preview_programs(&names)?;
+            if let Some((plan, mut pins)) = expected {
+                let mut now: Vec<String> = preview.repositories.iter().map(|v| pin(v)).collect();
+                now.sort();
+                pins.sort();
+                anyhow::ensure!(
+                    same_plan(&preview.plan, plan) && now == pins,
+                    "The plan changed since the preview; nothing was installed. Preview it again."
+                );
+            }
+            if preview.plan.is_empty() {
+                println!("There is nothing to install.");
+                return Ok(());
+            }
+            describe(&preview);
+            ask(&mut std::io::stdout(), "Type INSTALL:", "INSTALL")?;
+            follow(&updates::Action::Install(preview.chosen.install), progress)?;
+            println!("Installed.");
+        }
+    }
+    Ok(())
+}
+
+fn read_pins() -> Result<Vec<String>> {
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    serde_json::from_str(line.trim()).context("the expected repositories could not be read")
 }
 
 pub fn services_command(action: ServicesAction) -> Result<()> {
@@ -359,6 +583,36 @@ mod tests {
         pending.extend_from_slice(b"tus:curl:50:b\nDone");
         assert_eq!(readable(&mut pending, false), b"");
         assert_eq!(readable(&mut pending, true), b"Done");
+    }
+
+    #[test]
+    fn only_catalogue_programs_that_are_missing_get_installed() {
+        let entry = |name, installed| software::Entry {
+            category: "c",
+            name,
+            about: "",
+            installed,
+            source: None,
+        };
+        let catalog = [entry("mc", false), entry("htop", true)];
+        let names: Vec<String> = ["mc", "htop", "evil", "mc"].map(String::from).to_vec();
+        assert_eq!(
+            choose(&catalog, &names),
+            Chosen {
+                install: vec!["mc".into()],
+                installed: vec!["htop".into()],
+                unavailable: vec!["evil".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn progress_is_reported_from_apts_status_lines() {
+        assert_eq!(progress_line(b"Reading package lists...\n"), None);
+        assert_eq!(
+            progress_line(b"pmstatus:mc:50.0:Unpacking mc (amd64)\n").as_deref(),
+            Some("@progress 0.500 Unpacking mc (amd64)")
+        );
     }
 
     #[test]

@@ -19,7 +19,7 @@ const I18N = {
     keepPassword: 'оставьте пустым, чтобы не менять', memoryOnly: 'Пароли хранятся только в памяти до выхода из программы и никуда не записываются.',
     save: 'Сохранить', cancel: 'Отмена', close: 'Закрыть', edit: 'Изменить', remove: 'Удалить', removeAsk: 'Удалить сервер из списка? На самом сервере ничего не изменится.',
     check: 'Проверить', connect: 'Подключиться', notChecked: 'Сервер ещё не проверен', checkHint: 'Проверка только читает: состояние системы, безопасность, обновления.',
-    t_overview: 'Обзор', t_diagnose: 'Диагностика', t_updates: 'Обновления', t_security: 'Безопасность', t_tune: 'Настройка', t_services: 'Службы', t_containers: 'Контейнеры', t_history: 'История', t_report: 'Отчёт',
+    t_overview: 'Обзор', t_diagnose: 'Диагностика', t_updates: 'Обновления', t_programs: 'Программы', t_security: 'Безопасность', t_tune: 'Настройка', t_services: 'Службы', t_containers: 'Контейнеры', t_history: 'История', t_report: 'Отчёт',
     problems: 'Проблемы', warnings: 'Предупреждения', updates: 'Обновления', securityUpdates: 'обновлений безопасности', reboot: 'Нужна перезагрузка', yes: 'да', no: 'нет', toRestart: 'Служб ждут перезапуска',
     system: 'Система', kernel: 'Ядро', cpu: 'Процессор', memory: 'Память', disks: 'Диски', network: 'Сетевые интерфейсы', virt: 'Виртуализация', firewall: 'Файрвол', ports: 'Открытые порты', audit: 'Аудит безопасности', fix: 'Исправить',
     serverText: 'Сообщения самого сервера выводятся на английском.',
@@ -51,6 +51,12 @@ const I18N = {
     hostTitle: 'Новый сервер', hostText: 'Отпечаток ключа сервера {name}. Сравните его с тем, что показывает консоль сервера или панель хостинга.', trust: 'Отпечаток верный, доверять',
     hostChanged: 'Ключ сервера изменился. Это может быть переустановка или перехват соединения. Проверьте и удалите старую запись из known_hosts вручную.',
     queued: 'в очереди', running: 'выполняется', done: 'готово', failed: 'ошибка', started: 'Запущено',
+    loadCatalogue: 'Загрузить каталог', installedOf: 'Установлено {n} из {m}', ticked: 'Отмечено: {n}', install: 'Установить', tickCategory: 'Отметить всю категорию', fromMaker: 'из {name}', haveOn: 'уже на {n} из {m}', offeredOn: 'есть только на {n} из {m}', installed: 'установлено',
+    programsNote: 'Ничего не удаляется. Некоторые программы при установке запускают службу. Описания — от самого сервера, на английском.', nothingToInstall: 'Устанавливать нечего: всё отмеченное уже есть или не предлагается.',
+    toInstall: 'Изменится пакетов: {n}', alreadyThere: 'Уже установлено: {list}', notOffered: 'На этом сервере не предлагается: {list}',
+    connectsRepo: 'Сначала подключается официальный репозиторий {name} со своим ключом, только для своих пакетов:', snapNote: '{name}: официальный snap производителя, устанавливается с полным доступом к системе (classic).',
+    restartHint: 'Службы, ждущие перезапуска, — на вкладке «Службы».', planChanged: 'План изменился после просмотра: ничего не установлено. Проверьте новый план.',
+    'c_Files and editors': 'Файлы и редакторы', 'c_Clouds and infrastructure': 'Облака и инфраструктура', c_Monitoring: 'Мониторинг', c_Network: 'Сеть', c_Containers: 'Контейнеры', c_Development: 'Разработка', 'c_Security and maintenance': 'Безопасность и обслуживание', 'c_Web and data': 'Веб и данные', 'c_Your repositories': 'Ваши репозитории',
     stale: 'Список обновлений изменился после просмотра: ничего не установлено. Проверьте новый список.', binaries: 'Программа tw для серверов', binariesHint: 'Другую папку можно задать только при запуске: twc --bin-dir ПАПКА.', missing: 'не найдена',
   },
   en: {
@@ -62,7 +68,7 @@ const I18N = {
     keepPassword: 'leave empty to keep', memoryOnly: 'Passwords stay in memory until the program quits and are never written anywhere.',
     save: 'Save', cancel: 'Cancel', close: 'Close', edit: 'Edit', remove: 'Remove', removeAsk: 'Remove the server from this list? Nothing changes on the server.',
     check: 'Check', connect: 'Connect', notChecked: 'This server has not been checked yet', checkHint: 'The check only reads: system state, security, updates.',
-    t_overview: 'Overview', t_diagnose: 'Diagnosis', t_updates: 'Updates', t_security: 'Security', t_tune: 'Tuning', t_services: 'Services', t_containers: 'Containers', t_history: 'History', t_report: 'Report',
+    t_overview: 'Overview', t_diagnose: 'Diagnosis', t_updates: 'Updates', t_programs: 'Programs', t_security: 'Security', t_tune: 'Tuning', t_services: 'Services', t_containers: 'Containers', t_history: 'History', t_report: 'Report',
     problems: 'Problems', warnings: 'Warnings', updates: 'Updates', securityUpdates: 'security updates', reboot: 'Reboot needed', yes: 'yes', no: 'no', toRestart: 'Services to restart',
     system: 'System', kernel: 'Kernel', cpu: 'CPU', memory: 'Memory', disks: 'Disks', network: 'Network interfaces', virt: 'Virtualization', firewall: 'Firewall', ports: 'Listening ports', audit: 'Security audit', fix: 'Fix',
     serverText: 'Messages from the server itself are in English.',
@@ -94,6 +100,11 @@ const I18N = {
     hostTitle: 'New server', hostText: 'Key fingerprint of {name}. Compare it with what the server console or your hosting panel shows.', trust: 'The fingerprint is right, trust it',
     hostChanged: 'The server key has changed. It may be a reinstall or someone intercepting the connection. Check, then remove the old known_hosts entry yourself.',
     queued: 'queued', running: 'running', done: 'done', failed: 'failed', started: 'Started',
+    loadCatalogue: 'Load the catalogue', installedOf: '{n} of {m} installed', ticked: 'Ticked: {n}', install: 'Install', tickCategory: 'Tick the whole category', fromMaker: 'from {name}', haveOn: 'already on {n} of {m}', offeredOn: 'offered on {n} of {m} only', installed: 'installed',
+    programsNote: 'Nothing is removed. Some programs start a service when installed.', nothingToInstall: 'There is nothing to install: everything ticked is there already or is not offered.',
+    toInstall: 'Packages that will change: {n}', alreadyThere: 'Already installed: {list}', notOffered: 'Not offered on this server: {list}',
+    connectsRepo: 'First connects the official {name} repository with its signing key, used for its own packages only:', snapNote: '{name}: the maker\'s official snap, installed with full access to the system (classic).',
+    restartHint: 'Services that need a restart are under Services.', planChanged: 'The plan changed after the preview: nothing was installed. Review the new plan.',
     stale: 'The list of updates changed after the preview: nothing was installed. Review the new list.', binaries: 'The tw program for servers', binariesHint: 'Another folder can be chosen only at start: twc --bin-dir DIR.', missing: 'not found',
   },
 };
@@ -160,12 +171,12 @@ const ui = {
   data: null, seen: '', selected: null, checked: new Set(), tab: 'overview', group: null,
   overview: {},   // server id -> {at, value}
   jobs: {},       // server id -> action -> job
-  fetched: new Set(), waiting: new Map(), forms: {}, bulk: null, stopped: false, hostAsked: new Set(),
+  fetched: new Set(), waiting: new Map(), forms: {}, bulk: null, bulkPrograms: new Set(), catalogue: false, stopped: false, hostAsked: new Set(),
 };
 const servers = () => ui.data?.servers || [];
 const serverById = (id) => servers().find((s) => s.id === id);
 function form(id) {
-  return (ui.forms[id] ||= { seconds: 5, peer: '', chosen: new Set(), services: new Set(), profile: 'common', applied: null, measuredAfter: false, finished: false });
+  return (ui.forms[id] ||= { seconds: 5, peer: '', chosen: new Set(), services: new Set(), programs: new Set(), profile: 'common', applied: null, measuredAfter: false, finished: false });
 }
 
 async function api(path, body) {
@@ -397,10 +408,19 @@ function failure(id, action) {
     job.kind === 'hostkey' && job.fingerprints?.length ? h('button', { onclick: () => askHostKey(job) }, t('trust')) : null);
 }
 
+/** How far apt says it is. */
+function meter(job) {
+  if (!job.progress) return null;
+  const percent = Math.round(job.progress.share * 100);
+  return h('div', null,
+    h('div', { class: 'meter', role: 'progressbar', 'aria-valuenow': percent, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('i', { style: 'width:' + percent + '%' })),
+    h('div', { class: 'muted small' }, percent + '% · ' + job.progress.text));
+}
+
 function progress(id, action) {
   if (!isBusy(id, action)) return null;
   const job = jobOf(id, action);
-  return h('div', { class: 'stack' }, h('div', { class: 'row muted' }, spinner(), t(job.state)),
+  return h('div', { class: 'stack' }, h('div', { class: 'row muted' }, spinner(), t(job.state)), meter(job),
     job.tail ? h('div', { class: 'log' }, job.tail) : null);
 }
 
@@ -605,6 +625,114 @@ function updatesTab(s) {
   return out;
 }
 
+/** Preview on every server, show what each would get, ask for the word, install. */
+async function installPrograms(ids, names) {
+  if (!ids.length || !names.length) return;
+  toast(t('preparing'));
+  const previews = await Promise.all(ids.map((id) => start('preview-programs', [id], { names })));
+  const ready = ids.map((id, i) => ({ id, result: previews[i][0]?.state === 'done' ? previews[i][0].result : null })).filter((p) => p.result);
+  const work = ready.filter((p) => p.result.plan.length);
+  if (!work.length) {
+    if (ready.length) toast(t('nothingToInstall'));
+    return;
+  }
+  const line = (names) => (x) => x.name + '  ' + (x.old ? x.old + ' → ' + x.new : x.new + (names.includes(x.name) ? '' : ' (' + t('newDep') + ')'));
+  const lines = h('div', { class: 'stack' }, ready.map(({ id, result: r }) => h('div', { class: 'stack' },
+    h('h3', null, serverById(id)?.name + (r.plan.length ? ' — ' + t('toInstall', { n: r.plan.length }) : '')),
+    r.plan.length ? h('pre', null, r.plan.map(line(r.names)).join('\n')) : null,
+    r.repositories.map((v) => h('div', { class: 'banner' }, h('div', null, t('connectsRepo', { name: v.name }), h('div', { class: 'mono small' }, v.url)))),
+    r.snaps.map((name) => h('div', { class: 'banner' }, t('snapNote', { name }))),
+    r.installed.length ? h('div', { class: 'muted small' }, t('alreadyThere', { list: r.installed.join(', ') })) : null,
+    r.unavailable.length ? h('div', { class: 'muted small' }, t('notOffered', { list: r.unavailable.join(', ') })) : null)),
+  h('p', { class: 'muted small' }, t('programsNote')));
+  consent({ words: ['INSTALL'], lines, ids: work.map((p) => p.id), run: async (words) => {
+    ui.bulk = { action: 'install', ids: work.map((p) => p.id) };
+    // The server installs only if the packages and repositories are still the ones shown.
+    const done = await Promise.all(work.map((p) => start('install', [p.id], {
+      names: p.result.names, plan: p.result.plan, repositories: p.result.repositories.map((v) => v.pin),
+    }, words)));
+    const stale = work.filter((p, i) => done[i][0]?.kind === 'stale-plan').map((p) => p.id);
+    work.forEach((p, i) => {
+      if (done[i][0]?.state === 'done') p.result.names.forEach((n) => { form(p.id).programs.delete(n); ui.bulkPrograms.delete(n); });
+      start('programs', [p.id]); start('overview', [p.id]);
+    });
+    if (stale.length) { toast(t('planChanged')); installPrograms(stale, names); }
+  } });
+}
+
+/** The catalogue with tick boxes, grouped as `tw` sends it. */
+function catalogueList(prefix, entries, chosen) {
+  const categories = [...new Set(entries.map((e) => e.category))];
+  return categories.map((category) => {
+    const inside = entries.filter((e) => e.category === category);
+    const missing = inside.filter((e) => !e.installed);
+    return h('section', { class: 'card stack' },
+      h('div', { class: 'row' }, h('h3', null, I18N[lang]['c_' + category] || category), h('span', { class: 'spacer' }),
+        h('button', { class: 'small', disabled: !missing.length, onclick: () => { missing.forEach((e) => chosen.add(e.name)); render(); } }, t('tickCategory'))),
+      h('div', null, inside.map((e) => h('label', { class: 'program' + (e.installed ? ' done' : '') },
+        e.installed
+          ? h('span', { class: 'tick', title: t('installed'), 'aria-label': t('installed') }, '✓')
+          : h('input', { type: 'checkbox', id: prefix + e.name, checked: chosen.has(e.name), onchange: (ev) => { ev.target.checked ? chosen.add(e.name) : chosen.delete(e.name); render(); } }),
+        h('strong', null, e.name),
+        h('span', { class: 'muted small about' }, e.about),
+        h('span', { class: 'row' }, e.note ? badge(e.note) : null, e.source && !e.installed ? badge(t('fromMaker', { name: e.source }), 'warn') : null)))));
+  });
+}
+
+function catalogueBar(entries, chosen, busy, install) {
+  // Ticks for programs that are no longer offered or are installed by now do not count.
+  const names = entries.filter((e) => !e.installed && chosen.has(e.name)).map((e) => e.name);
+  return h('div', { class: 'card row sticky' },
+    h('span', null, t('installedOf', { n: entries.filter((e) => e.installed).length, m: entries.length })),
+    badge(t('ticked', { n: names.length }), names.length ? 'good' : ''),
+    h('span', { class: 'spacer' }),
+    h('button', { class: 'small', disabled: !chosen.size, onclick: () => { chosen.clear(); render(); } }, t('clear')),
+    h('button', { class: 'primary', disabled: !names.length || busy, onclick: () => install(names) }, t('install') + ` (${names.length})`));
+}
+
+function programsTab(s) {
+  const f = form(s.id);
+  const list = resultOf(s.id, 'programs');
+  const actions = ['programs', 'refresh', 'preview-programs', 'install'];
+  const out = [h('div', { class: 'row' },
+    actionButton(s.id, 'programs', t('loadCatalogue')),
+    h('button', { title: t('refreshNote'), disabled: isBusy(s.id, 'refresh'), onclick: async () => { await start('refresh', [s.id]); start('programs', [s.id]); } }, t('refreshIndexes'))),
+  actions.map((a) => failure(s.id, a)), actions.map((a) => progress(s.id, a))];
+  const done = resultOf(s.id, 'install');
+  if (done) out.push(card(t('results'), h('pre', null, done.text), h('p', { class: 'muted small' }, t('restartHint'))));
+  if (!list) return out;
+  const busy = isBusy(s.id, 'install') || isBusy(s.id, 'preview-programs');
+  out.push(catalogueBar(list, f.programs, busy, (names) => installPrograms([s.id], names)),
+    h('p', { class: 'muted small' }, t('programsNote')), catalogueList('prog-', list, f.programs));
+  return out;
+}
+
+/** One catalogue for several servers: what each offers and has. */
+function bulkCatalogue(ids) {
+  const loaded = ids.filter((id) => resultOf(id, 'programs'));
+  if (!loaded.length) return null;
+  const merged = new Map();
+  const categories = [];
+  for (const id of loaded) {
+    for (const e of resultOf(id, 'programs')) {
+      if (!categories.includes(e.category)) categories.push(e.category);
+      const m = merged.get(e.name) || { ...e, have: 0, offered: 0 };
+      m.offered += 1;
+      m.have += e.installed ? 1 : 0;
+      merged.set(e.name, m);
+    }
+  }
+  const entries = [...merged.values()].map((m) => ({
+    ...m,
+    installed: m.have === m.offered,
+    note: [m.have && m.have < m.offered ? t('haveOn', { n: m.have, m: m.offered }) : '', m.offered < loaded.length ? t('offeredOn', { n: m.offered, m: loaded.length }) : ''].filter(Boolean).join(', '),
+  })).sort((a, b) => categories.indexOf(a.category) - categories.indexOf(b.category));
+  const busy = loaded.some((id) => isBusy(id, 'install') || isBusy(id, 'preview-programs'));
+  return h('div', { class: 'stack' },
+    catalogueBar(entries, ui.bulkPrograms, busy, (names) => installPrograms(loaded, names)),
+    h('p', { class: 'muted small' }, t('programsNote')), catalogueList('bulk-prog-', entries, ui.bulkPrograms));
+}
+
 function securityTab(s) {
   const fixes = resultOf(s.id, 'fixes');
   const out = [h('div', { class: 'row' }, actionButton(s.id, 'fixes', t('load'))), failure(s.id, 'fixes'), failure(s.id, 'fix-apply'), failure(s.id, 'fix-confirm'), failure(s.id, 'fix-rollback'), progress(s.id, 'fixes'), progress(s.id, 'fix-apply')];
@@ -778,7 +906,7 @@ function reportTab(s) {
   return out;
 }
 
-const TABS = { overview: overviewTab, diagnose: diagnoseTab, updates: updatesTab, security: securityTab, tune: tuneTab, services: servicesTab, containers: containersTab, history: historyTab, report: reportTab };
+const TABS = { overview: overviewTab, diagnose: diagnoseTab, updates: updatesTab, programs: programsTab, security: securityTab, tune: tuneTab, services: servicesTab, containers: containersTab, history: historyTab, report: reportTab };
 
 function summaryBadges(s) {
   const x = s.summary;
@@ -815,7 +943,7 @@ function sidebar() {
 
 function bulkView() {
   const ids = servers().filter((s) => ui.checked.has(s.id)).map((s) => s.id);
-  const run = (action, params) => { ui.bulk = { action, ids }; start(action, ids, params); render(); };
+  const run = (action, params) => { ui.catalogue = action === 'programs'; ui.bulk = { action, ids }; start(action, ids, params); render(); };
   const upgradeAll = (mode) => { ui.bulk = { action: 'upgrade', ids }; upgrade(ids, () => ({ mode })); };
   const fixSelect = h('select', { id: 'bulk-fix', class: 'inline' }, h('option', { value: '' }, t('fixAll')), ['auto-updates-on', 'firewall-ufw', 'ssh-password-off', 'ssh-root-login-off'].map((x) => h('option', { value: x }, x)));
   fixSelect.addEventListener('change', async () => {
@@ -835,6 +963,7 @@ function bulkView() {
       h('button', { title: t('refreshNote'), onclick: () => run('refresh') }, t('refreshIndexes')),
       h('button', { onclick: () => upgradeAll('security') }, t('securityAll')),
       h('button', { onclick: () => upgradeAll('all') }, t('upgradeAll')),
+      h('button', { onclick: () => run('programs') }, t('t_programs') + '…'),
       fixSelect)];
   const bulk = ui.bulk;
   out.push(h('div', { class: 'grid wide' }, ids.map((id) => {
@@ -847,13 +976,15 @@ function bulkView() {
       job ? h('div', { class: 'row' }, ['queued', 'running'].includes(job.state) ? spinner() : null, badge(t(job.state), job.state === 'done' ? 'good' : job.state === 'failed' ? 'critical' : '')) : null,
       job ? bulkResult(job) : (s.message ? h('div', { class: 'muted small' }, s.message) : null));
   })));
+  if (ui.catalogue) out.push(bulkCatalogue(ids));
   return out;
 }
 
 function bulkResult(job) {
   if (job.state === 'failed') return h('div', { class: 'small' }, job.error);
-  if (job.state !== 'done') return job.tail ? h('div', { class: 'log' }, job.tail) : null;
+  if (job.state !== 'done') return h('div', { class: 'stack' }, meter(job), job.tail ? h('div', { class: 'log' }, job.tail) : null);
   const r = job.result;
+  if (job.action === 'programs') return h('p', { class: 'muted small' }, t('installedOf', { n: r.filter((e) => e.installed).length, m: r.length }));
   if (job.action === 'overview') return h('div', null, r.audit.filter((a) => a.severity === 'problem' || a.severity === 'warn').map((a) => finding(a.severity, a.text)));
   if (job.action === 'diagnose') return r.findings.length ? h('div', null, r.findings.map((x) => finding(x.level.toLowerCase(), x.text))) : h('p', { class: 'muted small' }, t('nothing'));
   if (job.action === 'updates') return h('pre', null, r.packages.length ? r.packages.map((p) => (p.security ? '! ' : '  ') + p.name + ' ' + p.new).join('\n') : t('upToDate'));

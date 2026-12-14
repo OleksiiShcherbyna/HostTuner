@@ -38,6 +38,8 @@ pub struct Step {
     pub timeout: Duration,
     /// Confirmations may not wait behind other work on the same server: a timer is running.
     pub urgent: bool,
+    /// `tw` reports how far apt is with `@progress` lines.
+    pub progress: bool,
 }
 
 fn text<'a>(params: &'a Value, key: &str) -> &'a str {
@@ -74,8 +76,31 @@ fn valid_version(version: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "+-.:~".contains(c))
 }
 
-/// The previewed updates as `[[name, old, new], ...]`. `old` is empty for a new dependency.
-fn previewed(params: &Value) -> Result<String, String> {
+/// Names from the catalogue; `tw` refuses anything that is not in it.
+fn programs(params: &Value) -> Result<Vec<String>, String> {
+    let names = strings(params, "names")?;
+    if names.is_empty() || names.len() > 200 || !names.iter().all(|n| valid_package(n)) {
+        return Err("Tick the programs to install".into());
+    }
+    Ok(names)
+}
+
+/// The repositories shown in the preview, as `tw` described them.
+fn repositories(params: &Value) -> Result<String, String> {
+    let pins = strings(params, "repositories")?;
+    if pins.len() > 50
+        || pins
+            .iter()
+            .any(|p| p.len() > 2000 || p.chars().any(char::is_control))
+    {
+        return Err("Unexpected repository list".into());
+    }
+    Ok(serde_json::json!(pins).to_string())
+}
+
+/// The previewed packages as `[[name, old, new], ...]`. `old` is empty for a new one.
+/// `unknown` allows the `(latest)` that stands for a version apt cannot know yet.
+fn previewed(params: &Value, unknown: bool) -> Result<String, String> {
     let list = params["plan"]
         .as_array()
         .filter(|list| !list.is_empty())
@@ -88,7 +113,8 @@ fn previewed(params: &Value) -> Result<String, String> {
             text(package, "new"),
         );
         let old = old.ok_or("Unexpected package list")?;
-        if !valid_package(name) || !valid_version(old) || new.is_empty() || !valid_version(new) {
+        let known = !new.is_empty() && valid_version(new);
+        if !valid_package(name) || !valid_version(old) || !(known || unknown && new == "(latest)") {
             return Err("Unexpected package list".into());
         }
         lines.push([name, old, new]);
@@ -137,6 +163,7 @@ fn id(params: &Value) -> Result<String, String> {
 pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
     match action {
         "upgrade" => vec!["UPGRADE"],
+        "install" => vec!["INSTALL"],
         "restart" => vec!["RESTART"],
         "fix-apply" if text(params, "fix") == "ssh-password-off" => vec!["APPLY", "KEY LOGIN OK"],
         "fix-apply" => vec!["APPLY"],
@@ -160,6 +187,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
     let mut minutes = 10;
     let mut urgent = false;
     let mut expect = None;
+    let mut progress = false;
     let list = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let selection = |args: &mut Vec<String>| -> Result<(), String> {
         match choice(params, "mode", &["all", "security", "selected"])? {
@@ -200,7 +228,8 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         "updates" => list(&["updates", "list", "--json"]),
         "refresh" => {
             output = Output::Text;
-            list(&["updates", "refresh"])
+            progress = true;
+            list(&["updates", "refresh", "--progress"])
         }
         "preview-upgrade" => {
             let mut args = list(&["updates", "preview", "--json"]);
@@ -210,10 +239,31 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         "upgrade" => {
             output = Output::Text;
             minutes = 120;
-            let mut args = list(&["updates", "apply", "--expect-stdin"]);
+            progress = true;
+            let mut args = list(&["updates", "apply", "--expect-stdin", "--progress"]);
             selection(&mut args)?;
             // Whatever the selection, only the list that was shown may be installed.
-            expect = Some(previewed(params)?);
+            expect = Some(previewed(params, false)?);
+            args
+        }
+        "programs" => list(&["programs", "list", "--json"]),
+        "preview-programs" => {
+            let mut args = list(&["programs", "preview", "--json"]);
+            args.extend(programs(params)?);
+            args
+        }
+        "install" => {
+            output = Output::Text;
+            progress = true;
+            minutes = 120;
+            let mut args = list(&["programs", "install", "--expect-stdin", "--progress"]);
+            args.extend(programs(params)?);
+            // Only the packages and repositories that were shown.
+            expect = Some(format!(
+                "{}\n{}",
+                previewed(params, true)?,
+                repositories(params)?
+            ));
             args
         }
         "services" => list(&["services", "list", "--json"]),
@@ -304,7 +354,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
     };
     // `tw apply` takes its words as arguments; the others ask on standard input.
     let words = match action {
-        "upgrade" | "restart" | "fix-apply" | "fix-confirm" | "measure" => words,
+        "upgrade" | "install" | "restart" | "fix-apply" | "fix-confirm" | "measure" => words,
         _ => Vec::new(),
     };
     Ok(Step {
@@ -314,6 +364,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         output,
         timeout: Duration::from_secs(minutes * 60),
         urgent,
+        progress,
     })
 }
 
@@ -332,6 +383,10 @@ mod tests {
             (
                 "upgrade",
                 json!({"mode":"all","plan":[{"name":"curl","old":"1","new":"2"}]}),
+            ),
+            (
+                "install",
+                json!({"names":["mc"],"repositories":[],"plan":[{"name":"mc","old":"","new":"4"}]}),
             ),
             ("restart", json!({"services":["nginx.service"]})),
             ("fix-apply", json!({"fix":"firewall-ufw"})),
@@ -356,6 +411,51 @@ mod tests {
         assert_eq!(step.words, ["APPLY", "KEY LOGIN OK"]);
         let reboot = json!({"profile":"web","pins":["a 1 -> 2"],"reboot":true});
         assert!(build("apply", &reboot, &consent(&["APPLY"])).is_err());
+    }
+
+    #[test]
+    fn programs_are_installed_only_as_previewed() {
+        let ok = consent(&["INSTALL"]);
+        let good = json!({
+            "names": ["terraform", "aws-cli"],
+            "plan": [{"name":"terraform","old":"","new":"(latest)"},{"name":"aws-cli","old":"","new":"(latest)"}],
+            "repositories": ["https://apt.releases.hashicorp.com {codename} main https://x/gpg"],
+        });
+        let step = build("install", &good, &ok).unwrap();
+        assert_eq!(
+            step.args,
+            [
+                "programs",
+                "install",
+                "--expect-stdin",
+                "--progress",
+                "terraform",
+                "aws-cli"
+            ]
+        );
+        assert_eq!(step.words, ["INSTALL"]);
+        assert!(step.progress);
+        let expect = step.expect.unwrap();
+        let lines: Vec<&str> = expect.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with(r#"[["terraform","","(latest)"]"#));
+        assert!(lines[1].starts_with(r#"["https://apt.releases"#));
+        for (key, bad) in [
+            ("names", json!([])),
+            ("names", json!(["--purge"])),
+            ("names", json!(["mc; reboot"])),
+            ("plan", json!([])),
+            ("plan", json!([{"name":"mc","old":"","new":"(evil)"}])),
+            ("repositories", json!(["a\nINSTALL"])),
+            ("repositories", json!(null)),
+        ] {
+            let mut params = good.clone();
+            params[key] = bad;
+            assert!(build("install", &params, &ok).is_err(), "{params}");
+        }
+        // An upgrade always knows the versions.
+        let latest = json!({"mode":"all","plan":[{"name":"mc","old":"","new":"(latest)"}]});
+        assert!(build("upgrade", &latest, &consent(&["UPGRADE"])).is_err());
     }
 
     #[test]
@@ -407,6 +507,7 @@ mod tests {
                 "updates",
                 "apply",
                 "--expect-stdin",
+                "--progress",
                 "--package",
                 "curl",
                 "--package",

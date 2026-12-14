@@ -19,6 +19,8 @@ const KEPT_JOBS: usize = 200;
 const LOG_LIMIT: usize = 200 * 1024;
 /// What `tw updates apply --expect-stdin` says when the list is no longer the previewed one.
 const STALE: &str = "changed since the preview";
+/// How `tw ... --progress` marks the lines that say how far apt is.
+const PROGRESS: &str = "@progress ";
 
 /// A panic in one job must not stop the whole program.
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -195,6 +197,8 @@ pub struct Job {
     /// `queued`, `running`, `done` or `failed`.
     pub state: &'static str,
     pub log: String,
+    /// `{share, text}` from apt while it installs.
+    pub progress: Value,
     pub result: Value,
     pub error: String,
     pub kind: &'static str,
@@ -413,6 +417,7 @@ impl App {
                 json!({
                     "id": j.id, "server": j.server, "action": j.action, "state": j.state,
                     "error": j.error, "kind": j.kind, "fingerprints": j.fingerprints,
+                    "progress": j.progress,
                     "tail": tail.into_iter().rev().collect::<Vec<_>>().join("\n"),
                 })
             })
@@ -504,6 +509,7 @@ impl App {
                     endpoint,
                     state: "queued",
                     log: String::new(),
+                    progress: Value::Null,
                     result: Value::Null,
                     error: String::new(),
                     kind: "",
@@ -728,6 +734,8 @@ impl App {
             input.push(b'\n');
         }
         let text_output = step.output == Output::Text;
+        // An unfinished line of standard output, when it may carry progress.
+        let mut partial = Vec::new();
         let out = ssh::run(
             &target,
             &remote,
@@ -735,12 +743,28 @@ impl App {
             step.timeout,
             &mut |is_error, data| {
                 if is_error || text_output {
-                    let data = String::from_utf8_lossy(data);
-                    self.update_job(job.id, |j| append(&mut j.log, &data));
+                    let (text, share) = if step.progress && !is_error {
+                        partial.extend_from_slice(data);
+                        take_progress(&mut partial)
+                    } else {
+                        (String::from_utf8_lossy(data).into_owned(), None)
+                    };
+                    self.update_job(job.id, |j| {
+                        append(&mut j.log, &text);
+                        if let Some(share) = share {
+                            j.progress = share;
+                        }
+                    });
                 }
             },
         )?;
-        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let mut stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        if step.progress {
+            stdout = stdout
+                .split_inclusive('\n')
+                .filter(|line| !line.starts_with(PROGRESS))
+                .collect();
+        }
         match out.code {
             Some(0) => {}
             Some(255) => {
@@ -781,6 +805,33 @@ fn summarize(overview: &Value) -> Value {
         "reboot": overview["reboot_required"],
         "services": overview["services"].as_array().map(Vec::len),
     })
+}
+
+/// Takes the finished lines out of `partial`: the text to show, and the latest progress.
+fn take_progress(partial: &mut Vec<u8>) -> (String, Option<Value>) {
+    let end = partial
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .map_or(0, |i| i + 1);
+    let done: Vec<u8> = partial.drain(..end).collect();
+    let mut text = String::new();
+    let mut progress = None;
+    for line in String::from_utf8_lossy(&done).split_inclusive('\n') {
+        let Some(rest) = line.strip_prefix(PROGRESS) else {
+            text.push_str(line);
+            continue;
+        };
+        let (share, what) = rest
+            .trim_end()
+            .split_once(' ')
+            .unwrap_or((rest.trim_end(), ""));
+        if let Ok(share) = share.parse::<f64>()
+            && (0.0..=1.0).contains(&share)
+        {
+            progress = Some(json!({"share": share, "text": what}));
+        }
+    }
+    (text, progress)
 }
 
 fn append(log: &mut String, data: &str) {
@@ -1205,6 +1256,21 @@ mod tests {
         for dir in default_dirs(Path::new("/opt/twc/bin")) {
             assert!(dir.starts_with("/opt/twc/bin"), "{dir:?}");
         }
+    }
+
+    #[test]
+    fn progress_lines_become_a_bar_and_leave_the_log() {
+        let mut partial = b"Log: /x\n@progress 0.250 Unpacking mc\n@progr".to_vec();
+        let (text, progress) = take_progress(&mut partial);
+        assert_eq!(text, "Log: /x\n");
+        assert_eq!(
+            progress,
+            Some(json!({"share": 0.25, "text": "Unpacking mc"}))
+        );
+        partial.extend_from_slice(b"ess 7 too much\nDone\n");
+        let (text, progress) = take_progress(&mut partial);
+        assert_eq!((text.as_str(), progress), ("Done\n", None));
+        assert!(partial.is_empty());
     }
 
     #[test]
