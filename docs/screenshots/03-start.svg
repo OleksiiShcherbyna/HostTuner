@@ -14,8 +14,9 @@
 <text x="984" y="45" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="48" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">━━━━━━━━━━━</text>
-<text x="156" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#ffffff" style="white-space:pre">━</text>
-<text x="165" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━━━━━━━━</text>
+<text x="156" y="64" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━</text>
+<text x="174" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#ffffff" style="white-space:pre">━</text>
+<text x="183" y="64" textLength="72" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━━━━━━</text>
 <text x="264" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">───────────</text>
 <text x="372" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">───────────</text>
 <text x="480" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
@@ -211,15 +212,17 @@
 <text x="444" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> U </text>
 <text x="471" y="653" textLength="72" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> updates</text>
 <rect x="552" y="639" width="27" height="19" fill="#a78bfa"/>
-<text x="552" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> H </text>
-<text x="579" y="653" textLength="72" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> history</text>
-<rect x="660" y="639" width="27" height="19" fill="#a78bfa"/>
-<text x="660" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> D </text>
-<text x="687" y="653" textLength="81" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> diagnose</text>
+<text x="552" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> P </text>
+<text x="579" y="653" textLength="81" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> programs</text>
+<rect x="669" y="639" width="27" height="19" fill="#a78bfa"/>
+<text x="669" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> H </text>
+<text x="696" y="653" textLength="72" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> history</text>
 <rect x="777" y="639" width="27" height="19" fill="#a78bfa"/>
-<text x="777" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> S </text>
-<text x="804" y="653" textLength="81" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> services</text>
+<text x="777" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> D </text>
+<text x="804" y="653" textLength="81" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> diagnose</text>
 <rect x="894" y="639" width="27" height="19" fill="#a78bfa"/>
-<text x="894" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> w </text>
-<text x="921" y="653" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> report</text>
+<text x="894" y="653" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> ? </text>
+<text x="921" y="653" textLength="45" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre"> help</text>
+<rect x="975" y="639" width="18" height="19" fill="#a78bfa"/>
+<text x="975" y="653" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre"> q</text>
 </g></svg>

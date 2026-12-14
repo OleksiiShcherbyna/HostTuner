@@ -77,5 +77,5 @@
 <text x="12" y="596" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │                                          ││                                                              │ </text>
 <text x="12" y="615" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │                                          ││                                                              │ </text>
 <text x="12" y="634" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> ╰──────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯ </text>
-<text x="12" y="653" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">  ↑/↓  choose  Enter  plan  Tab  window  f  fix  U  updates  H  history  D  diagnose  S  services  w  report  </text>
+<text x="12" y="653" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">  ↑/↓  choose  Enter  plan  Tab  window  f  fix  U  updates  P  programs  H  history  D  diagnose  ?  help  q </text>
 </g></svg>

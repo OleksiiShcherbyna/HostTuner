@@ -6,35 +6,40 @@
 <text x="12" y="64" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │  ━━━━━━━━━━━ ━━━━━━━━━━━ ━━━━━━━━━━━ ━━━━━━━━━━━ ────────── ────────── ────────── ────────── ──────────  │ </text>
 <text x="12" y="83" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │  Check       Task        Before      Plan        Consent    Apply      Access     After      Decide      │ </text>
 <text x="12" y="102" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯ </text>
-<text x="12" y="121" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> ╭ BEFORE / AFTER ─────────────────────────────────────────────╮╭ ANALYSIS ─────────────────────────────────╮ </text>
+<text x="12" y="121" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> ╭ BEFORE / AFTER ───</text>
+<text x="201" y="121" textLength="279" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">╭──────────────────────────────</text>
+<text x="480" y="121" textLength="54" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre"> KEYS </text>
+<text x="534" y="121" textLength="279" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">──────────────────────────────╮</text>
+<text x="813" y="121" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">───────────────────╮ </text>
 <text x="12" y="140" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │                   </text>
-<text x="201" y="140" textLength="279" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">╭──────────────────────────────</text>
-<text x="480" y="140" textLength="54" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre"> KEYS </text>
-<text x="534" y="140" textLength="279" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">──────────────────────────────╮</text>
-<text x="813" y="140" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">                   │ </text>
+<text x="201" y="140" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="804" y="140" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="831" y="140" textLength="171" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">                 │ </text>
 <text x="12" y="159" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │  BASELINE  (bar = </text>
 <text x="201" y="159" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
+<text x="237" y="159" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">↑ / ↓      </text>
+<text x="336" y="159" textLength="468" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">choose or scroll                                    </text>
 <text x="804" y="159" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="831" y="159" textLength="171" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">YSIS             │ </text>
 <text x="12" y="178" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │                   </text>
 <text x="201" y="178" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
-<text x="237" y="178" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">↑ / ↓      </text>
-<text x="336" y="178" textLength="468" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">choose or scroll                                    </text>
+<text x="237" y="178" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">Tab        </text>
+<text x="336" y="178" textLength="468" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">next window (also ← / →)                            </text>
 <text x="804" y="178" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="831" y="178" textLength="171" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">                 │ </text>
 <text x="12" y="197" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │  ▍ CPU (operations</text>
 <text x="201" y="197" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
-<text x="237" y="197" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">Tab        </text>
-<text x="336" y="197" textLength="468" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">next window (also ← / →)                            </text>
+<text x="237" y="197" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">U          </text>
+<text x="336" y="197" textLength="468" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">package updates                                     </text>
 <text x="804" y="197" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="831" y="197" textLength="171" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">s, five runs     │ </text>
 <text x="12" y="216" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │    before ━━━━━━━━</text>
 <text x="201" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
-<text x="237" y="216" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">U          </text>
-<text x="336" y="216" textLength="468" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">package updates                                     </text>
+<text x="237" y="216" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">P          </text>
+<text x="336" y="216" textLength="468" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">install programs                                    </text>
 <text x="804" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="831" y="216" textLength="171" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">median and the   │ </text>
-<text x="12" y="235" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │      runs ●┄┄●┄●┄┄</text>
+<text x="12" y="235" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │      runs ●┄●┄●●┄┄</text>
 <text x="201" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="237" y="235" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">H / D / S  </text>
 <text x="336" y="235" textLength="468" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">history, diagnosis, services                        </text>
