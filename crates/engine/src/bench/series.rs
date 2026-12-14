@@ -253,14 +253,18 @@ pub(super) fn collect(options: &Options) -> Vec<ToolSample> {
                     "--loops=1000",
                     "--mlockall",
                 ],
-                8,
+                RUN_LIMIT_SECS,
             )?;
             cyclic(&text)
         },
     );
     if let Some(peer) = &options.iperf_peer {
         add("iperf3", "iperf3", peer, "Mbit/s", true, &|p| {
-            iperf(&execute(p, &["-c", peer, "-t", "5", "-P", "1", "-J"], 20)?)
+            iperf(&execute(
+                p,
+                &["-c", peer, "-t", "5", "-P", "1", "-J"],
+                RUN_LIMIT_SECS,
+            )?)
         });
     }
     if options.fio_scratch {
@@ -435,7 +439,7 @@ fn fio_write(path: &Path, dir: &Path) -> Result<Reading> {
             name,
             "--size=16m",
         ],
-        8,
+        RUN_LIMIT_SECS,
     )?;
     let data: serde_json::Value = serde_json::from_str(&text)?;
     ensure!(
@@ -449,6 +453,10 @@ fn fio_write(path: &Path, dir: &Path) -> Result<Reading> {
         number(write, "/clat_ns/percentile/99.000000")? / 1000.,
     ))
 }
+
+/// A probe itself takes 1 to 5 s. The limit only stops a hung tool, so it leaves a slow or
+/// busy host enough room to start and finish.
+const RUN_LIMIT_SECS: u64 = 30;
 
 fn execute(path: &Path, args: &[&str], seconds: u64) -> Result<String> {
     let (status, output) = run_bounded(path, args, seconds)?;
@@ -502,7 +510,7 @@ fn sysbench(path: &Path, memory: bool) -> Result<Reading> {
             arg,
             "run",
         ],
-        8,
+        RUN_LIMIT_SECS,
     )?;
     let value = if memory {
         text.lines()
@@ -597,7 +605,7 @@ fn fio(path: &Path) -> Result<Reading> {
             name,
             "--size=16m",
         ],
-        8,
+        RUN_LIMIT_SECS,
     )?;
     let data: serde_json::Value = serde_json::from_str(&text)?;
     ensure!(
@@ -634,7 +642,7 @@ fn pgbench(path: &Path, db: &str) -> Result<Reading> {
             &log,
             db,
         ],
-        8,
+        RUN_LIMIT_SECS,
     )?;
     let mut bins = Vec::new();
     for file in fs::read_dir(dir.path())? {
@@ -676,7 +684,7 @@ end
             lua.path().to_str().context("invalid path")?,
             url,
         ],
-        8,
+        RUN_LIMIT_SECS,
     )?;
     ensure!(
         !text.contains("Socket errors")
