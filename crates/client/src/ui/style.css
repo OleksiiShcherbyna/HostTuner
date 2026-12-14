@@ -143,6 +143,9 @@ pre, .log { background: #0a0d13; border: 1px solid var(--line-soft); border-radi
 .program .tick { color: var(--good); font-weight: 800; text-align: center; }
 .sticky { position: sticky; top: 66px; z-index: 4; }
 @media (max-width: 700px) { .program { grid-template-columns: 18px minmax(0, 1fr); } .program > :nth-child(n+3) { grid-column: 2; } .sticky { position: static; } }
+.stack.tight { gap: 6px; }
+.meter.waiting i { width: 30%; animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 .banner { white-space: pre-line; overflow-wrap: anywhere; }
 @media (max-width: 560px) { header { flex-wrap: wrap; padding: 10px 14px; gap: 8px; } header .subtitle { display: none; } .columns { padding: 14px; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

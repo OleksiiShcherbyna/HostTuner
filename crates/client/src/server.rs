@@ -294,6 +294,10 @@ fn api(app: &Arc<App>, path: &str, body: &Value) -> Result<Value, String> {
         }
         "/api/overview" => json!({ "overview": app.overview(id()?) }),
         "/api/start" => json!({ "jobs": app.start(body)? }),
+        "/api/cancel" => {
+            app.cancel(id()?)?;
+            json!({})
+        }
         "/api/job" => json!(app.job(id()?).ok_or("no such job")?),
         "/api/trust" => {
             let fingerprints: Vec<String> =

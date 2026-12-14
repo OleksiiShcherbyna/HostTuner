@@ -158,7 +158,7 @@ pub fn parse_resolved(text: &str) -> Resolved {
     out
 }
 
-fn expand_home(path: &str) -> PathBuf {
+pub fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
         Some(rest) => home().join(rest),
         None => PathBuf::from(path),
@@ -521,6 +521,7 @@ head -c {size} > "$dir/tw"
 chmod 700 "$dir/tw"
 # The strict mask was for the copy. apt, packages and tw itself need the usual one.
 umask 022
+echo "@step run" >&2
 "$dir/tw" {args}
 "#
     )

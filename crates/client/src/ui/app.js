@@ -57,6 +57,8 @@ const I18N = {
     connectsRepo: 'Сначала подключается официальный репозиторий {name} со своим ключом, только для своих пакетов:', snapNote: '{name}: официальный snap производителя, устанавливается с полным доступом к системе (classic).',
     restartHint: 'Службы, ждущие перезапуска, — на вкладке «Службы».', planChanged: 'План изменился после просмотра: ничего не установлено. Проверьте новый план.',
     'c_Files and editors': 'Файлы и редакторы', 'c_Clouds and infrastructure': 'Облака и инфраструктура', c_Monitoring: 'Мониторинг', c_Network: 'Сеть', c_Containers: 'Контейнеры', c_Development: 'Разработка', 'c_Security and maintenance': 'Безопасность и обслуживание', 'c_Web and data': 'Веб и данные', 'c_Your repositories': 'Ваши репозитории',
+    step_connect: 'подключение', step_upload: 'отправка tw на сервер', step_run: 'выполняется на сервере', step_system: 'читаем систему', step_security: 'проверяем безопасность', step_updates: 'считаем обновления', step_services: 'службы и история', cancelJob: 'Отменить', sec: '{n} с', partialNote: 'Проверка ещё идёт: показано то, что уже готово.',
+    'err_key-public': 'Укажите приватный ключ, без .pub.', 'err_key-missing': 'Файл ключа не найден. Укажите путь к приватному ключу, без .pub.', 'err_key-unreadable': 'Файл ключа не читается.', err_cancelled: 'Отменено до запуска.',
     stale: 'Список обновлений изменился после просмотра: ничего не установлено. Проверьте новый список.', binaries: 'Программа tw для серверов', binariesHint: 'Другую папку можно задать только при запуске: twc --bin-dir ПАПКА.', missing: 'не найдена',
   },
   en: {
@@ -105,6 +107,8 @@ const I18N = {
     toInstall: 'Packages that will change: {n}', alreadyThere: 'Already installed: {list}', notOffered: 'Not offered on this server: {list}',
     connectsRepo: 'First connects the official {name} repository with its signing key, used for its own packages only:', snapNote: '{name}: the maker\'s official snap, installed with full access to the system (classic).',
     restartHint: 'Services that need a restart are under Services.', planChanged: 'The plan changed after the preview: nothing was installed. Review the new plan.',
+    step_connect: 'connecting', step_upload: 'sending tw to the server', step_run: 'running on the server', step_system: 'reading the system', step_security: 'checking security', step_updates: 'counting updates', step_services: 'services and history', cancelJob: 'Cancel', sec: '{n} s', partialNote: 'The check is still running: this is what is ready.',
+    'err_key-public': 'Give the private key, without .pub.', 'err_key-missing': 'The key file was not found. Give the path of the private key, without .pub.', 'err_key-unreadable': 'The key file cannot be read.', err_cancelled: 'Cancelled before it started.',
     stale: 'The list of updates changed after the preview: nothing was installed. Review the new list.', binaries: 'The tw program for servers', binariesHint: 'Another folder can be chosen only at start: twc --bin-dir DIR.', missing: 'not found',
   },
 };
@@ -115,6 +119,12 @@ function t(key, values) {
   let text = I18N[lang][key] ?? I18N.en[key] ?? key;
   for (const [name, value] of Object.entries(values || {})) text = text.replace('{' + name + '}', value);
   return text;
+}
+
+/** Errors that start with a known code are shown in the page's language. */
+function errorText(message) {
+  const code = String(message).split(':')[0];
+  return I18N[lang]['err_' + code] || message;
 }
 
 // ---------------------------------------------------------------- DOM
@@ -171,7 +181,7 @@ const ui = {
   data: null, seen: '', selected: null, checked: new Set(), tab: 'overview', group: null,
   overview: {},   // server id -> {at, value}
   jobs: {},       // server id -> action -> job
-  fetched: new Set(), waiting: new Map(), forms: {}, bulk: null, bulkPrograms: new Set(), catalogue: false, stopped: false, hostAsked: new Set(),
+  fetched: new Set(), waiting: new Map(), starting: new Set(), forms: {}, bulk: null, bulkPrograms: new Set(), catalogue: false, stopped: false, hostAsked: new Set(),
 };
 const servers = () => ui.data?.servers || [];
 const serverById = (id) => servers().find((s) => s.id === id);
@@ -184,18 +194,24 @@ async function api(path, body) {
     method: 'POST', headers: { 'X-TWC-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
   });
   const value = await response.json();
-  if (!response.ok) throw new Error(value.error || response.status);
+  if (!response.ok) throw new Error(errorText(value.error || response.status));
   return value;
 }
 
 /** Starts an action; resolves with the finished jobs. */
 async function start(action, ids, params, consent) {
+  // The buttons are disabled from the click on, not only once the server has answered.
+  const marks = ids.map((id) => id + ':' + action);
+  marks.forEach((m) => ui.starting.add(m));
+  render();
   let jobs;
   try {
     ({ jobs } = await api('/api/start', { action, servers: ids, params: params || {}, consent: consent || [] }));
   } catch (error) {
     toast(error.message, 'error');
     return [];
+  } finally {
+    marks.forEach((m) => ui.starting.delete(m));
   }
   const finished = jobs.map((id, i) => {
     const byAction = (ui.jobs[ids[i]] ||= {});
@@ -206,8 +222,8 @@ async function start(action, ids, params, consent) {
       if (job?.state === 'failed' && job.kind !== 'hostkey-changed') toast(serverById(ids[i])?.name + ': ' + job.error, 'error');
       return Promise.resolve(job);
     }
-    byAction[action] = { id, server: ids[i], action, state: 'queued' };
-    return new Promise((resolve) => ui.waiting.set(id, resolve));
+    if (byAction[action]?.id !== id) byAction[action] = { id, server: ids[i], action, state: 'queued' };
+    return new Promise((resolve) => ui.waiting.set(id, [...(ui.waiting.get(id) || []), resolve]));
   });
   poll();
   return Promise.all(finished);
@@ -227,6 +243,7 @@ async function poll() {
       if (summary.state === 'done' || summary.state === 'failed') {
         if (!ui.fetched.has(summary.id)) {
           const job = await api('/api/job', { id: summary.id });
+          job.error = errorText(job.error);
           ui.fetched.add(summary.id);
           byAction[summary.action] = job;
           finishedJob(job);
@@ -249,15 +266,15 @@ async function poll() {
 }
 
 function finishedJob(job) {
-  const resolve = ui.waiting.get(job.id);
+  const resolvers = ui.waiting.get(job.id);
   const server = serverById(job.server);
   const name = server ? server.name : '';
-  if (job.state === 'failed') {
+  if (job.state === 'failed' && job.kind !== 'cancelled') {
     if (job.kind === 'hostkey' && job.fingerprints.length) askHostKey(job);
     else if (job.kind === 'hostkey-changed') toast(name + ': ' + t('hostChanged'), 'error');
-    else if (resolve) toast(name + ': ' + job.error, 'error');
+    else if (resolvers) toast(name + ': ' + job.error, 'error');
   }
-  if (resolve) { ui.waiting.delete(job.id); resolve(job); }
+  if (resolvers) { ui.waiting.delete(job.id); resolvers.forEach((resolve) => resolve(job)); }
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -393,7 +410,7 @@ function settingsDialog() {
 
 const jobOf = (id, action) => ui.jobs[id]?.[action];
 const resultOf = (id, action) => { const j = jobOf(id, action); return j?.state === 'done' ? j.result : null; };
-const isBusy = (id, action) => ['queued', 'running'].includes(jobOf(id, action)?.state);
+const isBusy = (id, action) => ui.starting.has(id + ':' + action) || ['queued', 'running'].includes(jobOf(id, action)?.state);
 const anyBusy = (id) => Object.keys(ui.jobs[id] || {}).some((a) => isBusy(id, a));
 
 function actionButton(id, action, label, params, extra) {
@@ -417,11 +434,24 @@ function meter(job) {
     h('div', { class: 'muted small' }, percent + '% · ' + job.progress.text));
 }
 
+/** What a waiting or running job is doing, for how long, and a way out while it waits. */
+function jobStatus(job) {
+  const running = job.state === 'running';
+  return h('div', { class: 'stack tight' },
+    h('div', { class: 'row muted', role: 'status' }, spinner(),
+      h('span', null, running && job.step ? t('step_' + job.step) : t(job.state)),
+      h('span', { class: 'elapsed small', 'data-since': (running ? job.began : job.started) || '' }),
+      job.state === 'queued' && job.id ? h('button', { class: 'small', onclick: async () => {
+        try { await api('/api/cancel', { id: job.id }); } catch (error) { toast(error.message, 'error'); }
+        poll();
+      } }, t('cancelJob')) : null),
+    meter(job) || (running ? h('div', { class: 'meter waiting' }, h('i')) : null));
+}
+
 function progress(id, action) {
-  if (!isBusy(id, action)) return null;
   const job = jobOf(id, action);
-  return h('div', { class: 'stack' }, h('div', { class: 'row muted' }, spinner(), t(job.state)), meter(job),
-    job.tail ? h('div', { class: 'log' }, job.tail) : null);
+  if (!['queued', 'running'].includes(job?.state)) return null;
+  return h('div', { class: 'stack' }, jobStatus(job), job.tail ? h('div', { class: 'log' }, job.tail) : null);
 }
 
 /** Preview first, then ask for the word, then upgrade. `choose` gives the parameters per server. */
@@ -535,25 +565,31 @@ const realDisks = (list) => list.filter((d) => !/^(loop|ram|zram|sr)\d/.test(d))
 const stamp = (seconds) => (seconds ? new Date(seconds * 1000).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-GB') : '—');
 
 function overviewTab(s) {
-  const o = ui.overview[s.id]?.value;
+  const job = jobOf(s.id, 'overview');
+  // Until there is a full result, show the parts that have arrived.
+  const early = isBusy(s.id, 'overview') && job?.partial?.scan ? { audit: [], history: [], ...job.partial, partial: true } : null;
+  const o = ui.overview[s.id]?.value || early;
   const head = h('div', { class: 'row' }, actionButton(s.id, 'overview', t('check')), h('span', { class: 'muted small' }, o ? stamp(s.checked) : t('checkHint')));
   if (!o) return [head, failure(s.id, 'overview'), progress(s.id, 'overview') || h('div', { class: 'card empty' }, t('notChecked'))];
   const scan = o.scan || {};
   const count = (level) => o.audit.filter((a) => a.severity === level).length;
   const updates = o.updates || [];
-  const security = updates.filter((u) => u.security).length;
+  const security = o.security_count ?? updates.filter((u) => u.security).length;
+  const waiting = o.updates ? updates.length : o.update_count;
+  const unknown = o.partial ? '…' : '?';
   const order = { problem: 0, warn: 1, info: 2, ok: 3 };
   const rows = [
     ['system', scan.os], ['kernel', `${scan.kernel || '?'} (${scan.architecture})`], ['cpu', `${scan.cpu_count || '?'} × ${scan.cpu_model || '?'}`],
     ['memory', gib(scan.memory_total_kib)], ['virt', scan.virtualization || t('no')], ['disks', realDisks(scan.disks || [])],
     ['network', (scan.interfaces || []).join(', ')], ['firewall', scan.firewall || '?'], ['ports', (scan.listening_ports || []).join(', ')],
   ];
-  return [head, failure(s.id, 'overview'), progress(s.id, 'overview'),
+  const audited = o.audit.length > 0 || !o.partial;
+  return [head, failure(s.id, 'overview'), progress(s.id, 'overview'), o.partial ? h('p', { class: 'muted small' }, t('partialNote')) : null,
     h('div', { class: 'grid' },
-      tile(count('problem'), t('problems')), tile(count('warn'), t('warnings')),
-      tile(o.updates ? updates.length : '?', t('updates') + ' · ' + security + ' ' + t('securityUpdates')),
-      tile(o.reboot_required ? t('yes') : t('no'), t('reboot')),
-      tile(o.services ? o.services.length : '?', t('toRestart'))),
+      tile(audited ? count('problem') : unknown, t('problems')), tile(audited ? count('warn') : unknown, t('warnings')),
+      tile(waiting ?? unknown, t('updates') + ' · ' + (waiting === undefined || waiting === null ? unknown : security) + ' ' + t('securityUpdates')),
+      tile(o.reboot_required === undefined ? unknown : o.reboot_required ? t('yes') : t('no'), t('reboot')),
+      tile(o.services ? o.services.length : unknown, t('toRestart'))),
     h('div', { class: 'grid wide' },
       card(t('audit'), h('div', null, [...o.audit].sort((a, b) => order[a.severity] - order[b.severity]).map((a) =>
         finding(a.severity, a.text, a.area, a.fix ? h('button', { class: 'small', onclick: () => { ui.tab = 'security'; start('fixes', [s.id]); render(); } }, t('fix')) : null))),
@@ -945,6 +981,7 @@ function bulkView() {
   const ids = servers().filter((s) => ui.checked.has(s.id)).map((s) => s.id);
   const run = (action, params) => { ui.catalogue = action === 'programs'; ui.bulk = { action, ids }; start(action, ids, params); render(); };
   const upgradeAll = (mode) => { ui.bulk = { action: 'upgrade', ids }; upgrade(ids, () => ({ mode })); };
+  const working = (action) => ids.some((id) => isBusy(id, action));
   const fixSelect = h('select', { id: 'bulk-fix', class: 'inline' }, h('option', { value: '' }, t('fixAll')), ['auto-updates-on', 'firewall-ufw', 'ssh-password-off', 'ssh-root-login-off'].map((x) => h('option', { value: x }, x)));
   fixSelect.addEventListener('change', async () => {
     const fix = fixSelect.value;
@@ -957,13 +994,13 @@ function bulkView() {
   });
   const out = [h('h2', null, t('selected', { n: ids.length })),
     h('div', { class: 'card row' },
-      h('button', { class: 'primary', onclick: () => run('overview') }, t('checkAll')),
-      h('button', { onclick: () => run('diagnose', { seconds: 5 }) }, t('diagnoseAll')),
-      h('button', { onclick: () => run('updates') }, t('listUpdates')),
-      h('button', { title: t('refreshNote'), onclick: () => run('refresh') }, t('refreshIndexes')),
-      h('button', { onclick: () => upgradeAll('security') }, t('securityAll')),
-      h('button', { onclick: () => upgradeAll('all') }, t('upgradeAll')),
-      h('button', { onclick: () => run('programs') }, t('t_programs') + '…'),
+      h('button', { class: 'primary', disabled: working('overview'), onclick: () => run('overview') }, t('checkAll')),
+      h('button', { disabled: working('diagnose'), onclick: () => run('diagnose', { seconds: 5 }) }, t('diagnoseAll')),
+      h('button', { disabled: working('updates'), onclick: () => run('updates') }, t('listUpdates')),
+      h('button', { title: t('refreshNote'), disabled: working('refresh'), onclick: () => run('refresh') }, t('refreshIndexes')),
+      h('button', { disabled: working('preview-upgrade') || working('upgrade'), onclick: () => upgradeAll('security') }, t('securityAll')),
+      h('button', { disabled: working('preview-upgrade') || working('upgrade'), onclick: () => upgradeAll('all') }, t('upgradeAll')),
+      h('button', { disabled: working('programs'), onclick: () => run('programs') }, t('t_programs') + '…'),
       fixSelect)];
   const bulk = ui.bulk;
   out.push(h('div', { class: 'grid wide' }, ids.map((id) => {
@@ -973,8 +1010,8 @@ function bulkView() {
       h('div', { class: 'row' }, h('span', { class: 'dot ' + (anyBusy(id) ? 'busy' : s.state) }), h('strong', null, s.name), h('span', { class: 'spacer' }),
         h('button', { class: 'small', onclick: () => { ui.selected = id; ui.checked.clear(); render(); } }, t('open'))),
       summaryBadges(s),
-      job ? h('div', { class: 'row' }, ['queued', 'running'].includes(job.state) ? spinner() : null, badge(t(job.state), job.state === 'done' ? 'good' : job.state === 'failed' ? 'critical' : '')) : null,
-      job ? bulkResult(job) : (s.message ? h('div', { class: 'muted small' }, s.message) : null));
+      job && ['queued', 'running'].includes(job.state) ? jobStatus(job) : job ? h('div', { class: 'row' }, badge(t(job.state), job.state === 'done' ? 'good' : job.state === 'failed' ? 'critical' : '')) : null,
+      job ? bulkResult(job) : (s.message ? h('div', { class: 'muted small' }, errorText(s.message)) : null));
   })));
   if (ui.catalogue) out.push(bulkCatalogue(ids));
   return out;
@@ -982,7 +1019,7 @@ function bulkView() {
 
 function bulkResult(job) {
   if (job.state === 'failed') return h('div', { class: 'small' }, job.error);
-  if (job.state !== 'done') return h('div', { class: 'stack' }, meter(job), job.tail ? h('div', { class: 'log' }, job.tail) : null);
+  if (job.state !== 'done') return job.tail ? h('div', { class: 'log' }, job.tail) : null;
   const r = job.result;
   if (job.action === 'programs') return h('p', { class: 'muted small' }, t('installedOf', { n: r.filter((e) => e.installed).length, m: r.length }));
   if (job.action === 'overview') return h('div', null, r.audit.filter((a) => a.severity === 'problem' || a.severity === 'warn').map((a) => finding(a.severity, a.text)));
@@ -1008,7 +1045,7 @@ function mainView() {
         h('button', { class: 'danger', onclick: async () => { close(); await api('/api/remove', { id: s.id }); ui.selected = null; ui.checked.delete(s.id); poll(); } }, t('remove')),
       ]) }, t('remove'))),
     // The failed action below says the same, so it is not repeated.
-    (s.state === 'error' || s.state === 'hostkey') && !(ui.tab === 'overview' && jobOf(s.id, 'overview')?.state === 'failed') ? h('div', { class: 'banner error' }, s.message) : null,
+    (s.state === 'error' || s.state === 'hostkey') && !(ui.tab === 'overview' && jobOf(s.id, 'overview')?.state === 'failed') ? h('div', { class: 'banner error' }, errorText(s.message)) : null,
     h('nav', { class: 'tabs' }, Object.keys(TABS).map((key) => h('button', { class: ui.tab === key ? 'on' : '', onclick: () => { ui.tab = key; render(); } }, t('t_' + key)))),
     h('div', { class: 'stack' }, TABS[ui.tab](s)));
 }
@@ -1048,6 +1085,11 @@ function render(force) {
 }
 
 function tick() {
+  for (const node of document.querySelectorAll('.elapsed')) {
+    const since = Number(node.dataset.since);
+    const text = since ? t('sec', { n: Math.max(0, ui.data.now - since) }) : '';
+    if (node.textContent !== text) node.textContent = text;
+  }
   for (const node of document.querySelectorAll('.countdown')) {
     const left = Math.max(0, Number(node.dataset.deadline) - ui.data.now);
     const text = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');

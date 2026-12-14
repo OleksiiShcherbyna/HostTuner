@@ -114,25 +114,53 @@ fn print_json(value: &Value) {
     println!("{value}");
 }
 
+/// What the client shows while a check runs. Standard output keeps the one result.
+fn step(name: &str) {
+    eprintln!("@step {name}");
+}
+
+/// A part of the result that is ready before the rest.
+fn partial(value: &Value) {
+    eprintln!("@partial {value}");
+}
+
 /// Everything a first look at a server needs, in one read-only run.
 pub fn overview() -> Result<()> {
     crate::require_root()?;
     let root = Path::new("/");
+    step("system");
     let scan = scan_host();
-    let items = audit::audit(&scan, &audit::gather(root));
+    partial(&json!({ "scan": scan }));
+    step("updates");
     let (packages, updates_error) = match updates::available() {
-        Ok(list) => (json!(list), Value::Null),
-        Err(e) => (Value::Null, json!(format!("{e:#}"))),
+        Ok(list) => (Some(list), Value::Null),
+        Err(e) => (None, json!(format!("{e:#}"))),
     };
+    let security = packages.as_deref().map(audit::security_count);
+    let reboot = updates::reboot_required();
+    partial(&json!({
+        "update_count": packages.as_ref().map(Vec::len),
+        "security_count": security,
+        "reboot_required": reboot,
+    }));
+    step("security");
+    let items = audit::audit(
+        &scan,
+        &audit::gather_counted(root, &mut |_| {}, &mut || security),
+    );
+    partial(&json!({ "audit": items }));
+    step("services");
+    let history = ops::history(root);
+    // `null` when needrestart is not installed.
+    let services = ops::services_to_restart().ok();
     print_json(&json!({
         "scan": scan,
         "audit": items,
         "updates": packages,
         "updates_error": updates_error,
-        "reboot_required": updates::reboot_required(),
-        "history": ops::history(root),
-        // `null` when needrestart is not installed.
-        "services": ops::services_to_restart().ok(),
+        "reboot_required": reboot,
+        "history": history,
+        "services": services,
     }));
     Ok(())
 }

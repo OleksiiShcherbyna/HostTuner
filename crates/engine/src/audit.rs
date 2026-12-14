@@ -101,6 +101,25 @@ pub fn gather(root: &Path) -> SystemFacts {
 pub const GATHER_PHASES: [&str; 4] = ["ssh", "updates", "auto-updates", "permissions"];
 
 pub fn gather_with(root: &Path, phase: &mut dyn FnMut(&'static str)) -> SystemFacts {
+    gather_counted(root, phase, &mut || {
+        crate::updates::available()
+            .ok()
+            .map(|list| security_count(&list))
+    })
+}
+
+/// The security updates among the waiting ones.
+pub fn security_count(list: &[crate::updates::Package]) -> usize {
+    list.iter().filter(|p| p.security).count()
+}
+
+/// Like `gather_with`; `security_updates` is asked for the count, so that a caller that has
+/// the list already does not fetch it twice.
+pub fn gather_counted(
+    root: &Path,
+    phase: &mut dyn FnMut(&'static str),
+    security_updates: &mut dyn FnMut() -> Option<usize>,
+) -> SystemFacts {
     use std::os::unix::fs::MetadataExt;
     phase("ssh");
     let mut facts = SystemFacts {
@@ -123,15 +142,8 @@ pub fn gather_with(root: &Path, phase: &mut dyn FnMut(&'static str)) -> SystemFa
             }
         }
         phase("updates");
-        facts.security_updates = crate::scan::fixed_command(
-            "/usr/bin/apt-get",
-            &["-s", "-o", "Debug::NoLocking=1", "dist-upgrade"],
-        )
-        .map(|t| {
-            t.lines()
-                .filter(|l| l.starts_with("Inst ") && l.contains("-security"))
-                .count()
-        });
+        // `apt list`, not a simulated upgrade: with hundreds of updates that takes a minute.
+        facts.security_updates = security_updates();
     }
     phase("auto-updates");
     facts.unattended_upgrades =

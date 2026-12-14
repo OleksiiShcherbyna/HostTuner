@@ -21,6 +21,10 @@ const LOG_LIMIT: usize = 200 * 1024;
 const STALE: &str = "changed since the preview";
 /// How `tw ... --progress` marks the lines that say how far apt is.
 const PROGRESS: &str = "@progress ";
+const STEP: &str = "@step ";
+const PARTIAL: &str = "@partial ";
+/// What `tw` and the upload script report on the error output.
+const STEPS: [&str; 5] = ["run", "system", "updates", "security", "services"];
 
 /// A panic in one job must not stop the whole program.
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -141,10 +145,13 @@ impl Server {
                 }
                 Auth::Password(self.password.clone())
             }
-            "key" => Auth::Key {
-                path: self.saved.key_path.clone(),
-                passphrase: self.passphrase.clone(),
-            },
+            "key" => {
+                check_key(&self.saved.key_path)?;
+                Auth::Key {
+                    path: self.saved.key_path.clone(),
+                    passphrase: self.passphrase.clone(),
+                }
+            }
             _ => Auth::Agent,
         };
         Ok(Target {
@@ -154,6 +161,31 @@ impl Server {
             auth,
         })
     }
+}
+
+/// A private key that can be used. The words before the colon are translated by the page.
+fn check_key(path: &str) -> Result<(), String> {
+    use std::io::Read;
+    const PUBLIC: &str = "key-public: Give the private key, without .pub";
+    if path.to_ascii_lowercase().ends_with(".pub") {
+        return Err(PUBLIC.into());
+    }
+    let file = ssh::expand_home(path);
+    if !file.is_file() {
+        return Err(format!("key-missing: There is no key file {path}"));
+    }
+    let mut start = [0u8; 11];
+    let read = std::fs::File::open(&file)
+        .and_then(|mut f| f.read(&mut start))
+        .map_err(|e| format!("key-unreadable: Cannot read {path}: {e}"))?;
+    // A public key is one line that starts with its type.
+    if [b"ssh-".as_slice(), b"ecdsa-", b"sk-"]
+        .iter()
+        .any(|p| start[..read].starts_with(p))
+    {
+        return Err(PUBLIC.into());
+    }
+    Ok(())
 }
 
 fn validate(saved: &Saved) -> Result<(), String> {
@@ -199,6 +231,12 @@ pub struct Job {
     pub log: String,
     /// `{share, text}` from apt while it installs.
     pub progress: Value,
+    /// What it is doing now, one of `STEPS`.
+    pub step: &'static str,
+    /// Parts of the result that arrived before the end.
+    pub partial: Value,
+    /// When it left the queue.
+    pub began: u64,
     pub result: Value,
     pub error: String,
     pub kind: &'static str,
@@ -323,6 +361,9 @@ impl App {
             saved.name = saved.host.clone();
         }
         validate(&saved)?;
+        if saved.auth == "key" {
+            check_key(&saved.key_path)?;
+        }
         let secret = |key: &str| Secret::new(body[key].as_str().unwrap_or_default());
         let (password, passphrase, sudo) = (
             secret("password")?,
@@ -418,6 +459,7 @@ impl App {
                     "id": j.id, "server": j.server, "action": j.action, "state": j.state,
                     "error": j.error, "kind": j.kind, "fingerprints": j.fingerprints,
                     "progress": j.progress,
+                    "step": j.step, "partial": j.partial, "started": j.started, "began": j.began,
                     "tail": tail.into_iter().rev().collect::<Vec<_>>().join("\n"),
                 })
             })
@@ -493,6 +535,16 @@ impl App {
                 return Err("no such server".into());
             }
             for server in servers {
+                // A second click while it waits or runs does not add a second run.
+                if let Some(same) = inner.jobs.iter().find(|j| {
+                    j.server == server
+                        && j.action == action
+                        && j.params == params
+                        && matches!(j.state, "queued" | "running")
+                }) {
+                    ids.push((same.id, false));
+                    continue;
+                }
                 let endpoint = inner
                     .servers
                     .iter()
@@ -510,6 +562,9 @@ impl App {
                     state: "queued",
                     log: String::new(),
                     progress: Value::Null,
+                    step: "",
+                    partial: Value::Null,
+                    began: 0,
                     result: Value::Null,
                     error: String::new(),
                     kind: "",
@@ -517,7 +572,7 @@ impl App {
                     started: now(),
                     finished: 0,
                 });
-                ids.push(id);
+                ids.push((id, true));
             }
             while inner.jobs.len() > KEPT_JOBS {
                 let Some(old) = inner
@@ -530,12 +585,27 @@ impl App {
                 inner.jobs.remove(old);
             }
         }
-        for &job in &ids {
+        for &(job, _) in ids.iter().filter(|(_, new)| *new) {
             let app = Arc::clone(self);
             let consent = consent.clone();
             std::thread::spawn(move || app.work(job, &consent));
         }
-        Ok(ids)
+        Ok(ids.into_iter().map(|(id, _)| id).collect())
+    }
+
+    /// Drops a job that has not started yet. A running one cannot be stopped from here.
+    pub fn cancel(&self, id: u64) -> Result<(), String> {
+        let mut inner = locked(&self.inner);
+        let job = inner
+            .jobs
+            .iter_mut()
+            .find(|j| j.id == id && j.state == "queued")
+            .ok_or("Only a job that is still waiting can be cancelled")?;
+        job.state = "failed";
+        job.kind = "cancelled";
+        job.error = "Cancelled before it started".into();
+        job.finished = now();
+        Ok(())
     }
 
     fn update_job(&self, id: u64, change: impl FnOnce(&mut Job)) {
@@ -570,7 +640,18 @@ impl App {
         // neither: its timer is running.
         let _server = (!urgent).then(|| locked(&lock));
         let _slot = (!urgent).then(|| Slot::take(&self.slots));
-        self.update_job(job_id, |j| j.state = "running");
+        // It may have been cancelled while it waited.
+        let mut start = false;
+        self.update_job(job_id, |j| {
+            start = j.state == "queued";
+            if start {
+                j.state = "running";
+                j.began = now();
+            }
+        });
+        if !start {
+            return;
+        }
         let result = self.execute(&job, step);
         self.finish(&job, result);
     }
@@ -692,6 +773,7 @@ impl App {
             // sudo read the data that follows as further attempts.
             (Some(probe), Some(_)) if probe.sudo != "password" => probe.clone(),
             _ => {
+                self.update_job(job.id, |j| j.step = "connect");
                 let probe = probe_server(&target, &sudo_password)?;
                 let copy = probe.clone();
                 self.update_server(job, |s| {
@@ -734,30 +816,44 @@ impl App {
             input.push(b'\n');
         }
         let text_output = step.output == Output::Text;
-        // An unfinished line of standard output, when it may carry progress.
-        let mut partial = Vec::new();
-        let out = ssh::run(
+        // Unfinished lines of the two outputs: they carry steps and progress.
+        let mut unfinished = [Vec::new(), Vec::new()];
+        self.update_job(job.id, |j| j.step = "upload");
+        let mut out = ssh::run(
             &target,
             &remote,
             input,
             step.timeout,
             &mut |is_error, data| {
                 if is_error || text_output {
-                    let (text, share) = if step.progress && !is_error {
-                        partial.extend_from_slice(data);
-                        take_progress(&mut partial)
+                    let lines = &mut unfinished[usize::from(is_error)];
+                    lines.extend_from_slice(data);
+                    let marks = if is_error {
+                        Marks::Steps
+                    } else if step.progress {
+                        Marks::Progress
                     } else {
-                        (String::from_utf8_lossy(data).into_owned(), None)
+                        Marks::None
                     };
-                    self.update_job(job.id, |j| {
-                        append(&mut j.log, &text);
-                        if let Some(share) = share {
-                            j.progress = share;
-                        }
-                    });
+                    let taken = take_lines(lines, marks);
+                    self.update_job(job.id, |j| taken.record(j));
                 }
             },
         )?;
+        // The last line may lack its end.
+        for mut lines in unfinished {
+            if !lines.is_empty() {
+                lines.push(b'\n');
+                let taken = take_lines(&mut lines, Marks::None);
+                self.update_job(job.id, |j| taken.record(j));
+            }
+        }
+        // The markers are not part of any message.
+        out.stderr = out
+            .stderr
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with(STEP) && !line.starts_with(PARTIAL))
+            .collect();
         let mut stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         if step.progress {
             stdout = stdout
@@ -807,31 +903,80 @@ fn summarize(overview: &Value) -> Value {
     })
 }
 
-/// Takes the finished lines out of `partial`: the text to show, and the latest progress.
-fn take_progress(partial: &mut Vec<u8>) -> (String, Option<Value>) {
-    let end = partial
+/// Which marker lines an output may carry.
+#[derive(Clone, Copy, PartialEq)]
+enum Marks {
+    /// `@step` and `@partial`, on the error output.
+    Steps,
+    /// `@progress`, on the output of an installation.
+    Progress,
+    None,
+}
+
+/// What the finished lines of an output said.
+#[derive(Default)]
+struct Lines {
+    text: String,
+    progress: Option<Value>,
+    step: Option<&'static str>,
+    partial: serde_json::Map<String, Value>,
+}
+
+impl Lines {
+    fn record(self, job: &mut Job) {
+        append(&mut job.log, &self.text);
+        if let Some(progress) = self.progress {
+            job.progress = progress;
+        }
+        if let Some(step) = self.step {
+            job.step = step;
+        }
+        if !self.partial.is_empty() {
+            if !job.partial.is_object() {
+                job.partial = json!({});
+            }
+            if let Some(into) = job.partial.as_object_mut() {
+                into.extend(self.partial);
+            }
+        }
+    }
+}
+
+/// Takes the finished lines out of `unfinished`.
+fn take_lines(unfinished: &mut Vec<u8>, marks: Marks) -> Lines {
+    let end = unfinished
         .iter()
         .rposition(|b| *b == b'\n')
         .map_or(0, |i| i + 1);
-    let done: Vec<u8> = partial.drain(..end).collect();
-    let mut text = String::new();
-    let mut progress = None;
+    let done: Vec<u8> = unfinished.drain(..end).collect();
+    let mut out = Lines::default();
     for line in String::from_utf8_lossy(&done).split_inclusive('\n') {
-        let Some(rest) = line.strip_prefix(PROGRESS) else {
-            text.push_str(line);
-            continue;
-        };
-        let (share, what) = rest
-            .trim_end()
-            .split_once(' ')
-            .unwrap_or((rest.trim_end(), ""));
-        if let Ok(share) = share.parse::<f64>()
-            && (0.0..=1.0).contains(&share)
+        let body = line.trim_end();
+        if marks == Marks::Progress
+            && let Some(rest) = body.strip_prefix(PROGRESS)
         {
-            progress = Some(json!({"share": share, "text": what}));
+            let (share, what) = rest.split_once(' ').unwrap_or((rest, ""));
+            if let Ok(share) = share.parse::<f64>()
+                && (0.0..=1.0).contains(&share)
+            {
+                out.progress = Some(json!({"share": share, "text": what}));
+            }
+        } else if marks == Marks::Steps
+            && let Some(name) = body.strip_prefix(STEP)
+        {
+            // Only known names reach the page.
+            out.step = STEPS.into_iter().find(|s| *s == name).or(out.step);
+        } else if marks == Marks::Steps
+            && let Some(json) = body.strip_prefix(PARTIAL)
+        {
+            if let Ok(Value::Object(part)) = serde_json::from_str(json) {
+                out.partial.extend(part);
+            }
+        } else {
+            out.text.push_str(line);
         }
     }
-    (text, progress)
+    out
 }
 
 fn append(log: &mut String, data: &str) {
@@ -1260,17 +1405,90 @@ mod tests {
 
     #[test]
     fn progress_lines_become_a_bar_and_leave_the_log() {
-        let mut partial = b"Log: /x\n@progress 0.250 Unpacking mc\n@progr".to_vec();
-        let (text, progress) = take_progress(&mut partial);
-        assert_eq!(text, "Log: /x\n");
+        let mut lines = b"Log: /x\n@progress 0.250 Unpacking mc\n@progr".to_vec();
+        let taken = take_lines(&mut lines, Marks::Progress);
+        assert_eq!(taken.text, "Log: /x\n");
         assert_eq!(
-            progress,
+            taken.progress,
             Some(json!({"share": 0.25, "text": "Unpacking mc"}))
         );
-        partial.extend_from_slice(b"ess 7 too much\nDone\n");
-        let (text, progress) = take_progress(&mut partial);
-        assert_eq!((text.as_str(), progress), ("Done\n", None));
-        assert!(partial.is_empty());
+        lines.extend_from_slice(b"ess 7 too much\nDone\n");
+        let taken = take_lines(&mut lines, Marks::Progress);
+        assert_eq!((taken.text.as_str(), taken.progress), ("Done\n", None));
+        assert!(lines.is_empty());
+    }
+
+    #[test]
+    fn steps_and_early_results_come_from_the_error_output() {
+        let mut lines =
+            b"@step updates\n@partial {\"update_count\":3}\n@step <b>\nwarning\n@partial [1]\n"
+                .to_vec();
+        let taken = take_lines(&mut lines, Marks::Steps);
+        assert_eq!(taken.text, "warning\n");
+        assert_eq!(taken.step, Some("updates"), "an unknown step is ignored");
+        assert_eq!(json!(taken.partial), json!({"update_count": 3}));
+    }
+
+    #[test]
+    fn a_waiting_job_can_be_cancelled_and_is_not_doubled() {
+        let dir = temp();
+        let app = Arc::new(App::new(dir.clone(), None));
+        let id = app
+            .put_server(&json!({"host":"web1.invalid","auth":"agent"}))
+            .unwrap();
+        let lock = Arc::clone(locked(&app.inner).locks.entry(id).or_default());
+        let held = locked(&lock);
+        let request = json!({"action":"connect","servers":[id]});
+        let job = app.start(&request).unwrap()[0];
+        assert_eq!(app.start(&request).unwrap(), [job], "a second click");
+        app.cancel(job).unwrap();
+        assert!(app.cancel(job).is_err() && !app.busy());
+        assert_ne!(
+            app.start(&request).unwrap()[0],
+            job,
+            "it may be asked again"
+        );
+        app.cancel(app.snapshot()["jobs"][1]["id"].as_u64().unwrap())
+            .unwrap();
+        drop(held);
+        // The waiting thread leaves the cancelled job as it is.
+        std::thread::sleep(Duration::from_millis(100));
+        let job = app.job(job).unwrap();
+        assert_eq!((job.state, job.kind, job.began), ("failed", "cancelled", 0));
+        assert_eq!(app.snapshot()["servers"][0]["state"], "new");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_public_or_missing_key_is_refused_with_a_reason() {
+        let dir = temp();
+        let app = App::new(dir.clone(), None);
+        let add = |path: &Path| {
+            app.put_server(&json!({"host":"web1","auth":"key","key_path":path.to_str().unwrap()}))
+        };
+        let private = dir.join("id");
+        let public = dir.join("id.pub");
+        let renamed = dir.join("copy");
+        std::fs::write(&private, "-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap();
+        std::fs::write(&public, "ssh-ed25519 AAAA x\n").unwrap();
+        std::fs::copy(&public, &renamed).unwrap();
+        for bad in [&public, &renamed] {
+            assert!(add(bad).unwrap_err().starts_with("key-public:"), "{bad:?}");
+        }
+        assert!(
+            add(&dir.join("nothing"))
+                .unwrap_err()
+                .starts_with("key-missing:")
+        );
+        assert!(add(&dir).unwrap_err().starts_with("key-missing:"));
+        assert!(app.snapshot()["servers"].as_array().unwrap().is_empty());
+        let id = add(&private).unwrap();
+        // Removed after it was saved: said again at connect time.
+        std::fs::remove_file(&private).unwrap();
+        let server = locked(&app.inner).servers[0].clone();
+        assert_eq!(server.id, id);
+        assert!(server.target().err().unwrap().starts_with("key-missing:"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
