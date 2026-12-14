@@ -445,7 +445,7 @@ fn fix(vm: &Vm, log: &mut Log) -> Result<()> {
     )?;
     need_fail(
         &vm.sudo(&format!(
-            "systemctl list-unit-files | grep -q tunewright-fix-{a}"
+            "systemctl list-unit-files | grep >/dev/null tunewright-fix-{a}"
         ))?,
         "timer units cleaned",
     )?;
@@ -485,7 +485,7 @@ fn fix_extra(vm: &Vm, log: &mut Log) -> Result<()> {
         log.line("SKIPPED: ufw is not installed in the guest and could not be installed");
     } else {
         need(
-            &vm.sudo("ufw --force reset >/dev/null; ufw disable >/dev/null; ufw status | grep -q inactive")?,
+            &vm.sudo("ufw --force reset >/dev/null; ufw disable >/dev/null; ufw status | grep >/dev/null inactive")?,
             "start with ufw off",
         )?;
         need_has(
@@ -501,7 +501,7 @@ fn fix_extra(vm: &Vm, log: &mut Log) -> Result<()> {
         need(&out, "apply firewall")?;
         let f = id_after(&out.stdout, "tw fix confirm ")?;
         need(
-            &vm.sudo("ufw status | grep -q 'Status: active'")?,
+            &vm.sudo("ufw status | grep >/dev/null 'Status: active'")?,
             "ufw is active",
         )?;
         need_has(
@@ -518,11 +518,11 @@ fn fix_extra(vm: &Vm, log: &mut Log) -> Result<()> {
             "rollback firewall",
         )?;
         need(
-            &vm.sudo("ufw status | grep -q inactive")?,
+            &vm.sudo("ufw status | grep >/dev/null inactive")?,
             "ufw off after rollback",
         )?;
         need(
-            &vm.sudo("ufw show added | grep -q 'allow 22/tcp'; test $? -ne 0")?,
+            &vm.sudo("ufw show added | grep >/dev/null 'allow 22/tcp'; test $? -ne 0")?,
             "added rules removed",
         )?;
         // Unconfirmed: the timer must switch it off by itself.
@@ -531,13 +531,15 @@ fn fix_extra(vm: &Vm, log: &mut Log) -> Result<()> {
             "apply firewall again",
         )?;
         let start = Instant::now();
-        while vm.sudo("ufw status | grep -q 'Status: active'")?.ok()
+        while vm
+            .sudo("ufw status | grep >/dev/null 'Status: active'")?
+            .ok()
             && start.elapsed() < Duration::from_secs(480)
         {
             std::thread::sleep(Duration::from_secs(5));
         }
         need(
-            &vm.sudo("ufw status | grep -q inactive")?,
+            &vm.sudo("ufw status | grep >/dev/null inactive")?,
             "the timer switched ufw off",
         )?;
         need_has(
@@ -563,7 +565,9 @@ fn fix_extra(vm: &Vm, log: &mut Log) -> Result<()> {
             "tw fix rollback ",
         )?;
         need(
-            &vm.sudo("apt-config dump | grep -q 'APT::Periodic::Unattended-Upgrade \"1\"'")?,
+            &vm.sudo(
+                "apt-config dump | grep >/dev/null 'APT::Periodic::Unattended-Upgrade \"1\"'",
+            )?,
             "apt really uses the new value",
         )?;
         need(
@@ -587,7 +591,7 @@ fn kernel(vm: &Vm, log: &mut Log) -> Result<()> {
     vm.push(Path::new("target/release/tw"), "/usr/local/bin/tw", "0755")?;
     let tw = |s: &str| vm.sudo(s);
     let grub_next =
-        || -> Result<bool> { Ok(tw("grub-editenv list | grep -q '^next_entry=.'")?.ok()) };
+        || -> Result<bool> { Ok(tw("grub-editenv list | grep >/dev/null '^next_entry=.'")?.ok()) };
     let saved = || -> Result<String> {
         Ok(tw("grub-editenv list | grep ^saved_entry= || true")?
             .stdout
@@ -1025,7 +1029,7 @@ fn node(vm: &Vm, log: &mut Log) -> Result<()> {
     )?;
     let start_mocks = |flag: &str| -> Result<()> {
         let script = format!(
-            "pkill -f /opt/tw-mock/bin/ 2>/dev/null; sleep 1; setsid /opt/tw-mock/bin/geth {flag} --datadir /var/lib/eth/geth --http --http.port 8545 --password=hunter2 >/dev/null 2>&1 & setsid /opt/tw-mock/bin/lighthouse bn --network sepolia --datadir=/var/lib/eth/lh --http --http-port 5052 --validators-dir /var/lib/eth/lh/validators >/dev/null 2>&1 & for i in $(seq 30); do ss -ltn | grep -q 127.0.0.1:8545 && ss -ltn | grep -q 127.0.0.1:5052 && exit 0; sleep 1; done; exit 1"
+            "pkill -f /opt/tw-mock/bin/ 2>/dev/null; sleep 1; setsid /opt/tw-mock/bin/geth {flag} --datadir /var/lib/eth/geth --http --http.port 8545 --password=hunter2 >/dev/null 2>&1 & setsid /opt/tw-mock/bin/lighthouse bn --network sepolia --datadir=/var/lib/eth/lh --http --http-port 5052 --validators-dir /var/lib/eth/lh/validators >/dev/null 2>&1 & for i in $(seq 30); do ss -ltn | grep >/dev/null 127.0.0.1:8545 && ss -ltn | grep >/dev/null 127.0.0.1:5052 && exit 0; sleep 1; done; exit 1"
         );
         need(&vm.sudo(&script)?, "mock clients did not start")
     };
