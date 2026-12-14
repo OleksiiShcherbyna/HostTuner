@@ -682,6 +682,9 @@ impl Diagnosis {
             }
         }
         out.push_str("\nMost CPU:\n");
+        if self.top_cpu.is_empty() {
+            out.push_str("  no process used more than 1% of a CPU\n");
+        }
         for p in &self.top_cpu {
             out.push_str(&format!(
                 "  {:>7} {:>6.0}%  {}\n",
@@ -762,6 +765,7 @@ mod tests {
         assert!(d.findings.is_empty() && !d.has_problem());
         assert_eq!(d.tcp_retransmit_percent, None);
         assert!(d.render().contains("No bottleneck seen"));
+        assert!(d.render().contains("no process used more than 1%"));
     }
 
     #[test]
