@@ -889,7 +889,7 @@ fn profiles(vm: &Vm, log: &mut Log) -> Result<()> {
     )?;
     need(
         &vm.sudo(&format!(
-            "test \"$(sysctl -n net.core.somaxconn)\" = 4096 && test ! -e /etc/systemd/system/tunewright-rollback-{id}.timer && grep -q '\"state\": \"confirmed\"' /var/lib/tunewright/transactions/{id}.json"
+            "echo \"somaxconn=$(sysctl -n net.core.somaxconn)\"; ls /etc/systemd/system/ | grep tunewright; grep '\"state\"' /var/lib/tunewright/transactions/{id}.json; systemctl status systemd-sysctl.service --no-pager | tail -5; test \"$(sysctl -n net.core.somaxconn)\" = 4096 && test ! -e /etc/systemd/system/tunewright-rollback-{id}.timer && grep -q '\"state\": \"confirmed\"' /var/lib/tunewright/transactions/{id}.json"
         ))?,
         "setting survived the reboot, timer gone, state confirmed",
     )?;
