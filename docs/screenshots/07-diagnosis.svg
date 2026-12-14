@@ -14,9 +14,9 @@
 <text x="984" y="45" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="48" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">━━━━━━━━━━━</text>
-<text x="156" y="64" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━━</text>
-<text x="192" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#ffffff" style="white-space:pre">━</text>
-<text x="201" y="64" textLength="54" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━━━━</text>
+<text x="156" y="64" textLength="81" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━━━━━━━</text>
+<text x="237" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#ffffff" style="white-space:pre">━</text>
+<text x="246" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━</text>
 <text x="264" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">───────────</text>
 <text x="372" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">───────────</text>
 <text x="480" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
@@ -58,7 +58,7 @@
 <text x="984" y="178" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="197" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="197" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
-<text x="417" y="197" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  Main bottleneck: hypervisor — The hypervisor took 68% of     </text>
+<text x="417" y="197" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  Main bottleneck: hypervisor — The hypervisor took 51% of     </text>
 <text x="984" y="197" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="216" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
@@ -69,7 +69,7 @@
 <text x="984" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="254" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="254" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
-<text x="435" y="254" textLength="513" lengthAdjust="spacingAndGlyphs" fill="#f87171" style="white-space:pre">PROBLEM  hypervisor  The hypervisor took 68% of CPU time </text>
+<text x="435" y="254" textLength="513" lengthAdjust="spacingAndGlyphs" fill="#f87171" style="white-space:pre">PROBLEM  hypervisor  The hypervisor took 51% of CPU time </text>
 <text x="984" y="254" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="273" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="273" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
@@ -85,11 +85,11 @@
 <text x="984" y="311" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="330" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="330" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
-<text x="435" y="330" textLength="522" lengthAdjust="spacingAndGlyphs" fill="#f87171" style="white-space:pre">PROBLEM  cpu         CPU busy 25%, tasks waited for a CPU </text>
+<text x="435" y="330" textLength="522" lengthAdjust="spacingAndGlyphs" fill="#fbbf24" style="white-space:pre">WARNING  cpu         CPU busy 18%, tasks waited for a CPU </text>
 <text x="984" y="330" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="349" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="349" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
-<text x="435" y="349" textLength="144" lengthAdjust="spacingAndGlyphs" fill="#f87171" style="white-space:pre">77% of the time.</text>
+<text x="435" y="349" textLength="144" lengthAdjust="spacingAndGlyphs" fill="#fbbf24" style="white-space:pre">51% of the time.</text>
 <text x="984" y="349" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="368" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="368" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
@@ -100,7 +100,7 @@
 <text x="984" y="387" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="406" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="406" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
-<text x="417" y="406" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  CPU busy 25% · steal 68% · iowait 0% · softirq 0% · 8391     </text>
+<text x="417" y="406" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  CPU busy 18% · steal 51% · iowait 2% · softirq 0% · 12840    </text>
 <text x="984" y="406" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="425" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="425" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
@@ -108,7 +108,7 @@
 <text x="984" y="425" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="444" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="444" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
-<text x="417" y="444" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  Memory available 63% · swap 2 pages/s · TCP retransmits too  </text>
+<text x="417" y="444" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  Memory available 66% · swap 0 pages/s · TCP retransmits too  </text>
 <text x="984" y="444" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="463" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="463" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
@@ -116,7 +116,7 @@
 <text x="984" y="463" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="482" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="482" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
-<text x="417" y="482" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  Disk sda: 71 IOPS, 1.9 ms per request, busy 5%, queue 0.2    </text>
+<text x="417" y="482" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  Disk sda: 368 IOPS, 0.3 ms per request, busy 7%, queue 0.1   </text>
 <text x="984" y="482" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="501" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="501" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
@@ -127,7 +127,7 @@
 <text x="984" y="520" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="539" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="539" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
-<text x="417" y="539" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">    no process used more than 1% of a CPU                      </text>
+<text x="417" y="539" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">       3663      3%  tw                                        </text>
 <text x="984" y="539" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="558" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="558" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
@@ -135,7 +135,7 @@
 <text x="984" y="558" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="577" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="577" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
-<text x="417" y="577" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">       3729      5 MiB  tw                                     </text>
+<text x="417" y="577" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">       3663      5 MiB  tw                                     </text>
 <text x="984" y="577" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="596" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="399" y="596" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>

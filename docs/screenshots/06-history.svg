@@ -14,9 +14,9 @@
 <text x="984" y="45" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="48" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">━━━━━━━━━━━</text>
-<text x="156" y="64" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━━━━━</text>
-<text x="219" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#ffffff" style="white-space:pre">━</text>
-<text x="228" y="64" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━</text>
+<text x="156" y="64" textLength="54" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━━━━</text>
+<text x="210" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#ffffff" style="white-space:pre">━</text>
+<text x="219" y="64" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━━</text>
 <text x="264" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">───────────</text>
 <text x="372" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">───────────</text>
 <text x="480" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
@@ -49,10 +49,10 @@
 <text x="984" y="140" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="159" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <rect x="48" y="145" width="333" height="19" fill="#a78bfa"/>
-<text x="48" y="159" textLength="333" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre">▌ ● 2026-12-14 18:01  auto-updates-on</text>
+<text x="48" y="159" textLength="333" lengthAdjust="spacingAndGlyphs" fill="#0f172a" font-weight="bold" style="white-space:pre">▌ ● 2026-12-14 19:19  auto-updates-on</text>
 <text x="399" y="159" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="408" y="159" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
-<text x="417" y="159" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  When: 2026-12-14 18:01 UTC                                   </text>
+<text x="417" y="159" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  When: 2026-12-14 19:19 UTC                                   </text>
 <text x="984" y="159" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="178" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="399" y="178" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
@@ -76,7 +76,7 @@
 <text x="21" y="254" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="399" y="254" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="408" y="254" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
-<text x="417" y="254" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">    sudo tw fix rollback 1797271269-3729                       </text>
+<text x="417" y="254" textLength="567" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">    sudo tw fix rollback 1797275983-3663                       </text>
 <text x="984" y="254" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="273" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="399" y="273" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>

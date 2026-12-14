@@ -16,9 +16,9 @@
 <text x="48" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">━━━━━━━━━━━</text>
 <text x="156" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#9894f3" style="white-space:pre">━━━━━━━━━━━</text>
 <text x="264" y="64" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#899deb" style="white-space:pre">━━━━━━━━━━━</text>
-<text x="372" y="64" textLength="63" lengthAdjust="spacingAndGlyphs" fill="#79a6e4" style="white-space:pre">━━━━━━━</text>
-<text x="435" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#ffffff" style="white-space:pre">━</text>
-<text x="444" y="64" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#79a6e4" style="white-space:pre">━━━</text>
+<text x="372" y="64" textLength="72" lengthAdjust="spacingAndGlyphs" fill="#79a6e4" style="white-space:pre">━━━━━━━━</text>
+<text x="444" y="64" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#ffffff" style="white-space:pre">━</text>
+<text x="453" y="64" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#79a6e4" style="white-space:pre">━━</text>
 <text x="480" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
 <text x="579" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
 <text x="678" y="64" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────</text>
@@ -64,22 +64,20 @@
 <text x="21" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="48" y="216" textLength="81" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">  before </text>
 <text x="129" y="216" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" style="white-space:pre">━━━━━━━━━━━</text>
-<text x="228" y="216" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" font-weight="bold" style="white-space:pre">   85498345</text>
+<text x="228" y="216" textLength="99" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" font-weight="bold" style="white-space:pre">   75059526</text>
 <text x="579" y="216" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
 <text x="597" y="216" textLength="387" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  each. The bars show the median and the   </text>
 <text x="984" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="48" y="235" textLength="81" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre">    runs </text>
 <text x="129" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" style="white-space:pre">●</text>
-<text x="138" y="235" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">┄┄</text>
-<text x="156" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" style="white-space:pre">●</text>
-<text x="165" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">┄</text>
-<text x="174" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" style="white-space:pre">●</text>
-<text x="183" y="235" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">┄┄</text>
-<text x="201" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" style="white-space:pre">●</text>
-<text x="210" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">┄</text>
+<text x="138" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">┄</text>
+<text x="147" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" style="white-space:pre">●</text>
+<text x="156" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">┄</text>
+<text x="165" y="235" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" style="white-space:pre">●●</text>
+<text x="183" y="235" textLength="36" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">┄┄┄┄</text>
 <text x="219" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" style="white-space:pre">●</text>
-<text x="246" y="235" textLength="45" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" style="white-space:pre">▁█▇▃▅</text>
+<text x="246" y="235" textLength="45" lengthAdjust="spacingAndGlyphs" fill="#2dd4bf" style="white-space:pre">▁▃▄▂█</text>
 <text x="579" y="235" textLength="18" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">││</text>
 <text x="597" y="235" textLength="387" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">  small chart beside each bar shows the    </text>
 <text x="984" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
