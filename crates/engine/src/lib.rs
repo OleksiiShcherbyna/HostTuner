@@ -3,6 +3,7 @@ pub mod audit;
 pub mod bench;
 pub mod chart_view;
 pub mod conflicts;
+pub mod diagnose;
 pub mod fixes;
 pub mod fullreport;
 pub mod kernel;

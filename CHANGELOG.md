@@ -4,6 +4,7 @@
 
 First release candidate.
 
+- `tw diagnose`: read-only bottleneck diagnosis (CPU, steal, memory pressure, disk IOPS and wait, TCP retransmits, dropped packets, soft interrupts, context switches, top processes, connect time to a peer), as text or JSON, with exit code 2 on request.
 - `tw report --full`: one report with the server, audit, plan, latency review and measurements, as Markdown or a self-contained HTML page (`-o report.html`).
 - Read-only: `tw scan`, `tw plan`, `tw audit` (SSH, firewall, updates, permissions, open ports, services), `tw node`, `tw kernel check`.
 - Guided wizard (`sudo tw`) and `sudo tw run`: nine steps with typed consent, charts and a text analysis of before/after measurements.

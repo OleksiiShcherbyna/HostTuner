@@ -28,6 +28,21 @@ enum Command {
         action: ProfileAction,
     },
     Audit,
+    /// Read-only: find the bottleneck from two samples of the running system.
+    Diagnose {
+        /// Length of the sampling window.
+        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..=600))]
+        seconds: u64,
+        /// HOST:PORT to time TCP connections to.
+        #[arg(long)]
+        peer: Option<String>,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+        /// Exit with code 2 when a problem is found, for scripts and CI.
+        #[arg(long)]
+        fail_on_problem: bool,
+    },
     /// Read-only latency review: CPU isolation, interrupts, idle states, memory, network card, time.
     Latency {
         /// CPUs you want to dedicate to the program, for example 2-7. Default: an example split.
@@ -325,6 +340,23 @@ fn main() -> anyhow::Result<()> {
             };
             print!("{}", profiles::explain(&profile, &scan_host()));
             println!("\nThe profile is valid.");
+        }
+        Command::Diagnose {
+            seconds,
+            peer,
+            json,
+            fail_on_problem,
+        } => {
+            let root = std::path::Path::new("/");
+            let d = tw_engine::diagnose::run(root, seconds, peer.as_deref())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&d)?);
+            } else {
+                print!("{}", d.render());
+            }
+            if fail_on_problem && d.has_problem() {
+                std::process::exit(2);
+            }
         }
         Command::Audit => {
             let s = scan_host();
