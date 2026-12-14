@@ -322,6 +322,7 @@ impl App {
             server.sudo_password = Secret::default();
             server.overview = None;
         }
+        let moved_id = moved.then_some(server.id);
         server.saved = saved;
         for (slot, value) in [
             (&mut server.password, password),
@@ -337,6 +338,14 @@ impl App {
         server.state = "new";
         server.message.clear();
         let id = server.id;
+        if let Some(old) = moved_id {
+            // Nothing learned from the old address belongs to the new one.
+            inner
+                .jobs
+                .retain(|j| j.server != old || matches!(j.state, "queued" | "running"));
+            inner.pending.retain(|p| p.server != old);
+            inner.host_keys.remove(&old);
+        }
         self.save(&inner.servers)?;
         Ok(id)
     }
@@ -631,7 +640,9 @@ impl App {
             server.sudo_password.clone()
         };
         let probe = match (&server.probe, &step) {
-            (Some(probe), Some(_)) => probe.clone(),
+            // With a sudo password it is checked again every time: a wrong one would make
+            // sudo read the data that follows as further attempts.
+            (Some(probe), Some(_)) if probe.sudo != "password" => probe.clone(),
             _ => {
                 let probe = probe_server(&target, &sudo_password)?;
                 let copy = probe.clone();
@@ -910,10 +921,20 @@ pub fn find_binary(chosen: Option<&Path>, arch: &str) -> Option<PathBuf> {
                     && is_linux_binary(p, arch)
             })
             .collect();
-        // With several versions in one directory the newest name wins.
-        found.sort();
+        // With several versions in one directory the highest wins.
+        found.sort_by_cached_key(|p| version_key(&p.to_string_lossy()));
         found.pop()
     })
+}
+
+/// The numbers in a file name, so that 0.10.0 is newer than 0.9.0.
+fn version_key(name: &str) -> Vec<u64> {
+    name.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|part| part.parse().ok())
+        .collect()
 }
 
 /// Private keys in `~/.ssh`, offered as suggestions.
@@ -975,6 +996,11 @@ mod tests {
                 .is_err()
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        assert!(version_key("/d/tw-0.10.0-x86_64") > version_key("/d/tw-0.9.0-x86_64"));
     }
 
     #[test]

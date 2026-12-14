@@ -186,7 +186,8 @@ pub fn answer(
     passphrase: Option<&str>,
 ) -> Option<String> {
     let lower = prompt.to_ascii_lowercase();
-    if lower.contains("passphrase") {
+    // ssh writes this prompt itself; a server's own prompts start with its (user@host).
+    if lower.starts_with("enter passphrase for key ") {
         return passphrase.filter(|p| !p.is_empty()).map(str::to_owned);
     }
     let password = password.filter(|p| !p.is_empty())?;
@@ -518,6 +519,8 @@ trap 'exit 98' HUP INT TERM
 head -c {size} > "$dir/tw"
 [ "$(wc -c < "$dir/tw")" -eq {size} ] || {{ echo "tw was not copied completely" >&2; exit 96; }}
 chmod 700 "$dir/tw"
+# The strict mask was for the copy. apt, packages and tw itself need the usual one.
+umask 022
 "$dir/tw" {args}
 "#
     )
@@ -556,6 +559,7 @@ mod tests {
             Some("phrase")
         );
         assert!(answer("Password:", "root@web1", true, Some("pw"), None).is_some());
+        assert_eq!(ask("(root@jump) Enter your passphrase: "), None);
     }
 
     #[test]
@@ -570,7 +574,7 @@ mod tests {
     #[test]
     fn the_payload_runs_the_bytes_it_receives_and_cleans_up() {
         // A shell script stands in for the binary.
-        let tool = b"#!/bin/sh\nread word; echo \"$1 $word $(dirname \"$0\")\"\n";
+        let tool = b"#!/bin/sh\nread word; echo \"$1 $word $(dirname \"$0\") $(umask)\"\n";
         let script = payload_script("MARK", tool.len(), &["hello".into()]);
         let mut child = Command::new("sh")
             .args(["-c", &script])
@@ -589,6 +593,11 @@ mod tests {
         assert_eq!(words.next(), Some("hello"));
         assert_eq!(words.next(), Some("APPLY"));
         let dir = words.next().unwrap();
+        assert_eq!(
+            words.next(),
+            Some("0022"),
+            "apt must not inherit a strict mask"
+        );
         assert!(dir.contains("tw-client."));
         assert!(!Path::new(dir).exists(), "the temporary copy is removed");
     }

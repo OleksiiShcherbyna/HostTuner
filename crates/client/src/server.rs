@@ -26,7 +26,8 @@ struct Secrets {
     port: u16,
     /// Sent by the page with every request.
     token: String,
-    /// Lets the browser reload the page.
+    /// Lets the browser reload the page. Cookies are shared by every port on 127.0.0.1, so it
+    /// only gets the page without the token; the tab keeps the token in its own storage.
     cookie: String,
     /// In the address that opens the browser; good for one use, because other users of this
     /// computer can see command lines.
@@ -149,14 +150,14 @@ pub fn read_request(stream: impl Read) -> Result<Request, &'static str> {
     Ok(request)
 }
 
-fn page(secrets: &Secrets) -> Response {
+fn page(secrets: &Secrets, token: &str) -> Response {
     let nonce = random_hex(16);
     // The token and the nonce are hexadecimal, and the files are part of the program.
     let html = HTML
         .replace("__STYLE__", CSS)
         .replace("__SCRIPT__", SCRIPT)
         .replace("__NONCE__", &nonce)
-        .replace("__TOKEN__", &secrets.token);
+        .replace("__TOKEN__", token);
     Response {
         status: 200,
         kind: "text/html; charset=utf-8",
@@ -206,8 +207,10 @@ fn respond(shared: &Shared, request: &Request) -> Response {
             if fresh {
                 *ticket = None;
             }
-            if cookie || fresh {
-                page(secrets)
+            if fresh {
+                page(secrets, &secrets.token)
+            } else if cookie {
+                page(secrets, "")
             } else {
                 Response::refuse(
                     403,
@@ -410,7 +413,12 @@ mod tests {
         assert_eq!(get(&format!("/?{ticket}"), &host, ""), 200);
         assert_eq!(get(&format!("/?{ticket}"), &host, ""), 403, "one use");
         let cookie = format!("a=b; twc{}={}", secrets.port, secrets.cookie);
-        assert_eq!(get("/", &host, &cookie), 200, "reload");
+        let reload = respond(
+            shared,
+            &request("GET", "/", &[("Host", &host), ("Cookie", &cookie)]),
+        );
+        assert_eq!(reload.status, 200);
+        assert!(!String::from_utf8_lossy(&reload.body).contains(&secrets.token));
 
         let post = |headers: &[(&str, &str)]| {
             respond(shared, &request("POST", "/api/state", headers)).status

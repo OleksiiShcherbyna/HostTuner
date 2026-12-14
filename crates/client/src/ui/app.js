@@ -1,6 +1,11 @@
 'use strict';
 // All text from servers goes into the page through text nodes, never as markup.
-const TOKEN = document.querySelector('meta[name=twc-token]').content;
+// The token comes with the first page only; a reload of this tab reads it back.
+let TOKEN = document.querySelector('meta[name=twc-token]').content;
+try {
+  if (TOKEN) sessionStorage.setItem('twc-token', TOKEN);
+  else TOKEN = sessionStorage.getItem('twc-token') || '';
+} catch (e) { /* without storage a reload needs a new start of twc */ }
 
 const I18N = {
   ru: {
@@ -34,7 +39,7 @@ const I18N = {
     showPlan: 'Показать план', emptyPlan: 'Подходящих изменений нет: сервер уже настроен или для этого нет оснований.', setting: 'Параметр', change: 'Изменение', why: 'Зачем', needsReboot: 'требует перезагрузки', fullPlan: 'Полное объяснение плана',
     measureBefore: 'Измерить «до»', measureAfter: 'Измерить «после»', hasBaseline: 'Замер «до» уже есть.', noBaseline: 'Сначала нужен замер «до»: без него изменения не применяются.',
     measureWarn: 'Замер нагружает сервер: по пять коротких проходов каждого доступного теста. Не запускайте на нагруженном боевом сервере.', applyPlan: 'Применить план', applyWarn: 'Изменения записываются в журнал и откатываются одной кнопкой. Сервер не перезагружается.',
-    applied: 'Применено. Номер изменения: {id}', compare: 'Сравнить', keep: 'Оставить', kept: 'Изменения оставлены. Откатить можно в разделе «История».', before: 'до', after: 'после', better: 'лучше', worse: 'хуже', nodiff: 'без разницы', unconfirmed: 'не подтверждено', notes: 'Замечания',
+    applied: 'Применено. Номер изменения: {id}', expired: 'Изменение {id} не подтверждено вовремя: сервер возвращает прежние настройки. Проверьте историю.', compare: 'Сравнить', keep: 'Оставить', kept: 'Изменения оставлены. Откатить можно в разделе «История».', before: 'до', after: 'после', better: 'лучше', worse: 'хуже', nodiff: 'без разницы', unconfirmed: 'не подтверждено', notes: 'Замечания',
     services: 'Службы, ждущие перезапуска', restart: 'Перезапустить выбранные', noServices: 'Нет служб, ждущих перезапуска.', notRestartable: 'перезапустится при перезагрузке', restartWarn: 'Каждая служба будет на мгновение недоступна.', needrestartMissing: 'Не удалось проверить:',
     containers: 'Контейнеры', advice: 'Советы', noAdvice: 'Замечаний нет.', health: 'Проверка здоровья, с', limit: 'Лимит памяти', restarts: 'Перезапуски', none: 'нет',
     history: 'Что Tunewright менял на этом сервере', noHistory: 'Tunewright здесь ещё ничего не менял.', undo: 'Откатить', when: 'Когда', state: 'Состояние', what: 'Что',
@@ -77,7 +82,7 @@ const I18N = {
     showPlan: 'Show the plan', emptyPlan: 'There are no suitable changes: the server is already set up or nothing justifies a change.', setting: 'Setting', change: 'Change', why: 'Why', needsReboot: 'needs a reboot', fullPlan: 'Full explanation of the plan',
     measureBefore: 'Measure before', measureAfter: 'Measure after', hasBaseline: 'A baseline already exists.', noBaseline: 'A baseline is needed first: without it nothing is applied.',
     measureWarn: 'A measurement loads the server: five short rounds of every available test. Do not run it on a busy production server.', applyPlan: 'Apply the plan', applyWarn: 'Changes are journalled and can be rolled back with one button. The server is not rebooted.',
-    applied: 'Applied. Change ID: {id}', compare: 'Compare', keep: 'Keep', kept: 'The changes stay. You can roll them back under History.', before: 'before', after: 'after', better: 'better', worse: 'worse', nodiff: 'no difference', unconfirmed: 'unconfirmed', notes: 'Notes',
+    applied: 'Applied. Change ID: {id}', expired: 'Change {id} was not confirmed in time: the server restores the previous settings. Check the history.', compare: 'Compare', keep: 'Keep', kept: 'The changes stay. You can roll them back under History.', before: 'before', after: 'after', better: 'better', worse: 'worse', nodiff: 'no difference', unconfirmed: 'unconfirmed', notes: 'Notes',
     services: 'Services waiting for a restart', restart: 'Restart selected', noServices: 'No service is waiting for a restart.', notRestartable: 'restarts at the next reboot', restartWarn: 'Each service is unavailable for a moment.', needrestartMissing: 'Could not check:',
     containers: 'Containers', advice: 'Advice', noAdvice: 'Nothing to point out.', health: 'Health check, s', limit: 'Memory limit', restarts: 'Restarts', none: 'none',
     history: 'What Tunewright changed on this server', noHistory: 'Tunewright has not changed anything here yet.', undo: 'Roll back', when: 'When', state: 'State', what: 'What',
@@ -179,8 +184,17 @@ async function start(action, ids, params, consent) {
     toast(error.message, 'error');
     return [];
   }
-  const finished = jobs.map((id) => new Promise((resolve) => ui.waiting.set(id, resolve)));
-  jobs.forEach((id, i) => { (ui.jobs[ids[i]] ||= {})[action] = { id, server: ids[i], action, state: 'queued' }; });
+  const finished = jobs.map((id, i) => {
+    const byAction = (ui.jobs[ids[i]] ||= {});
+    // A very quick job may already have been fetched by the timer.
+    if (ui.fetched.has(id)) {
+      const job = byAction[action];
+      if (job?.state === 'failed') toast(serverById(ids[i])?.name + ': ' + job.error, 'error');
+      return Promise.resolve(job);
+    }
+    byAction[action] = { id, server: ids[i], action, state: 'queued' };
+    return new Promise((resolve) => ui.waiting.set(id, resolve));
+  });
   poll();
   return Promise.all(finished);
 }
@@ -234,9 +248,18 @@ function finishedJob(job) {
 
 // ---------------------------------------------------------------- dialogs
 
-function modal(title, body, buttons) {
+function modal(title, body, buttons, onClose) {
   const overlay = h('div', { class: 'overlay' });
-  const close = () => { overlay.classList.add('closing'); setTimeout(() => overlay.remove(), 140); };
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    onClose?.();
+    overlay.classList.add('closing');
+    // Nothing in a closing dialog can be pressed a second time.
+    overlay.inert = true;
+    setTimeout(() => overlay.remove(), 140);
+  };
   overlay.append(h('div', { class: 'modal stack', role: 'dialog', 'aria-modal': 'true' },
     h('h2', null, title), body,
     h('div', { class: 'row' }, h('span', { class: 'spacer' }), buttons(close))));
@@ -260,7 +283,8 @@ function consent({ words, lines, ids, run, danger }) {
   const close = modal(t('confirmTitle'), body, (done) => [
     h('button', { onclick: done }, t('cancel')), button,
   ]);
-  const go = () => { if (button.disabled) return; close(); run(words); };
+  let sent = false;
+  const go = () => { if (sent || button.disabled) return; sent = true; close(); run(words); };
   button.addEventListener('click', go);
   inputs.forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }));
 }
@@ -272,16 +296,15 @@ function askHostKey(job) {
   const server = serverById(job.server);
   const body = h('div', { class: 'stack' }, h('p', null, t('hostText', { name: server?.name })), h('pre', null, job.fingerprints.join('\n')));
   modal(t('hostTitle'), body, (close) => [
-    h('button', { onclick: () => { ui.hostAsked.delete(key); close(); } }, t('cancel')),
+    h('button', { onclick: close }, t('cancel')),
     h('button', { class: 'primary', onclick: async () => {
       close();
-      ui.hostAsked.delete(key);
       try {
         await api('/api/trust', { id: job.server, fingerprints: job.fingerprints });
         start('overview', [job.server]);
       } catch (error) { toast(error.message, 'error'); }
     } }, t('trust')),
-  ]);
+  ], () => ui.hostAsked.delete(key));
 }
 
 function serverDialog(server) {
@@ -322,18 +345,25 @@ function serverDialog(server) {
     h('button', { class: 'primary', onclick: save }, t('save')),
   ]);
   toggle();
+  let saving = false;
   async function save() {
+    if (saving) return;
+    saving = true;
     const request = Object.fromEntries(Object.entries(fields).map(([k, input]) => [k, input.value]));
     if (server) request.id = server.id;
     try {
       const { id } = await api('/api/server', request);
       close();
+      if (server && (server.host !== request.host.trim() || String(server.port || '') !== request.port.trim() || server.user !== request.user.trim())) {
+        delete ui.jobs[id];
+        delete ui.forms[id];
+      }
       ui.selected = id;
       ui.tab = 'overview';
       delete ui.overview[id];
       await poll();
       start('overview', [id]);
-    } catch (error) { toast(error.message, 'error'); }
+    } catch (error) { saving = false; toast(error.message, 'error'); }
   }
   body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') save(); });
 }
@@ -382,7 +412,11 @@ async function upgrade(ids, choose) {
   toast(t('preparing'));
   const previews = await Promise.all(plans.map((p) => start('preview-upgrade', [p.id], p.params)));
   const ready = plans.map((p, i) => ({ ...p, job: previews[i][0] })).filter((p) => p.job?.state === 'done' && p.job.result.length);
-  if (!ready.length) { toast(t('noChange')); return; }
+  if (!ready.length) {
+    // A failed preview has already said why.
+    if (previews.every((jobs) => jobs[0]?.state === 'done')) toast(t('noChange'));
+    return;
+  }
   const lines = h('div', { class: 'stack' }, ready.map((p) => {
     const skipped = p.job.result.filter((x) => (p.skip || p.params.skip || []).includes(x.name)).map((x) => x.name);
     return h('div', { class: 'stack' },
@@ -414,12 +448,17 @@ function applyFix(ids, fix) {
   } });
 }
 
+/** The last line `tw` printed: what happened, without the question before it. */
+const outcome = (job) => job.result.text.trim().split('\n').pop();
+
 function confirmPending(list) {
   consent({ words: ['ACCESS OK'], lines: h('p', null, t('pendingHint')), ids: [...new Set(list.map((p) => p.server))], run: async (words) => {
     for (const p of list) {
       const action = p.kind === 'fix' ? 'fix-confirm' : 'net-confirm';
       const [job] = await start(action, [p.server], { id: p.id }, words);
-      if (job?.state === 'done') toast(serverById(p.server)?.name + ': ' + job.result.text, 'good');
+      if (job?.state !== 'done') continue;
+      if (p.kind === 'net') form(p.server).needsConfirm = false;
+      toast(serverById(p.server)?.name + ': ' + outcome(job), 'good');
     }
   } });
 }
@@ -428,9 +467,9 @@ function rollback(id, kind, change) {
   consent({ words: ['ROLLBACK'], lines: h('p', { class: 'mono small' }, change), ids: [id], danger: true, run: async (words) => {
     const [job] = await start(kind === 'fix' ? 'fix-rollback' : 'rollback', [id], { id: change }, words);
     if (job?.state === 'done') {
-      toast(job.result.text, 'good');
+      toast(outcome(job), 'good');
       const f = form(id);
-      if (f.applied === change) { f.applied = null; f.measuredAfter = false; f.finished = true; }
+      if (f.applied === change) { f.needsConfirm = false; f.applied = null; f.measuredAfter = false; f.finished = true; }
       if (resultOf(id, 'history')) start('history', [id]);
     }
   } });
@@ -440,9 +479,8 @@ function pendingBanners() {
   const list = ui.data?.pending || [];
   if (!list.length) return null;
   return h('div', { class: 'stack' }, list.map((p) => {
-    const left = Math.max(0, p.deadline - ui.data.now);
     return h('div', { class: 'banner' },
-      h('span', { class: 'countdown' }, Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')),
+      h('span', { class: 'countdown', 'data-deadline': p.deadline }),
       h('div', { class: 'grow' }, h('strong', null, serverById(p.server)?.name + ' — ' + t('pending', { what: p.what })), h('div', { class: 'muted small' }, t('pendingHint'))),
       h('button', { class: 'primary', disabled: isBusy(p.server, p.kind === 'fix' ? 'fix-confirm' : 'net-confirm'), onclick: () => confirmPending([p]) }, t('confirmAccess')),
       h('button', { class: 'danger', onclick: () => rollback(p.server, p.kind, p.id) }, t('rollback')));
@@ -465,6 +503,9 @@ function meterFill(fraction, color) {
   return fill;
 }
 const gib = (kib) => (kib ? (kib / 1048576).toFixed(1) + ' GiB' : '?');
+/** `sda (214748364800 bytes)` as `sda 200 GiB`, without loop, RAM and optical devices. */
+const realDisks = (list) => list.filter((d) => !/^(loop|ram|zram|sr)\d/.test(d))
+  .map((d) => d.replace(/\((\d+) bytes\)/, (_, n) => (n / 1073741824).toFixed(0) + ' GiB')).join(', ');
 const stamp = (seconds) => (seconds ? new Date(seconds * 1000).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-GB') : '—');
 
 function overviewTab(s) {
@@ -478,7 +519,7 @@ function overviewTab(s) {
   const order = { problem: 0, warn: 1, info: 2, ok: 3 };
   const rows = [
     ['system', scan.os], ['kernel', `${scan.kernel || '?'} (${scan.architecture})`], ['cpu', `${scan.cpu_count || '?'} × ${scan.cpu_model || '?'}`],
-    ['memory', gib(scan.memory_total_kib)], ['virt', scan.virtualization || t('no')], ['disks', (scan.disks || []).join(', ')],
+    ['memory', gib(scan.memory_total_kib)], ['virt', scan.virtualization || t('no')], ['disks', realDisks(scan.disks || [])],
     ['network', (scan.interfaces || []).join(', ')], ['firewall', scan.firewall || '?'], ['ports', (scan.listening_ports || []).join(', ')],
   ];
   return [head, failure(s.id, 'overview'), progress(s.id, 'overview'),
@@ -498,9 +539,9 @@ function diagnoseTab(s) {
   const f = form(s.id);
   const d = resultOf(s.id, 'diagnose');
   const controls = h('div', { class: 'card row' },
-    h('label', { class: 'field' }, h('span', null, t('seconds')), h('input', { id: 'seconds', type: 'number', min: 1, max: 60, value: f.seconds, oninput: (e) => { f.seconds = Number(e.target.value); } })),
+    h('label', { class: 'field' }, h('span', null, t('seconds')), h('input', { id: 'seconds', inputmode: 'numeric', value: f.seconds, oninput: (e) => { f.seconds = e.target.value.replace(/\D/g, '').slice(0, 2); } })),
     h('label', { class: 'field grow' }, h('span', null, t('peer')), h('input', { id: 'peer', value: f.peer, placeholder: 'db.internal:5432', oninput: (e) => { f.peer = e.target.value.trim(); } })),
-    actionButton(s.id, 'diagnose', t('run'), () => ({ seconds: f.seconds || 5, peer: f.peer })));
+    actionButton(s.id, 'diagnose', t('run'), () => ({ seconds: Number(f.seconds) || 5, peer: f.peer })));
   const out = [controls, failure(s.id, 'diagnose'), progress(s.id, 'diagnose')];
   if (!d) return out;
   const hot = (value, warn) => (value >= warn ? 'var(--serious)' : 'var(--accent)');
@@ -610,9 +651,10 @@ function tuneTab(s) {
   const current = plan && plan.profile === f.profile ? plan : null;
   const applied = f.applied;
   const pending = (ui.data.pending || []).find((p) => p.server === s.id && p.kind === 'net');
+  const expired = !!applied && f.needsConfirm && !pending;
   const hasBaseline = current?.baseline || resultOf(s.id, 'measure') !== null && !f.applied;
   const comparisonData = resultOf(s.id, 'compare');
-  const stage = comparisonData && applied ? 5 : f.measuredAfter ? 5 : applied ? (pending ? 3 : 4) : current ? (hasBaseline ? 2 : 1) : 0;
+  const stage = comparisonData && applied ? 5 : f.measuredAfter ? 5 : applied ? (pending ? 3 : 4) : current?.items.length ? (hasBaseline ? 2 : 1) : 0;
   const out = [h('div', { class: 'steps' }, [1, 2, 3, 4, 5, 6].map((n, i) => h('div', { class: 'step ' + (i < stage ? 'done' : i === stage ? 'now' : '') }, t('s' + n))))];
   const select = h('select', { id: 'profile', class: 'inline', disabled: !!applied, onchange: (e) => { f.profile = e.target.value; render(); } },
     ['common', 'web', 'database', 'blockchain', 'low-latency', 'files'].map((p) => h('option', { value: p }, t('p_' + p))));
@@ -645,12 +687,15 @@ function tuneTab(s) {
           lines: h('div', { class: 'stack' }, h('pre', null, current.pins.join('\n')), h('div', { class: 'banner' }, t('applyWarn'))),
           run: async (words) => {
             const [job] = await start('apply', [s.id], { profile: f.profile, pins: current.pins, reboot }, words);
-            if (job?.state === 'done') { f.applied = job.result.id; f.measuredAfter = false; f.finished = false; delete ui.jobs[s.id].compare; render(); }
+            if (job?.state === 'done') { f.applied = job.result.id; f.needsConfirm = job.result.needs_confirm; f.measuredAfter = false; f.finished = false; delete ui.jobs[s.id].compare; render(); }
             else start('plan', [s.id], { profile: f.profile });
           },
         }) }, t('applyPlan')))));
   }
-  if (applied) {
+  if (expired) {
+    out.push(h('div', { class: 'banner error' }, h('div', { class: 'grow' }, t('expired', { id: applied })),
+      h('button', { onclick: () => { f.applied = null; f.needsConfirm = false; start('history', [s.id]); ui.tab = 'history'; render(); } }, t('t_history'))));
+  } else if (applied) {
     out.push(card(null, h('p', null, t('applied', { id: applied })),
       h('div', { class: 'row' },
         h('button', { class: 'primary', disabled: !!pending || isBusy(s.id, 'measure'), onclick: () => measure(true) }, t('measureAfter')),
@@ -675,7 +720,7 @@ function servicesTab(s) {
     h('td', { class: 'mono' }, x.name), h('td', { class: 'muted small' }, x.may_restart ? '' : t('notRestartable'))))),
     h('div', { class: 'row' }, h('button', { class: 'primary', disabled: !chosen.length, onclick: () => consent({
       words: ['RESTART'], ids: [s.id], danger: true, lines: h('div', { class: 'stack' }, h('pre', null, chosen.join('\n')), h('p', null, t('restartWarn'))),
-      run: async (words) => { const [job] = await start('restart', [s.id], { services: chosen }, words); if (job?.state === 'done') toast(job.result.text, 'good'); f.services.clear(); start('services', [s.id]); },
+      run: async (words) => { const [job] = await start('restart', [s.id], { services: chosen }, words); if (job?.state === 'done') toast(outcome(job), 'good'); f.services.clear(); start('services', [s.id]); },
     }) }, t('restart')))));
   return out;
 }
@@ -847,19 +892,28 @@ function render(force) {
   // `checked` and `value` are properties, so they are added to the comparison by hand.
   const inputs = [...draft.querySelectorAll('input, select')].map((i) => `${i.checked}${i.value}${i.disabled}`).join();
   const key = draft.innerHTML + inputs;
-  if (!force && key === ui.seen) return;
+  if (!force && key === ui.seen) return tick();
   ui.seen = key;
   const focused = document.activeElement?.id;
   const caret = document.activeElement?.selectionStart;
   const scrolls = [...app.querySelectorAll('.scroll[id], pre')].map((n) => n.scrollTop);
   const open = [...app.querySelectorAll('details[open][id]')].map((n) => n.id);
   app.replaceChildren(...draft.childNodes);
+  tick();
   app.querySelectorAll('.scroll[id], pre').forEach((n, i) => { n.scrollTop = scrolls[i] || 0; });
   open.forEach((id) => { const d = document.getElementById(id); if (d) d.open = true; });
   app.querySelectorAll('.log').forEach((n) => { n.scrollTop = n.scrollHeight; });
   if (focused) {
     const node = document.getElementById(focused);
     if (node) { node.focus(); try { if (caret !== undefined) node.setSelectionRange(caret, caret); } catch (e) { /* not a text field */ } }
+  }
+}
+
+function tick() {
+  for (const node of document.querySelectorAll('.countdown')) {
+    const left = Math.max(0, Number(node.dataset.deadline) - ui.data.now);
+    const text = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+    if (node.textContent !== text) node.textContent = text;
   }
 }
 
