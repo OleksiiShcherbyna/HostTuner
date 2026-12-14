@@ -4,6 +4,7 @@
 
 First release candidate.
 
+- `tw report --full`: one report with the server, audit, plan, latency review and measurements, as Markdown or a self-contained HTML page (`-o report.html`).
 - Read-only: `tw scan`, `tw plan`, `tw audit` (SSH, firewall, updates, permissions, open ports, services), `tw node`, `tw kernel check`.
 - Guided wizard (`sudo tw`) and `sudo tw run`: nine steps with typed consent, charts and a text analysis of before/after measurements.
 - Profiles: `web`, `low-latency`, `database`, `files`, `validator-base`, `ethereum-node`, `common`. Settings that need evidence (swap pressure, NVMe, a running database or file service, bare metal) stay off without it.

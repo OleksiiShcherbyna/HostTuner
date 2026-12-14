@@ -93,7 +93,7 @@ enum Command {
     Report {
         #[arg(long, value_enum, default_value = "text")]
         format: Format,
-        /// One Markdown file with the server, security audit, plan, latency review and measurements.
+        /// One file (Markdown, or HTML if the output name ends in .html) with the server, security audit, plan, latency review and measurements.
         #[arg(long)]
         full: bool,
         /// Profile for the plan in the full report.
@@ -438,6 +438,11 @@ fn main() -> anyhow::Result<()> {
             });
             match output {
                 Some(path) => {
+                    let text = if path.extension().is_some_and(|e| e == "html") {
+                        fullreport::to_html(&text)
+                    } else {
+                        text
+                    };
                     std::fs::write(&path, text)?;
                     println!("Report written to {}", path.display());
                 }
