@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Release builds for the Mac run on the macos-15 runner (macos-latest was never given to us).
+
 ## 0.2.3
 
 - The self-update picks the highest published version, not GitHub's "latest" (which is the release made last).
