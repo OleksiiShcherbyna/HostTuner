@@ -3,6 +3,7 @@
 mod dialogs;
 mod tabs;
 mod ui;
+mod updater;
 
 use dialogs::{Block, Command, Done, Palette, Panel, ServerForm};
 use gpui::{
@@ -24,7 +25,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tw_client::{
@@ -77,6 +78,9 @@ pub struct Twc {
     pub open: HashSet<String>,
     /// What was loaded on its own when a tab was opened, once per server.
     auto: HashSet<(u64, &'static str)>,
+    /// The client's own update: found, downloading, ready.
+    pub update: Arc<Mutex<updater::State>>,
+    update_seen: String,
     focus: gpui::FocusHandle,
     host_asked: HashSet<String>,
 }
@@ -271,6 +275,8 @@ impl Twc {
             ticks: 0,
             open: HashSet::new(),
             auto: HashSet::new(),
+            update: updater::start(),
+            update_seen: String::new(),
             focus: cx.focus_handle(),
         };
         window.focus(&this.focus, cx);
@@ -326,9 +332,22 @@ impl Twc {
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.update_label();
+        let mut changed = shown != self.update_seen;
+        if changed
+            && let updater::State::Failed(e) = self
+                .update
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        {
+            let text = self.trf("updateFailed", &[("e", e)]);
+            self.toast(NotificationType::Error, text, window, cx);
+        }
+        self.update_seen = shown;
         let before = self.m.data.clone();
         let finished = self.m.poll();
-        let mut changed = !finished.is_empty() || self.m.data != before;
+        changed |= !finished.is_empty() || self.m.data != before;
         for job in &finished {
             self.on_finished(job, window, cx);
         }
@@ -538,6 +557,56 @@ impl Twc {
         );
     }
 
+    fn update_label(&self) -> String {
+        updater::label(&self.update.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The icon that says a new version is there: it loads, then offers to install it.
+    fn update_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self
+            .update
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match state {
+            updater::State::Loading(v) => Some(
+                ui::chip(cx.theme().primary, self.trf("updateLoading", &[("v", v)]))
+                    .into_any_element(),
+            ),
+            updater::State::Installing(v) => Some(
+                ui::chip(
+                    cx.theme().primary,
+                    self.trf("updateInstalling", &[("v", v)]),
+                )
+                .into_any_element(),
+            ),
+            updater::State::Ready { version, .. } => Some(
+                Button::new("update")
+                    .primary()
+                    .small()
+                    .label(self.trf("updateTo", &[("v", version)]))
+                    .on_click(cx.listener(|this, _, window, cx| this.install_update(window, cx)))
+                    .into_any_element(),
+            ),
+            _ => None,
+        }
+    }
+
+    fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let busy = self.m.data["jobs"].as_array().is_some_and(|j| {
+            j.iter()
+                .any(|j| matches!(j["state"].as_str(), Some("queued" | "running")))
+        });
+        if busy {
+            let text = self.tr("updateBusy");
+            self.toast(NotificationType::Warning, text, window, cx);
+            return;
+        }
+        let state = self.update.clone();
+        updater::install(state);
+        cx.notify();
+    }
+
     /// The thin strip at the bottom, as in Zed: how many servers, what is running now.
     fn status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let jobs = self.m.data["jobs"].as_array().cloned().unwrap_or_default();
@@ -622,6 +691,7 @@ impl Twc {
                     .child("Tunewright"),
             )
             .child(div().flex_1())
+            .when_some(self.update_button(cx), |d, b| d.child(b))
             .child(
                 Button::new("palette")
                     .ghost()

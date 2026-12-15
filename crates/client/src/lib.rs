@@ -7,6 +7,7 @@ pub mod model;
 pub mod report;
 pub mod ssh;
 pub mod state;
+pub mod update;
 
 /// Random bytes from the operating system as hexadecimal text.
 pub fn random_hex(bytes: usize) -> String {

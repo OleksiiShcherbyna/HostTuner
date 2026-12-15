@@ -291,7 +291,12 @@
   "riskLabel": "Риск",
   "effectLabel": "Что даст",
   "fixReady": "можно применить",
-  "fixBlocked": "сейчас нельзя"
+  "fixBlocked": "сейчас нельзя",
+  "updateTo": "⬆ Обновить до {v} и перезапустить",
+  "updateLoading": "⬇ Загрузка {v}…",
+  "updateInstalling": "Устанавливаю {v}…",
+  "updateFailed": "Не удалось обновить клиент: {e}",
+  "updateBusy": "Сейчас идёт задача на сервере. Обновите клиент, когда она закончится."
  },
  "en": {
   "subtitle": "server tuning",
@@ -576,6 +581,11 @@
   "riskLabel": "Risk",
   "effectLabel": "What it does",
   "fixReady": "ready to apply",
-  "fixBlocked": "cannot be applied now"
+  "fixBlocked": "cannot be applied now",
+  "updateTo": "⬆ Update to {v} and restart",
+  "updateLoading": "⬇ Downloading {v}…",
+  "updateInstalling": "Installing {v}…",
+  "updateFailed": "The client could not be updated: {e}",
+  "updateBusy": "A task is running on a server. Update the client when it has finished."
  }
 }
