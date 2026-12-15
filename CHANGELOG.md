@@ -5,6 +5,12 @@
 - The window opens with a registration (once) and a sign-in (every start): a login and a password kept only as a salted Argon2id hash in `account.json` on this computer, then the program fades in. Three wrong answers in a row slow the next tries down.
 - Security score (0-100) in the overview, with the change since the last check; `tw audit` prints it too.
 - Dialogs: one style of field labels, a line above the buttons.
+- Sign-in screen with a drawn picture (`cargo xtask art`) and a "Remember me" box: a random token, its hash in `account.json`, the token itself in the Mac keychain (a private file elsewhere). "Quit" signs out.
+- Overview rebuilt: score, four doors to the tabs, problems first, notes folded. "Tuning" became "Optimization" with template cards.
+- Programs: an Install button on every row, a Sysadmin, Storage and hardware and Backups catalogue. A program found by its own name counts as installed (Docker from `docker-ce`); such programs are never installed twice or removed by Tunewright.
+- The hypervisor is named (KVM, VMware, Hyper-V …, with the hosting company) from `systemd-detect-virt`, `lscpu` and DMI; containers are named too.
+- Monitoring tab: live graphs of CPU, memory, network, disk, load and connections, read every three seconds over SSH while the tab is open (`tw metrics`).
+- Containers tab: state, CPU and memory per container, logs, start, stop and restart one container after a typed word (`tw docker`).
 
 ## 0.2.4
 

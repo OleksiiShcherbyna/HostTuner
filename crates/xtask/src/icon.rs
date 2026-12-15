@@ -14,11 +14,11 @@ const BODY: f32 = 824.0;
 const MARGIN: f32 = (SIZE as f32 - BODY) / 2.0;
 const RADIUS: f32 = 185.0;
 
-fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
+pub(crate) fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color::from_rgba8(r, g, b, (a.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
-fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
+pub(crate) fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
     let r = r.min(w / 2.0).min(h / 2.0);
     // The curve constant of a quarter circle.
     let k = r * 0.552_284_8;
@@ -36,22 +36,22 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
     p.finish().expect("a rounded rectangle")
 }
 
-fn circle(cx: f32, cy: f32, r: f32) -> Path {
+pub(crate) fn circle(cx: f32, cy: f32, r: f32) -> Path {
     PathBuilder::from_circle(cx, cy, r).expect("a circle")
 }
 
-fn fill(pixmap: &mut Pixmap, path: &Path, paint: &Paint) {
+pub(crate) fn fill(pixmap: &mut Pixmap, path: &Path, paint: &Paint) {
     pixmap.fill_path(path, paint, FillRule::Winding, Transform::identity(), None);
 }
 
-fn solid(color: Color) -> Paint<'static> {
+pub(crate) fn solid(color: Color) -> Paint<'static> {
     let mut paint = Paint::default();
     paint.set_color(color);
     paint.anti_alias = true;
     paint
 }
 
-fn linear(from: (f32, f32), to: (f32, f32), stops: Vec<(f32, Color)>) -> Paint<'static> {
+pub(crate) fn linear(from: (f32, f32), to: (f32, f32), stops: Vec<(f32, Color)>) -> Paint<'static> {
     let shader = LinearGradient::new(
         Point::from_xy(from.0, from.1),
         Point::from_xy(to.0, to.1),
@@ -70,7 +70,7 @@ fn linear(from: (f32, f32), to: (f32, f32), stops: Vec<(f32, Color)>) -> Paint<'
     }
 }
 
-fn glow(cx: f32, cy: f32, r: f32, color: Color) -> Paint<'static> {
+pub(crate) fn glow(cx: f32, cy: f32, r: f32, color: Color) -> Paint<'static> {
     let mut clear = color;
     clear.set_alpha(0.0);
     let shader = RadialGradient::new(

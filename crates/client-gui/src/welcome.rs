@@ -2,9 +2,9 @@
 //! The left half is the picture, the right half the form.
 use crate::Twc;
 use gpui::{
-    Animation, AnimationExt as _, AppContext as _, Context, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement, Render, StatefulInteractiveElement as _, Styled, Window, div,
-    ease_out_quint, linear_color_stop, linear_gradient, px, relative, rgb, rgba,
+    Animation, AnimationExt as _, AppContext as _, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement, Render, StatefulInteractiveElement as _, Styled, StyledImage as _,
+    Window, div, ease_out_quint, linear_color_stop, linear_gradient, px, relative, rgb, rgba,
 };
 use gpui_component::{
     ActiveTheme, Sizable, StyledExt,
@@ -33,6 +33,8 @@ pub struct Welcome {
     repeat: Entity<InputState>,
     error: Option<String>,
     forgot: bool,
+    remember: bool,
+    art: std::sync::Arc<gpui::Image>,
     fails: u32,
     locked_until: Option<Instant>,
 }
@@ -86,6 +88,11 @@ impl Welcome {
             repeat,
             error: None,
             forgot: false,
+            remember: false,
+            art: std::sync::Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                include_bytes!("../assets/welcome.png").to_vec(),
+            )),
             fails: 0,
             locked_until: None,
         }
@@ -119,6 +126,10 @@ impl Welcome {
         };
         match result {
             Ok(()) => {
+                if self.remember {
+                    // Failing to keep it only means the form returns next time.
+                    let _ = account::remember(&self.dir);
+                }
                 self.owner.update(cx, |twc, cx| twc.enter(window, cx));
             }
             Err(key) => {
@@ -149,27 +160,6 @@ impl Welcome {
             )
             .child(Input::new(input))
     }
-}
-
-/// A soft round light: rings that grow fainter towards the edge.
-fn glow(size: f32, color: u32, alpha: f32) -> gpui::Div {
-    let rings = 14;
-    let mut orb = div().relative().size(px(size));
-    for i in 0..rings {
-        let s = size * (1.0 - i as f32 / rings as f32);
-        let mut c: Hsla = rgb(color).into();
-        c.a = alpha / rings as f32 * 1.6;
-        orb = orb.child(
-            div()
-                .absolute()
-                .top(px((size - s) / 2.))
-                .left(px((size - s) / 2.))
-                .size(px(s))
-                .rounded_full()
-                .bg(c),
-        );
-    }
-    orb
 }
 
 /// Three sliders on a gradient tile: the same picture as the application icon.
@@ -231,68 +221,77 @@ impl Render for Welcome {
                 .child(div().text_color(rgba(0xe5e7ebdd)).child(t(lang, key)))
         };
 
-        // The picture.
+        // The picture fills the left half; the name is above it, the promise below it.
         let art = div()
             .relative()
             .flex_1()
             .h_full()
             .overflow_hidden()
-            .bg(linear_gradient(
-                150.,
-                linear_color_stop(rgb(0x0b1026), 0.),
-                linear_color_stop(rgb(0x241a5e), 1.),
-            ))
+            .bg(rgb(0x0b1026))
             .child(
-                div()
+                gpui::img(self.art.clone())
                     .absolute()
-                    .left(relative(0.55))
-                    .top(px(-120.))
-                    .child(glow(520., 0x6366f1, 0.55)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(-140.))
-                    .bottom(px(-180.))
-                    .child(glow(560., 0x06b6d4, 0.40)),
-            )
-            .child(
-                v_flex()
                     .size_full()
-                    .px_12()
-                    .gap_5()
-                    .justify_center()
-                    .child(logo(76.))
+                    .object_fit(gpui::ObjectFit::Cover),
+            )
+            // A dark veil at the foot, so the words stay readable on the grid.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .w_full()
+                    .h(relative(0.5))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(rgba(0x05081e00), 0.),
+                        linear_color_stop(rgba(0x05081ee6), 1.),
+                    )),
+            )
+            .child(
+                h_flex()
+                    .absolute()
+                    .left_10()
+                    .top_8()
+                    .gap_3()
+                    .items_center()
+                    .child(logo(44.))
                     .child(
                         div()
-                            .text_size(px(34.))
+                            .text_size(px(22.))
                             .font_bold()
                             .text_color(rgb(0xffffff))
                             .child(t(lang, "welcomeTitle")),
-                    )
+                    ),
+            )
+            .child(
+                v_flex()
+                    .absolute()
+                    .left_10()
+                    .bottom_10()
+                    .right_10()
+                    .gap_4()
                     .child(
                         div()
-                            .max_w(px(360.))
-                            .text_color(rgba(0xc7d2feee))
+                            .max_w(px(420.))
+                            .text_size(px(20.))
+                            .font_semibold()
+                            .text_color(rgb(0xffffff))
                             .child(t(lang, "welcomeTag")),
                     )
                     .child(
                         v_flex()
-                            .gap_3()
-                            .mt_4()
+                            .gap_2()
                             .child(feature("featOne"))
                             .child(feature("featTwo"))
                             .child(feature("featThree")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgba(0xa5b4fcb3))
+                            .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                     ),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_12()
-                    .bottom_6()
-                    .text_xs()
-                    .text_color(rgba(0xa5b4fc99))
-                    .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
             );
 
         // The form.
@@ -322,6 +321,15 @@ impl Render for Welcome {
         if let Some(error) = &self.error {
             form = form.child(crate::ui::banner(cx, error.clone(), true));
         }
+        form = form.child(
+            gpui_component::checkbox::Checkbox::new("welcome-remember")
+                .label(t(lang, "rememberMe"))
+                .checked(self.remember)
+                .on_click(cx.listener(|this, v: &bool, _, cx| {
+                    this.remember = *v;
+                    cx.notify();
+                })),
+        );
         form = form.child(
             Button::new("welcome-go")
                 .primary()

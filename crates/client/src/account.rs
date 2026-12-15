@@ -16,6 +16,21 @@ pub fn exists(dir: &Path) -> bool {
     file(dir).is_file()
 }
 
+fn read_record(dir: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(file(dir)).ok()?).ok()
+}
+
+fn write_record(dir: &Path, record: &Value) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = file(dir);
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(record).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    crate::ssh::private(&path, 0o600).map_err(|e| e.to_string())
+}
+
 /// The login of the saved account, to fill the sign-in form.
 pub fn login(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(file(dir)).ok()?;
@@ -78,14 +93,120 @@ pub fn register(dir: &Path, login: &str, password: &str, repeat: &str) -> Result
         "hash": hex(&hash(password, &salt)?),
         "version": 1,
     });
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let path = file(dir);
-    std::fs::write(
-        &path,
-        serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    write_record(dir, &record)
+}
+
+// ---- "remember me": a random token. Its hash is in the account file; the token itself is kept
+// in the login keychain on a Mac, and in a private file of the folder elsewhere. Whoever can read
+// that place can open the program, so it is a choice of the person, off unless ticked.
+
+const KEYCHAIN_SERVICE: &str = "com.tunewright.twc";
+
+fn token_file(dir: &Path) -> PathBuf {
+    dir.join("remember.token")
+}
+
+fn store_token(dir: &Path, token: &str) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        let ok = std::process::Command::new("security")
+            .args([
+                "add-generic-password",
+                "-U",
+                "-a",
+                "remember",
+                "-s",
+                KEYCHAIN_SERVICE,
+                "-w",
+                token,
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            return Ok(());
+        }
+        // No keychain to use: the private file below is the way left.
+    }
+    let path = token_file(dir);
+    std::fs::write(&path, token).map_err(|e| e.to_string())?;
     crate::ssh::private(&path, 0o600).map_err(|e| e.to_string())
+}
+
+fn load_token(dir: &Path) -> Option<String> {
+    if cfg!(target_os = "macos") {
+        let out = std::process::Command::new("security")
+            .args([
+                "find-generic-password",
+                "-a",
+                "remember",
+                "-s",
+                KEYCHAIN_SERVICE,
+                "-w",
+            ])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        if out.status.success() {
+            return Some(String::from_utf8_lossy(&out.stdout).trim().to_owned());
+        }
+    }
+    std::fs::read_to_string(token_file(dir))
+        .ok()
+        .map(|t| t.trim().to_owned())
+}
+
+fn clear_token(dir: &Path) {
+    if cfg!(target_os = "macos") {
+        let _ = std::process::Command::new("security")
+            .args([
+                "delete-generic-password",
+                "-a",
+                "remember",
+                "-s",
+                KEYCHAIN_SERVICE,
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    let _ = std::fs::remove_file(token_file(dir));
+}
+
+/// Stay signed in on this computer: from the next start the program opens without the form.
+pub fn remember(dir: &Path) -> Result<(), String> {
+    let mut record = read_record(dir).ok_or("noAccount")?;
+    let token = crate::random_hex(32);
+    let mut salt = [0u8; 16];
+    getrandom::fill(&mut salt).map_err(|e| e.to_string())?;
+    record["remember"] = json!({"salt": hex(&salt), "hash": hex(&hash(&token, &salt)?)});
+    store_token(dir, &token)?;
+    write_record(dir, &record)
+}
+
+/// Is the kept token the one this account made?
+pub fn signed_in_before(dir: &Path) -> bool {
+    let (Some(record), Some(token)) = (read_record(dir), load_token(dir)) else {
+        return false;
+    };
+    let (Some(salt), Some(stored)) = (
+        record["remember"]["salt"].as_str().and_then(unhex),
+        record["remember"]["hash"].as_str().and_then(unhex),
+    ) else {
+        return false;
+    };
+    hash(&token, &salt).is_ok_and(|given| same(&given, &stored))
+}
+
+/// Ask for the login and password again at the next start.
+pub fn forget(dir: &Path) {
+    clear_token(dir);
+    if let Some(mut record) = read_record(dir)
+        && record.get("remember").is_some()
+    {
+        record.as_object_mut().map(|o| o.remove("remember"));
+        let _ = write_record(dir, &record);
+    }
 }
 
 /// `Ok` only for the right login and the right password; the work is done in either case.
@@ -163,6 +284,38 @@ mod tests {
         );
         assert!(register(&d, "alex", "short", "short").is_err());
         assert!(!exists(&d));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_remembered_sign_in_lasts_until_it_is_forgotten() {
+        // Where the token is kept differs by system; the flow is the same. On a Mac this test
+        // would touch the real keychain, so it is for the file kept elsewhere.
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        let d = dir("remember");
+        assert!(!signed_in_before(&d));
+        register(&d, "alex", "correct horse", "correct horse").unwrap();
+        assert!(!signed_in_before(&d), "not until asked for");
+        remember(&d).unwrap();
+        assert!(signed_in_before(&d));
+        let text = std::fs::read_to_string(file(&d)).unwrap();
+        let token = std::fs::read_to_string(token_file(&d)).unwrap();
+        assert!(
+            !text.contains(token.trim()),
+            "the account file holds only a hash"
+        );
+        // A token of another account, or a damaged one, opens nothing.
+        std::fs::write(token_file(&d), "0".repeat(64)).unwrap();
+        assert!(!signed_in_before(&d));
+        remember(&d).unwrap();
+        assert!(signed_in_before(&d));
+        forget(&d);
+        assert!(!signed_in_before(&d));
+        assert!(!token_file(&d).exists());
+        // The password still works after forgetting.
+        assert_eq!(verify(&d, "alex", "correct horse"), Ok(()));
         let _ = std::fs::remove_dir_all(&d);
     }
 

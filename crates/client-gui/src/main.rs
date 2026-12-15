@@ -1,6 +1,7 @@
 //! `twc`: the Tunewright client as a window of its own (GPUI, the toolkit of the Zed editor).
 //! It drives Tunewright on servers over the system `ssh`; the part that does this is `tw-client`.
 mod dialogs;
+mod monitor;
 mod tabs;
 mod ui;
 mod updater;
@@ -30,6 +31,7 @@ use std::{
     time::Duration,
 };
 use tw_client::{
+    account,
     i18n::{Lang, error_text, t, tf},
     model::Model,
     state::{self, App as Client},
@@ -40,7 +42,7 @@ Usage: twc [--bin-dir DIR]\n\n\
   --bin-dir DIR   directory with the Linux binaries tw-*-{x86_64,aarch64}-linux-musl\n";
 
 /// The tabs of one server, in order.
-pub const TABS: [&str; 10] = [
+pub const TABS: [&str; 11] = [
     "overview",
     "diagnose",
     "updates",
@@ -49,6 +51,7 @@ pub const TABS: [&str; 10] = [
     "tune",
     "services",
     "containers",
+    "monitor",
     "history",
     "report",
 ];
@@ -84,6 +87,13 @@ pub struct Twc {
     update_seen: String,
     focus: gpui::FocusHandle,
     host_asked: HashSet<String>,
+    /// What the monitoring tab has read from each server.
+    pub series: HashMap<u64, monitor::Series>,
+    last_metrics: Option<std::time::Instant>,
+    pub monitor_paused: bool,
+    pub monitor_window: usize,
+    /// The container whose log is open, per server.
+    pub logs_for: HashMap<u64, String>,
     /// Signed in: the window shows the program; before, it shows the welcome screen.
     signed_in: bool,
     welcome: Option<Entity<welcome::Welcome>>,
@@ -286,8 +296,13 @@ impl Twc {
             update: updater::start(),
             update_seen: String::new(),
             focus: cx.focus_handle(),
-            signed_in: false,
+            signed_in: account::signed_in_before(&state::config_dir()),
             welcome: None,
+            series: HashMap::new(),
+            last_metrics: None,
+            monitor_paused: false,
+            monitor_window: 100,
+            logs_for: HashMap::new(),
         };
         window.focus(&this.focus, cx);
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
@@ -363,6 +378,7 @@ impl Twc {
             self.toast(NotificationType::Error, text, window, cx);
         }
         self.update_seen = shown;
+        self.poll_metrics(window, cx);
         let before = self.m.data.clone();
         let finished = self.m.poll();
         changed |= !finished.is_empty() || self.m.data != before;
@@ -409,7 +425,37 @@ impl Twc {
         }
     }
 
+    /// While the monitoring tab is open, one reading every two seconds, never two at once and
+    /// not while another job of this server is running.
+    fn poll_metrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else { return };
+        if TABS[self.tab] != "monitor"
+            || self.monitor_paused
+            || self.m.any_busy(id)
+            || self.m.failed(id, "metrics").is_some()
+            || self
+                .last_metrics
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(monitor::EVERY))
+        {
+            return;
+        }
+        self.last_metrics = Some(std::time::Instant::now());
+        self.act(id, "metrics", json!({}), window, cx);
+    }
+
     fn on_finished(&mut self, job: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        if job["action"] == "metrics" {
+            if job["state"] == "done"
+                && let Some(server) = job["server"].as_u64()
+            {
+                self.series.entry(server).or_default().push(&job["result"]);
+            }
+            // One reading every two seconds must not pile up.
+            if let Some(id) = job["id"].as_u64() {
+                self.m.ended.remove(&id);
+            }
+            return;
+        }
         if job["state"] != "failed" {
             return;
         }
@@ -731,7 +777,11 @@ impl Twc {
                     .ghost()
                     .small()
                     .label(self.tr("quit"))
-                    .on_click(|_, _, cx| cx.quit()),
+                    // Quitting is signing out: the next start asks for the password again.
+                    .on_click(|_, _, cx| {
+                        account::forget(&state::config_dir());
+                        cx.quit()
+                    }),
             )
             .into_any_element()
     }
@@ -1247,7 +1297,7 @@ impl Twc {
         let auto = match TABS[self.tab] {
             "overview" if server["checked"].as_u64().unwrap_or(0) == 0 => Some("overview"),
             "security" => Some("fixes"),
-            "containers" => Some("containers"),
+            "containers" => Some("docker"),
             "history" => Some("history"),
             "services" => Some("services"),
             "programs" => Some("programs"),

@@ -158,8 +158,9 @@ impl Twc {
             "security" => self.security_tab(id, server, cx),
             "tune" => self.tune_tab(id, cx),
             "services" => self.services_tab(id, cx),
-            "containers" => self.containers_tab(id, cx),
+            "containers" => self.containers_tab(id, window, cx),
             "history" => self.history_tab(id, cx),
+            "monitor" => self.monitor_tab(id, cx),
             _ => self.report_tab(id, server, cx),
         }
     }
@@ -3023,60 +3024,6 @@ impl Twc {
         self.consent(&["RESTART"], blocks, &[id], true, done, window, cx);
     }
 
-    fn containers_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut out = vec![
-            self.action_button(cx, id, "containers", &self.tr("load"), json!({}), true)
-                .into_any_element(),
-        ];
-        out.extend(self.status_for(cx, id, &["containers"]));
-        let Some(r) = self.m.result(id, "containers").cloned() else {
-            return out;
-        };
-        let advice = strings(&r["advice"]);
-        let body: Vec<AnyElement> = if advice.is_empty() {
-            vec![ui::muted(cx, self.tr("noAdvice")).into_any_element()]
-        } else {
-            advice
-                .iter()
-                .map(|a| ui::finding(cx, "warn", a, None, None).into_any_element())
-                .collect()
-        };
-        out.push(ui::card(cx, Some(self.tr("advice")), body).into_any_element());
-        let containers = list(&r["containers"]);
-        if !containers.is_empty() {
-            let header = vec![
-                self.tr("name"),
-                self.tr("health"),
-                self.tr("limit"),
-                self.tr("restarts"),
-            ];
-            let rows = containers
-                .iter()
-                .map(|c| {
-                    vec![
-                        s(c, "name"),
-                        c["health_interval"]
-                            .as_u64()
-                            .map_or("—".into(), |v| v.to_string()),
-                        c["memory_limit"]
-                            .as_u64()
-                            .map_or(self.tr("none"), |v| format!("{} MiB", v / 1_048_576)),
-                        c["restarts"].to_string(),
-                    ]
-                })
-                .collect();
-            out.push(
-                ui::card(
-                    cx,
-                    Some(format!("{} ({})", self.tr("containers"), containers.len())),
-                    vec![ui::table(cx, header, rows).into_any_element()],
-                )
-                .into_any_element(),
-            );
-        }
-        out
-    }
-
     fn history_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![
             self.action_button(cx, id, "history", &self.tr("load"), json!({}), true)
@@ -3614,3 +3561,583 @@ impl Twc {
 }
 
 type Div2 = gpui::Div;
+
+// ---------------------------------------------------------------- monitoring and containers
+
+fn percent_chart(
+    data: Vec<(usize, f64)>,
+    id: &'static str,
+    color: gpui::Hsla,
+    unit: &'static str,
+    top: Option<f64>,
+) -> gpui::AnyElement {
+    use gpui_component::chart::AreaChart;
+    let fill = gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(color.opacity(0.35), 0.),
+        gpui::linear_color_stop(color.opacity(0.02), 1.),
+    );
+    let last = data.len().saturating_sub(1);
+    let mut chart = AreaChart::new(data)
+        .id(id)
+        .x(move |(i, _)| format!("-{}s", (last - i) as u64 * crate::monitor::EVERY))
+        .y(|(_, v)| *v)
+        .stroke(color)
+        .fill(fill)
+        .natural()
+        .x_axis(false)
+        .tooltip_value(move |_, _, v| format!("{v:.1}{unit}").into());
+    if let Some(top) = top {
+        chart = chart.y_domain(0., top);
+    }
+    div().h(px(140.)).w_full().child(chart).into_any_element()
+}
+
+fn duo_chart(
+    data: Vec<(usize, f64, f64)>,
+    id: &'static str,
+    colors: (gpui::Hsla, gpui::Hsla),
+    names: (String, String),
+) -> gpui::AnyElement {
+    use gpui_component::chart::AreaChart;
+    let fill = |c: gpui::Hsla| {
+        gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(c.opacity(0.30), 0.),
+            gpui::linear_color_stop(c.opacity(0.02), 1.),
+        )
+    };
+    let last = data.len().saturating_sub(1);
+    let chart = AreaChart::new(data)
+        .id(id)
+        .x(move |(i, _, _)| format!("-{}s", (last - i) as u64 * crate::monitor::EVERY))
+        .y(|(_, a, _)| *a)
+        .stroke(colors.0)
+        .fill(fill(colors.0))
+        .name(names.0)
+        .y(|(_, _, b)| *b)
+        .stroke(colors.1)
+        .fill(fill(colors.1))
+        .name(names.1)
+        .natural()
+        .x_axis(false)
+        .tooltip_value(|_, _, v| crate::monitor::rate(v).into());
+    div().h(px(140.)).w_full().child(chart).into_any_element()
+}
+
+impl Twc {
+    #[allow(clippy::too_many_arguments)]
+    fn graph_card(
+        &self,
+        cx: &mut Context<Self>,
+        icon: &str,
+        color: gpui::Hsla,
+        title: String,
+        now: String,
+        legend: Vec<(gpui::Hsla, String)>,
+        chart: AnyElement,
+    ) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .min_w(px(340.))
+            .gap_3()
+            .p_4()
+            .rounded_xl()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(ui::icon_tile(icon, color, 32.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(now),
+                            ),
+                    )
+                    .children(
+                        legend
+                            .into_iter()
+                            .map(|(c, name)| ui::chip(c, name).into_any_element()),
+                    ),
+            )
+            .child(chart)
+            .into_any_element()
+    }
+
+    fn monitor_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (cpu_c, mem_c, net_c, io_c, conn_c, load_c) = (
+            gpui::rgb(0x60a5fa).into(),
+            gpui::rgb(0xa78bfa).into(),
+            gpui::rgb(0x22d3ee).into(),
+            gpui::rgb(0xfbbf24).into(),
+            gpui::rgb(0x34d399).into(),
+            gpui::rgb(0xf472b6).into(),
+        );
+        let paused = self.monitor_paused;
+        let window_points = self.monitor_window;
+        let head = ui::row()
+            .child(ui::chip(
+                if paused {
+                    cx.theme().warning
+                } else {
+                    cx.theme().success
+                },
+                if paused {
+                    format!("⏸ {}", self.tr("paused"))
+                } else {
+                    format!("● {}", self.tr("live"))
+                },
+            ))
+            .child(
+                ui::button("monitor-pause")
+                    .xsmall()
+                    .label(self.tr(if paused { "resume" } else { "pause" }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.monitor_paused = !this.monitor_paused;
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1())
+            .children(
+                [(40usize, "win2"), (100, "win5"), (200, "win10")].map(|(n, key)| {
+                    ui::button(SharedString::from(format!("monitor-win-{n}")))
+                        .xsmall()
+                        .label(self.tr(key))
+                        .when(window_points == n, |b| b.primary())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.monitor_window = n;
+                            cx.notify();
+                        }))
+                }),
+            );
+        let mut out = vec![head.into_any_element()];
+        if let Some(job) = self.m.failed(id, "metrics").cloned() {
+            out.push(
+                ui::banner(
+                    cx,
+                    format!("{} {}", self.tr("monitorFailed"), s(&job, "error")),
+                    true,
+                )
+                .into_any_element(),
+            );
+            out.push(
+                self.action_button(cx, id, "metrics", &self.tr("retry"), json!({}), true)
+                    .into_any_element(),
+            );
+        }
+        let Some(series) = self.series.get(&id) else {
+            out.push(ui::muted(cx, self.tr("collecting")).into_any_element());
+            out.push(ui::muted(cx, self.tr("monitorNote")).into_any_element());
+            return out;
+        };
+        let all = &series.points;
+        if all.is_empty() {
+            out.push(ui::muted(cx, self.tr("collecting")).into_any_element());
+            out.push(ui::muted(cx, self.tr("monitorNote")).into_any_element());
+            return out;
+        }
+        let skip = all.len().saturating_sub(window_points);
+        let pts: Vec<crate::monitor::Point> = all.iter().skip(skip).copied().collect();
+        let last = *pts.last().unwrap_or(&crate::monitor::Point::default());
+        let one = |f: fn(&crate::monitor::Point) -> f64| -> Vec<(usize, f64)> {
+            pts.iter().enumerate().map(|(i, p)| (i, f(p))).collect()
+        };
+        let two = |f: fn(&crate::monitor::Point) -> f64, g: fn(&crate::monitor::Point) -> f64| {
+            pts.iter()
+                .enumerate()
+                .map(|(i, p)| (i, f(p), g(p)))
+                .collect::<Vec<_>>()
+        };
+        let latest = &series.latest;
+        let mem_total = latest["memory"]["total_kib"].as_u64().unwrap_or(0);
+        let mem_free = latest["memory"]["available_kib"].as_u64().unwrap_or(0);
+        let cpus = latest["cpus"].as_u64().unwrap_or(1).max(1);
+        let load = &latest["load"];
+        let mounts = list(&latest["mounts"]);
+
+        let cards = [
+            self.graph_card(
+                cx,
+                "cpu",
+                cpu_c,
+                format!("{} · {cpus}", self.tr("mCpu")),
+                format!("{:.0}%", last.cpu),
+                vec![],
+                percent_chart(one(|p| p.cpu), "g-cpu", cpu_c, "%", Some(100.)),
+            ),
+            self.graph_card(
+                cx,
+                "memory-stick",
+                mem_c,
+                self.tr("mMem"),
+                format!(
+                    "{:.0}% · {} / {}",
+                    last.mem,
+                    gib(mem_total.saturating_sub(mem_free)),
+                    gib(mem_total)
+                ),
+                vec![],
+                percent_chart(one(|p| p.mem), "g-mem", mem_c, "%", Some(100.)),
+            ),
+            self.graph_card(
+                cx,
+                "network",
+                net_c,
+                self.tr("mNet"),
+                format!(
+                    "↓ {}  ↑ {}",
+                    crate::monitor::rate(last.rx),
+                    crate::monitor::rate(last.tx)
+                ),
+                vec![(net_c, self.tr("received")), (io_c, self.tr("sent"))],
+                duo_chart(
+                    two(|p| p.rx, |p| p.tx),
+                    "g-net",
+                    (net_c, io_c),
+                    (self.tr("received"), self.tr("sent")),
+                ),
+            ),
+            self.graph_card(
+                cx,
+                "hard-drive",
+                io_c,
+                self.tr("mDisk"),
+                format!(
+                    "R {}  W {}",
+                    crate::monitor::rate(last.read),
+                    crate::monitor::rate(last.write)
+                ),
+                vec![(io_c, self.tr("readLbl")), (cpu_c, self.tr("writeLbl"))],
+                duo_chart(
+                    two(|p| p.read, |p| p.write),
+                    "g-disk",
+                    (io_c, cpu_c),
+                    (self.tr("readLbl"), self.tr("writeLbl")),
+                ),
+            ),
+            self.graph_card(
+                cx,
+                "gauge",
+                load_c,
+                format!("{} · {}", self.tr("mLoad"), self.tr("load1")),
+                format!(
+                    "{:.2}  ·  {:.2}  ·  {:.2}",
+                    load[0].as_f64().unwrap_or(0.0),
+                    load[1].as_f64().unwrap_or(0.0),
+                    load[2].as_f64().unwrap_or(0.0)
+                ),
+                vec![],
+                percent_chart(one(|p| p.load), "g-load", load_c, "", None),
+            ),
+            self.graph_card(
+                cx,
+                "activity",
+                conn_c,
+                self.tr("mConns"),
+                format!("{}", last.conns as u64),
+                vec![],
+                percent_chart(one(|p| p.conns), "g-conns", conn_c, "", None),
+            ),
+        ];
+        out.push(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .flex_wrap()
+                .items_stretch()
+                .children(cards)
+                .into_any_element(),
+        );
+        if !mounts.is_empty() {
+            let rows: Vec<AnyElement> = mounts
+                .iter()
+                .map(|m| {
+                    let total = m["total"].as_u64().unwrap_or(1).max(1);
+                    let used = m["used"].as_u64().unwrap_or(0);
+                    let share = used as f32 / total as f32;
+                    let color = if share > 0.9 {
+                        cx.theme().danger
+                    } else if share > 0.75 {
+                        cx.theme().warning
+                    } else {
+                        cx.theme().success
+                    };
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(160.))
+                                .flex_none()
+                                .text_sm()
+                                .font_semibold()
+                                .child(s(m, "mount")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(8.))
+                                .rounded_full()
+                                .bg(cx.theme().border)
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .w(gpui::relative(share.clamp(0., 1.)))
+                                        .bg(color),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(190.))
+                                .flex_none()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{} / {} · {:.0}%",
+                                    gib(used / 1024),
+                                    gib(total / 1024),
+                                    share * 100.
+                                )),
+                        )
+                        .into_any_element()
+                })
+                .collect();
+            out.push(ui::card(cx, Some(self.tr("mSpace")), rows).into_any_element());
+        }
+        out.push(ui::muted(cx, self.tr("monitorNote")).into_any_element());
+        out
+    }
+
+    fn container_action(
+        &mut self,
+        id: u64,
+        name: String,
+        verb: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (word, warn) = match verb {
+            "start" => ("START", "cStartWarn"),
+            "stop" => ("STOP", "cStopWarn"),
+            _ => ("RESTART", "cRestartWarn"),
+        };
+        let blocks = vec![Block::Pre(name.clone()), Block::Text(self.tr(warn))];
+        let action: &'static str = match verb {
+            "start" => "docker-start",
+            "stop" => "docker-stop",
+            _ => "docker-restart",
+        };
+        let done: Done = Box::new(move |twc, words, window, cx| {
+            let then: Cont = Box::new(move |twc, jobs, window, cx| {
+                if let Some(job) = jobs.first().filter(|j| j["state"] == "done") {
+                    twc.toast(NotificationType::Success, outcome(job), window, cx);
+                }
+                twc.act(id, "docker", json!({}), window, cx);
+            });
+            twc.run(
+                action,
+                &[id],
+                json!({"name": name}),
+                &words,
+                window,
+                cx,
+                Some(then),
+            );
+        });
+        self.consent(&[word], blocks, &[id], verb != "start", done, window, cx);
+    }
+
+    fn containers_tab(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let _ = window;
+        let mut out = vec![
+            ui::muted(cx, self.tr("containersIntro")).into_any_element(),
+            self.action_button(cx, id, "docker", &self.tr("load"), json!({}), true)
+                .into_any_element(),
+        ];
+        out.extend(self.status_for(
+            cx,
+            id,
+            &["docker", "docker-start", "docker-stop", "docker-restart"],
+        ));
+        let Some(r) = self.m.result(id, "docker").cloned() else {
+            return out;
+        };
+        if let Some(error) = r["error"].as_str() {
+            out.push(
+                ui::banner(cx, format!("{} {error}", self.tr("dockerNone")), false)
+                    .into_any_element(),
+            );
+            return out;
+        }
+        let items = list(&r["items"]);
+        if items.is_empty() {
+            out.push(
+                ui::card(
+                    cx,
+                    None,
+                    vec![ui::muted(cx, self.tr("noContainers")).into_any_element()],
+                )
+                .into_any_element(),
+            );
+        }
+        let shown_logs = self.logs_for.get(&id).cloned();
+        let busy = self.m.any_busy(id);
+        for c in &items {
+            let name = s(c, "name");
+            let running = s(c, "state") == "running";
+            let dot = if running {
+                cx.theme().success
+            } else if s(c, "state") == "restarting" {
+                cx.theme().warning
+            } else {
+                cx.theme().muted_foreground
+            };
+            let mut stats: Vec<AnyElement> = Vec::new();
+            if let Some(cpu) = c["cpu"].as_f64() {
+                stats.push(
+                    ui::chip(
+                        cx.theme().primary,
+                        format!("{} {cpu:.1}%", self.tr("cpuShort")),
+                    )
+                    .into_any_element(),
+                );
+            }
+            if !s(c, "memory_usage").is_empty() {
+                stats.push(
+                    ui::chip(gpui::rgb(0xa78bfa).into(), s(c, "memory_usage")).into_any_element(),
+                );
+            }
+            if !s(c, "ports").is_empty() {
+                stats.push(ui::chip(cx.theme().muted_foreground, s(c, "ports")).into_any_element());
+            }
+            let (n1, n2, n3, n4) = (name.clone(), name.clone(), name.clone(), name.clone());
+            let logs_open = shown_logs.as_deref() == Some(name.as_str());
+            let buttons = ui::row()
+                .child(
+                    ui::button(SharedString::from(format!("c-logs-{id}-{name}")))
+                        .xsmall()
+                        .label(self.tr(if logs_open { "hideLogs" } else { "logsBtn" }))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if this.logs_for.get(&id).is_some_and(|n| *n == n1) {
+                                this.logs_for.remove(&id);
+                                cx.notify();
+                            } else {
+                                this.logs_for.insert(id, n1.clone());
+                                this.act(
+                                    id,
+                                    "docker-logs",
+                                    json!({"name": n1, "tail": 200}),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })),
+                )
+                .child(
+                    ui::button(SharedString::from(format!("c-restart-{id}-{name}")))
+                        .xsmall()
+                        .label(self.tr("cRestart"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.container_action(id, n2.clone(), "restart", window, cx)
+                        })),
+                )
+                .child(if running {
+                    ui::button(SharedString::from(format!("c-stop-{id}-{name}")))
+                        .xsmall()
+                        .danger()
+                        .label(self.tr("cStop"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.container_action(id, n3.clone(), "stop", window, cx)
+                        }))
+                } else {
+                    ui::button(SharedString::from(format!("c-start-{id}-{name}")))
+                        .xsmall()
+                        .primary()
+                        .label(self.tr("cStart"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.container_action(id, n4.clone(), "start", window, cx)
+                        }))
+                });
+            let mut body = vec![
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().size(px(10.)).rounded_full().bg(dot))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(name.clone()),
+                            )
+                            .child(ui::muted(
+                                cx,
+                                format!("{} · {}", s(c, "image"), s(c, "status")),
+                            )),
+                    )
+                    .child(buttons)
+                    .into_any_element(),
+            ];
+            if !stats.is_empty() {
+                body.push(ui::row().gap_1().children(stats).into_any_element());
+            }
+            if logs_open {
+                match (
+                    self.m.result(id, "docker-logs"),
+                    self.m.failed(id, "docker-logs"),
+                ) {
+                    (Some(done), _) => body.push(ui::pre(cx, s(done, "text")).into_any_element()),
+                    (None, Some(job)) => {
+                        body.push(ui::banner(cx, s(job, "error"), true).into_any_element())
+                    }
+                    _ => body.push(ui::muted(cx, self.tr("loading")).into_any_element()),
+                }
+            }
+            out.push(ui::card(cx, None, body).into_any_element());
+        }
+        // Advice about limits and health checks, once, below the list.
+        match self.m.result(id, "containers").cloned() {
+            Some(r) => {
+                let advice = strings(&r["advice"]);
+                if !advice.is_empty() {
+                    let body = advice
+                        .iter()
+                        .map(|a| ui::finding(cx, "warn", a, None, None).into_any_element())
+                        .collect();
+                    out.push(ui::card(cx, Some(self.tr("advice")), body).into_any_element());
+                }
+            }
+            None => out.push(
+                self.action_button(cx, id, "containers", &self.tr("advice"), json!({}), false)
+                    .into_any_element(),
+            ),
+        }
+        out
+    }
+}
