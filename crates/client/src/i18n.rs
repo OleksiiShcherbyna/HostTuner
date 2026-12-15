@@ -49,6 +49,9 @@ pub fn tf(lang: Lang, key: &str, values: &[(&str, String)]) -> String {
 
 /// Errors that start with a known code are shown in the language of the window.
 pub fn error_text(lang: Lang, message: &str) -> String {
+    if message.starts_with("sudo asks for a password") {
+        return t(lang, "err_sudo-password");
+    }
     let code = message.split(':').next().unwrap_or_default();
     lookup(lang, &format!("err_{code}"))
         .map(str::to_owned)
@@ -68,6 +71,15 @@ mod tests {
         for key in en.keys() {
             assert!(ru.contains_key(key), "no Russian text for {key}");
         }
+    }
+
+    #[test]
+    fn the_sudo_message_is_translated() {
+        let text = error_text(
+            Lang::Ru,
+            "sudo asks for a password: enter it in the server settings",
+        );
+        assert!(text.starts_with("sudo спрашивает пароль"));
     }
 
     #[test]

@@ -332,7 +332,12 @@ impl Render for ServerForm {
                 .child(self.field(cx, "passphrase", &self.passphrase));
         }
         if !user_is_root {
-            form = form.child(self.field(cx, "sudoPassword", &self.sudo_password));
+            let key = if self.auth == "password" {
+                "sudoPassword"
+            } else {
+                "sudoPasswordKey"
+            };
+            form = form.child(self.field(cx, key, &self.sudo_password));
         }
         form = form
             .child(self.field(cx, "group", &self.group))

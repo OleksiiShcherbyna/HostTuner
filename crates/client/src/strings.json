@@ -249,7 +249,9 @@
   "stale": "Список обновлений изменился после просмотра: ничего не установлено. Проверьте новый список.",
   "binaries": "Программа tw для серверов",
   "binariesHint": "Другую папку можно задать только при запуске: twc --bin-dir ПАПКА.",
-  "missing": "не найдена"
+  "missing": "не найдена",
+  "err_sudo-password": "sudo спрашивает пароль: введите его в настройках сервера (кнопка «Изменить», поле «Пароль sudo»).",
+  "sudoPasswordKey": "Пароль sudo (нужен, если sudo спрашивает пароль)"
  },
  "en": {
   "subtitle": "server tuning",
@@ -492,6 +494,8 @@
   "stale": "The list of updates changed after the preview: nothing was installed. Review the new list.",
   "binaries": "The tw program for servers",
   "binariesHint": "Another folder can be chosen only at start: twc --bin-dir DIR.",
-  "missing": "not found"
+  "missing": "not found",
+  "err_sudo-password": "sudo asks for a password: enter it in the server settings (Edit, the sudo password field).",
+  "sudoPasswordKey": "sudo password (needed if sudo asks for one)"
  }
 }
