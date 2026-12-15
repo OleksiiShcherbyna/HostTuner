@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Mac window: text is drawn (the text system was off); with a key login the sudo password field says that it is needed when sudo asks for one, and that error is shown in the language of the window.
+
 ## 0.1.0
 
 First release candidate.
