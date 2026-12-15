@@ -474,6 +474,21 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
     out
 }
 
+/// One number from 0 to 100 for "how well is this server closed": every problem costs 12,
+/// every warning 5, and the score never goes below 0. Information and good findings cost nothing.
+/// It is a way to see change between two checks, not a certificate.
+pub fn score(items: &[AuditItem]) -> u8 {
+    let cost: u32 = items
+        .iter()
+        .map(|i| match i.severity {
+            Severity::Problem => 12,
+            Severity::Warn => 5,
+            _ => 0,
+        })
+        .sum();
+    100u32.saturating_sub(cost) as u8
+}
+
 /// Legacy plain-text list of problems (used by the wizard check step).
 pub fn findings(scan: &HostScan) -> Vec<String> {
     audit(scan, &SystemFacts::default())
@@ -511,13 +526,30 @@ pub fn render(items: &[AuditItem]) -> String {
             .count(),
     );
     text.push_str(&format!(
-        "\nSummary: {problems} problem(s), {warnings} warning(s).\n"
+        "\nSummary: {problems} problem(s), {warnings} warning(s). Score: {}/100.\n",
+        score(items)
     ));
     text
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_score_falls_with_problems_and_warnings_and_stops_at_zero() {
+        let item = |severity| super::AuditItem {
+            id: "port-open",
+            values: vec![],
+            area: "ports",
+            severity,
+            text: String::new(),
+            fix: None,
+        };
+        use super::Severity::*;
+        assert_eq!(super::score(&[]), 100);
+        assert_eq!(super::score(&[item(Ok), item(Info)]), 100);
+        assert_eq!(super::score(&[item(Problem), item(Warn)]), 83);
+        assert_eq!(super::score(&vec![item(Problem); 20]), 0);
+    }
     use super::*;
 
     fn ssh(pairs: &[(&str, &str)]) -> SystemFacts {

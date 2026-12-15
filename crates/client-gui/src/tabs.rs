@@ -450,8 +450,30 @@ impl Twc {
             Some(_) => Some(color),
             None => None,
         };
+        // The score of this check, and how it moved since the one before.
+        let score = o["score"].as_i64();
+        let score_label = match (score, o["score_prev"].as_i64()) {
+            (Some(now), Some(before)) if now != before => {
+                format!("{} ({:+})", self.tr("score"), now - before)
+            }
+            _ => self.tr("score").to_string(),
+        };
         let tiles = ui::row()
             .items_stretch()
+            .child(ui::stat(
+                cx,
+                score.map_or_else(|| unknown.to_owned(), |n| n.to_string()),
+                score_label,
+                score.map(|n| {
+                    if n >= 85 {
+                        good
+                    } else if n >= 60 {
+                        warn
+                    } else {
+                        bad
+                    }
+                }),
+            ))
             .child(ui::stat(
                 cx,
                 pick(audited.then(|| count("problem").to_string())),

@@ -715,8 +715,12 @@ impl App {
         let id = value["id"].as_str().unwrap_or_default().to_owned();
         match job.action.as_str() {
             "overview" => {
-                let value = value.clone();
+                let mut value = value.clone();
                 self.update_server(job, |s| {
+                    // So the window can say how the score moved since the last check.
+                    if let Some(before) = s.overview.as_ref().and_then(|o| o["score"].as_i64()) {
+                        value["score_prev"] = before.into();
+                    }
                     s.overview = Some(value);
                     s.checked = now();
                 });

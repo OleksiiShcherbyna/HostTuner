@@ -167,7 +167,8 @@ pub fn overview() -> Result<()> {
         &scan,
         &audit::gather_counted(root, &mut |_| {}, &mut || security),
     );
-    partial(&json!({ "audit": items }));
+    let score = audit::score(&items);
+    partial(&json!({ "audit": items, "score": score }));
     step("services");
     let history = ops::history(root);
     // `null` when needrestart is not installed.
@@ -175,6 +176,7 @@ pub fn overview() -> Result<()> {
     print_json(&json!({
         "scan": scan,
         "audit": items,
+        "score": score,
         "updates": packages,
         "updates_error": updates_error,
         "reboot_required": reboot,

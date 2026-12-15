@@ -296,7 +296,8 @@
   "updateLoading": "⬇ Загрузка {v}…",
   "updateInstalling": "Устанавливаю {v}…",
   "updateFailed": "Не удалось обновить клиент: {e}",
-  "updateBusy": "Сейчас идёт задача на сервере. Обновите клиент, когда она закончится."
+  "updateBusy": "Сейчас идёт задача на сервере. Обновите клиент, когда она закончится.",
+  "score": "Защищённость"
  },
  "en": {
   "subtitle": "server tuning",
@@ -586,6 +587,7 @@
   "updateLoading": "⬇ Downloading {v}…",
   "updateInstalling": "Installing {v}…",
   "updateFailed": "The client could not be updated: {e}",
-  "updateBusy": "A task is running on a server. Update the client when it has finished."
+  "updateBusy": "A task is running on a server. Update the client when it has finished.",
+  "score": "Security score"
  }
 }
