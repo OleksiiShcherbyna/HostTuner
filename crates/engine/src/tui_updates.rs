@@ -849,6 +849,7 @@ mod tests {
                             about: "",
                             installed: false,
                             managed: false,
+                            method: crate::software::Method::None,
                             source: None,
                         },
                         Entry {
@@ -857,6 +858,7 @@ mod tests {
                             about: "",
                             installed: true,
                             managed: true,
+                            method: crate::software::Method::None,
                             source: None,
                         },
                     ])

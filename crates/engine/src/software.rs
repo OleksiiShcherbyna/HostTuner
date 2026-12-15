@@ -543,6 +543,40 @@ pub struct Entry {
     pub managed: bool,
     /// The maker whose repository it comes from, when not the distribution.
     pub source: Option<&'static str>,
+    /// How a program that is there, but not as the apt package of this name, was installed.
+    pub method: Method,
+}
+
+/// How a program got onto the server, and so how it can be taken off again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", content = "what", rename_all = "lowercase")]
+pub enum Method {
+    /// Nothing is known, or the program is not there.
+    #[default]
+    None,
+    /// An apt package of another name (`docker-ce` for the `docker.io` of the list).
+    Apt(String),
+    Snap(String),
+    /// Files put there by hand, under /usr/local.
+    Files(Vec<String>),
+    /// Somewhere else: shown, never touched.
+    Other(String),
+}
+
+impl Method {
+    /// Tunewright can take it off by this way.
+    pub fn removable(&self) -> bool {
+        matches!(self, Method::Apt(_) | Method::Snap(_) | Method::Files(_))
+    }
+    pub fn label(&self) -> String {
+        match self {
+            Method::None => String::new(),
+            Method::Apt(p) => format!("apt: {p}"),
+            Method::Snap(n) => format!("snap: {n}"),
+            Method::Files(f) => format!("file: {}", f.first().map_or("", String::as_str)),
+            Method::Other(p) => p.clone(),
+        }
+    }
 }
 
 /// `apt-cache policy` output: package to whether it is installed. Packages the system does
@@ -588,6 +622,7 @@ fn entries(
                 installed: known.get(*name).copied().unwrap_or(false),
                 managed: known.get(*name).copied().unwrap_or(false),
                 source: Some(vendor.name),
+                method: Method::None,
             });
         }
     }
@@ -600,6 +635,7 @@ fn entries(
                 installed: Path::new(program).exists(),
                 managed: Path::new(program).exists(),
                 source: Some("snap"),
+                method: Method::None,
             });
         }
     }
@@ -615,6 +651,7 @@ fn entries(
                     installed: *installed,
                     managed: *installed,
                     source: None,
+                    method: Method::None,
                 });
             }
         }
@@ -655,6 +692,9 @@ pub fn catalog() -> Result<Vec<Entry>> {
     for entry in &mut list {
         if !entry.installed && is_present(entry.name) {
             entry.installed = true;
+        }
+        if entry.installed && !entry.managed {
+            entry.method = method_of(entry.name);
         }
     }
     Ok(list)
@@ -726,6 +766,116 @@ fn compose_plugin() -> bool {
     .any(|p| Path::new(p).is_file())
 }
 
+const PROGRAM_DIRS: [&str; 7] = [
+    "/usr/local/sbin",
+    "/usr/local/bin",
+    "/usr/sbin",
+    "/usr/bin",
+    "/sbin",
+    "/bin",
+    "/snap/bin",
+];
+
+/// Where the program of this catalogue name is, as the shell would find it.
+fn locate(name: &str) -> Option<PathBuf> {
+    if name == "docker-compose-v2" {
+        for p in [
+            "/usr/libexec/docker/cli-plugins/docker-compose",
+            "/usr/lib/docker/cli-plugins/docker-compose",
+            "/usr/local/lib/docker/cli-plugins/docker-compose",
+        ] {
+            if Path::new(p).is_file() {
+                return Some(p.into());
+            }
+        }
+    }
+    programs_of(name)
+        .iter()
+        .flat_map(|p| PROGRAM_DIRS.iter().map(move |d| Path::new(d).join(p)))
+        .find(|p| p.is_file())
+}
+
+/// `dpkg -S` line: `docker-ce-cli: /usr/bin/docker`, or several packages before the colon.
+pub fn parse_dpkg_owner(text: &str) -> Option<String> {
+    let line = text.lines().next()?;
+    let (packages, path) = line.split_once(": ")?;
+    if !path.starts_with('/') {
+        return None;
+    }
+    let first = packages.split(',').next()?.trim();
+    let package = first.split(':').next()?;
+    (!package.is_empty()
+        && package
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)))
+    .then(|| package.to_owned())
+}
+
+/// Directories under /usr/local that belong to everybody; never taken as a program's own.
+const SHARED_LOCAL: [&str; 11] = [
+    "bin", "sbin", "lib", "lib64", "share", "etc", "include", "src", "games", "man", "libexec",
+];
+
+/// The files a hand-made install of this program consists of: the file in /usr/local/bin, and
+/// the folder it points into when that is a folder of its own (`/usr/local/aws-cli`).
+pub fn local_files(path: &Path) -> Option<Vec<String>> {
+    let rest = path.strip_prefix("/usr/local/").ok()?;
+    let mut parts = rest.components();
+    let dir = parts.next()?.as_os_str().to_str()?;
+    if !["bin", "sbin"].contains(&dir) || parts.count() != 1 {
+        return None;
+    }
+    let mut files = vec![path.to_string_lossy().into_owned()];
+    if let Ok(real) = std::fs::canonicalize(path)
+        && let Ok(inside) = real.strip_prefix("/usr/local/")
+        && let Some(top) = inside
+            .components()
+            .next()
+            .and_then(|c| c.as_os_str().to_str())
+        && !SHARED_LOCAL.contains(&top)
+        && Path::new("/usr/local").join(top).is_dir()
+    {
+        files.push(format!("/usr/local/{top}"));
+    }
+    Some(files)
+}
+
+/// Finds out how a program that is on the server but not as the package of its name got there.
+pub fn method_of(name: &str) -> Method {
+    let Some(path) = locate(name) else {
+        return Method::None;
+    };
+    if path.starts_with("/snap/bin") {
+        return if is_snap(name) {
+            Method::Snap(name.to_owned())
+        } else {
+            Method::Other(format!("snap: {}", path.display()))
+        };
+    }
+    for candidate in [std::fs::canonicalize(&path).ok(), Some(path.clone())]
+        .into_iter()
+        .flatten()
+    {
+        let owner = Command::new("dpkg")
+            .arg("-S")
+            .arg(&candidate)
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| parse_dpkg_owner(&String::from_utf8_lossy(&o.stdout)));
+        if let Some(package) = owner {
+            return Method::Apt(package);
+        }
+    }
+    match local_files(&path) {
+        Some(files) => Method::Files(files),
+        None => Method::Other(path.to_string_lossy().into_owned()),
+    }
+}
+
 pub fn is_present(name: &str) -> bool {
     if name == "docker-compose-v2" && compose_plugin() {
         return true;
@@ -735,6 +885,35 @@ pub fn is_present(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_owner_of_a_file_is_read_from_dpkg() {
+        use super::parse_dpkg_owner as owner;
+        assert_eq!(
+            owner("docker-ce-cli: /usr/bin/docker\n").as_deref(),
+            Some("docker-ce-cli")
+        );
+        assert_eq!(
+            owner("libc6:amd64: /lib/x86_64-linux-gnu/libc.so.6").as_deref(),
+            Some("libc6")
+        );
+        assert_eq!(owner("a, b: /usr/bin/x").as_deref(), Some("a"));
+        assert_eq!(owner("dpkg-query: no path found matching pattern"), None);
+        assert_eq!(owner(""), None);
+    }
+
+    #[test]
+    fn only_a_file_of_usr_local_bin_is_taken_for_a_hand_made_install() {
+        use super::local_files as files;
+        use std::path::Path;
+        assert_eq!(files(Path::new("/usr/bin/helm")), None);
+        assert_eq!(files(Path::new("/usr/local/lib/x")), None);
+        assert_eq!(files(Path::new("/usr/local/bin/a/b")), None);
+        assert_eq!(
+            files(Path::new("/usr/local/bin/nonexistent-tool")),
+            Some(vec!["/usr/local/bin/nonexistent-tool".to_owned()])
+        );
+    }
+
     #[test]
     fn a_program_is_looked_for_by_its_own_name_where_it_differs_from_the_package() {
         assert_eq!(programs_of("docker.io"), ["docker"]);

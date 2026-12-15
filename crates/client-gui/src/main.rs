@@ -99,6 +99,9 @@ pub struct Twc {
     pub log_inputs: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
     /// The summary of all servers is shown while this server is the selected one.
     pub fleet: Option<Option<u64>>,
+    /// The containers tab: the filter (`all`, `running`, `stopped`) and the search box, per server.
+    pub cont_filter: HashMap<u64, &'static str>,
+    pub cont_search: HashMap<u64, Entity<InputState>>,
     /// Signed in: the window shows the program; before, it shows the welcome screen.
     signed_in: bool,
     welcome: Option<Entity<welcome::Welcome>>,
@@ -317,6 +320,8 @@ impl Twc {
             logs_for: HashMap::new(),
             log_inputs: HashMap::new(),
             fleet: None,
+            cont_filter: HashMap::new(),
+            cont_search: HashMap::new(),
         };
         window.focus(&this.focus, cx);
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());

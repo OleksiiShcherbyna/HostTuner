@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Programs: how a program that is not the apt package of its name got there is found out (another apt package, snap, files by hand in /usr/local) and shown; it can be uninstalled that way after typing REMOVE. Groups are folded (the first is open).
+- Containers: a compact table with a filter (all, running, stopped) and a search; logs open under the row, scroll inside and collapse. Fix: log lines were squeezed instead of scrolling.
+- Overview: segmented score bar and facts about the server in the head, ports with their programs coloured by reach, blocks rebuild at a narrow window. Security: a fix is one line until opened.
 - Journal tab (errors, warnings, everything; by period and service; search), certificates (days left) and listening ports with their programs on the Overview, a summary of all servers, and one head (icon, name, purpose) on every tab.
 - Fix: icons that were not in the default set (stethoscope, database, blocks, zap and others) were blank; the window now carries the whole icon set.
 - Fix: update list badges stand in one column; text no longer runs out of the optimization cards.

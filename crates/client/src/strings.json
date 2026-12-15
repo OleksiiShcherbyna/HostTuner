@@ -455,7 +455,17 @@
   "portsAll": "открыт всем",
   "portsLocal": "только localhost",
   "portsUnknown": "процесс не определён",
-  "portsNote": "Адрес 0.0.0.0 или :: значит, что порт доступен из сети, если его не закрывает файрвол."
+  "portsNote": "Адрес 0.0.0.0 или :: значит, что порт доступен из сети, если его не закрывает файрвол.",
+  "byHand": "вручную",
+  "cAll": "Все",
+  "cRunning": "Работают",
+  "cStopped": "Остановлены",
+  "cSearch": "Найти контейнер или образ",
+  "cNone": "Ничего не найдено.",
+  "logsOf": "Логи: {name}",
+  "colName": "Контейнер",
+  "colStatus": "Состояние",
+  "portsSummary": "Открыто всей сети: {open} из {all}. Жёлтые доступны извне, серые только с самого сервера."
  },
  "en": {
   "subtitle": "server tuning",
@@ -904,6 +914,16 @@
   "portsAll": "open to all",
   "portsLocal": "localhost only",
   "portsUnknown": "process unknown",
-  "portsNote": "0.0.0.0 or :: means the port is reachable from the network unless a firewall closes it."
+  "portsNote": "0.0.0.0 or :: means the port is reachable from the network unless a firewall closes it.",
+  "byHand": "by hand",
+  "cAll": "All",
+  "cRunning": "Running",
+  "cStopped": "Stopped",
+  "cSearch": "Find a container or image",
+  "cNone": "Nothing found.",
+  "logsOf": "Logs: {name}",
+  "colName": "Container",
+  "colStatus": "Status",
+  "portsSummary": "Open to the whole network: {open} of {all}. Yellow ones can be reached from outside, grey ones only from the server itself."
  }
 }

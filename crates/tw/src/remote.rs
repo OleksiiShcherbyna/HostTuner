@@ -448,8 +448,11 @@ pub fn updates_command(action: UpdatesAction) -> Result<()> {
 struct Chosen {
     install: Vec<String>,
     installed: Vec<String>,
-    /// Of those, the ones apt installed under this name: only these can be removed.
+    /// Of those, what apt or snap can take off: the package of that name, or the one the
+    /// program came from (`docker-ce` for `docker.io`).
     removable: Vec<String>,
+    /// Files and folders of programs put there by hand under /usr/local.
+    files: Vec<String>,
     unavailable: Vec<String>,
 }
 
@@ -460,8 +463,12 @@ fn choose(catalog: &[software::Entry], names: &[String]) -> Chosen {
     for name in names.iter().filter(|n| seen.insert(n.as_str())) {
         let list = match catalog.iter().find(|e| e.name == name) {
             Some(entry) if entry.installed => {
-                if entry.managed {
-                    chosen.removable.push(name.clone());
+                match &entry.method {
+                    _ if entry.managed => chosen.removable.push(name.clone()),
+                    software::Method::Apt(package) => chosen.removable.push(package.clone()),
+                    software::Method::Snap(snap) => chosen.removable.push(snap.clone()),
+                    software::Method::Files(files) => chosen.files.extend(files.iter().cloned()),
+                    _ => {}
                 }
                 &mut chosen.installed
             }
@@ -502,24 +509,52 @@ fn preview_programs(names: &[String]) -> Result<Preview> {
 }
 
 /// What a removal would take with it. Only installed programs of the catalogue are asked for.
-fn preview_removal(names: &[String]) -> Result<(Vec<String>, Vec<updates::Package>)> {
+/// The second list is the files of hand-made installs, which are not packages.
+fn preview_removal(names: &[String]) -> Result<(Vec<String>, Vec<String>, Vec<updates::Package>)> {
     let chosen = choose(&software::catalog()?, names);
     anyhow::ensure!(
         !chosen.installed.is_empty(),
         "None of these programs is installed"
     );
     anyhow::ensure!(
-        !chosen.removable.is_empty(),
-        "These programs were not installed by apt under this name (a maker's repository, a snap or by hand), so Tunewright leaves them alone"
+        !chosen.removable.is_empty() || !chosen.files.is_empty(),
+        "Tunewright could not tell how these programs were installed, so it leaves them alone"
     );
-    let plan = updates::simulate(&updates::Action::Remove(chosen.removable.clone()))?;
+    let plan = if chosen.removable.is_empty() {
+        Vec::new()
+    } else {
+        updates::simulate(&updates::Action::Remove(chosen.removable.clone()))?
+    };
     let protected = updates::protected_in(&plan);
     anyhow::ensure!(
         protected.is_empty(),
         "Refused: removing this would also remove {}, which the system or your way in needs",
         protected.join(", ")
     );
-    Ok((chosen.removable, plan))
+    Ok((chosen.removable, chosen.files, plan))
+}
+
+/// Deletes the files of a hand-made install; only what the catalogue lookup named, and only
+/// under /usr/local.
+fn delete_files(files: &[String]) -> Result<()> {
+    for file in files {
+        let path = std::path::Path::new(file);
+        anyhow::ensure!(
+            path.starts_with("/usr/local/") && !file.contains(".."),
+            "Refused to delete {file}"
+        );
+        let meta = match std::fs::symlink_metadata(path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if meta.is_dir() {
+            std::fs::remove_dir_all(path)?;
+        } else {
+            std::fs::remove_file(path)?;
+        }
+        println!("Deleted {file}");
+    }
+    Ok(())
 }
 
 fn describe(preview: &Preview) {
@@ -595,11 +630,19 @@ pub fn programs_command(action: ProgramsAction) -> Result<()> {
             }
         }
         ProgramsAction::PreviewRemove { names, json } => {
-            let (asked, plan) = preview_removal(&names)?;
+            let (asked, files, plan) = preview_removal(&names)?;
+            // A file shows in the plan like a package: its path, with nothing before or after.
+            let mut shown = plan;
+            shown.extend(files.iter().map(|f| updates::Package {
+                name: format!("delete {f}"),
+                old: String::new(),
+                new: String::new(),
+                security: false,
+            }));
             if json {
-                print_json(&json!({ "names": asked, "plan": plan }));
+                print_json(&json!({ "names": asked, "plan": shown }));
             } else {
-                for p in &plan {
+                for p in &shown {
                     println!("{} {}", p.name, p.old);
                 }
             }
@@ -611,18 +654,28 @@ pub fn programs_command(action: ProgramsAction) -> Result<()> {
         } => {
             crate::require_root()?;
             let expected = expect_stdin.then(read_expected).transpose()?;
-            let (asked, plan) = preview_removal(&names)?;
+            let (asked, files, plan) = preview_removal(&names)?;
+            let mut shown = plan;
+            shown.extend(files.iter().map(|f| updates::Package {
+                name: format!("delete {f}"),
+                old: String::new(),
+                new: String::new(),
+                security: false,
+            }));
             if let Some(expected) = expected {
                 anyhow::ensure!(
-                    same_plan(&plan, expected),
+                    same_plan(&shown, expected),
                     "The plan changed since the preview; nothing was removed. Preview it again."
                 );
             }
-            for p in &plan {
+            for p in &shown {
                 println!("{} {}", p.name, p.old);
             }
             ask(&mut std::io::stdout(), "Type REMOVE:", "REMOVE")?;
-            follow(&updates::Action::Remove(asked), progress)?;
+            if !asked.is_empty() {
+                follow(&updates::Action::Remove(asked), progress)?;
+            }
+            delete_files(&files)?;
             println!("Removed.");
         }
         ProgramsAction::Install {
@@ -776,6 +829,7 @@ mod tests {
             installed,
             managed: installed,
             source: None,
+            method: software::Method::None,
         };
         let catalog = [entry("mc", false), entry("htop", true)];
         let names: Vec<String> = ["mc", "htop", "evil", "mc"].map(String::from).to_vec();
@@ -785,6 +839,7 @@ mod tests {
                 install: vec!["mc".into()],
                 installed: vec!["htop".into()],
                 removable: vec!["htop".into()],
+                files: Vec::new(),
                 unavailable: vec!["evil".into()],
             }
         );

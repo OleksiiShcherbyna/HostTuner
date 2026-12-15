@@ -173,6 +173,8 @@ pub fn pre(cx: &App, value: impl Into<SharedString>) -> Stateful<Div> {
         .children(value.lines().take(2000).map(|line| {
             let kind = classify(line);
             div()
+                // Lines keep their height: the box scrolls instead of squeezing them.
+                .flex_none()
                 .min_h(px(16.))
                 .text_color(match kind {
                     Some(_) => color_of(cx, kind),
