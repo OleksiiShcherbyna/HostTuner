@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- History and notifications: every check is remembered (a score graph on the Overview); a 🔔 button in the header sets a background check every 15 min, 1 h or 6 h and a notification (a toast, and one of the system) when the score fell by 5, a new problem appeared, a reboot became necessary, or a certificate has 14 days left.
+- Websites watched from this computer (in the Summary): status, time and the days left of the certificate; a notification when one stops answering. Servers side by side in a table, differences marked.
+- Containers show their compose project and the room Docker's own storage takes.
 - Access tab: who can log in (accounts, sudo, passwords, SSH keys by fingerprint), the effective SSH settings with risky values marked, failed logins by address, fail2ban, recent logins, and the firewall with allow/deny/remove of one port after typing FIREWALL (the SSH port is never closed). `tw access`, `tw firewall`.
 - Disk tab: file systems, what can be cleaned and how much it frees (apt cache, journal, dangling Docker images, build cache; each after typing CLEAN), old kernels, big folders on request (lowest priority, skips Docker), SMART health, timers and cron, backup tools. `tw disk`, `tw clean`.
 - Kernel tab: the read-only checks, the state of a candidate kernel and the templates. Building and booting stay in the console on purpose.

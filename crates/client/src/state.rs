@@ -716,6 +716,18 @@ impl App {
         match job.action.as_str() {
             "overview" => {
                 let mut value = value.clone();
+                let before = locked(&self.inner)
+                    .servers
+                    .iter()
+                    .find(|s| s.id == job.server)
+                    .and_then(|s| s.overview.clone());
+                let alerts = crate::watch::alerts(before.as_ref(), &value);
+                value["alerts"] = serde_json::json!(alerts);
+                crate::watch::record(
+                    &self.config_dir,
+                    job.server,
+                    &crate::watch::snapshot(&value, now()),
+                );
                 self.update_server(job, |s| {
                     // So the window can say how the score moved since the last check.
                     if let Some(before) = s.overview.as_ref().and_then(|o| o["score"].as_i64()) {

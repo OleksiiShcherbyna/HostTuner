@@ -156,7 +156,9 @@ pub fn docker_command(action: DockerAction) -> Result<()> {
     use tw_engine::docker;
     match action {
         DockerAction::List { json } => match docker::list() {
-            Ok(items) if json => print_json(&json!({"items": items, "error": null})),
+            Ok(items) if json => {
+                print_json(&json!({"items": items, "usage": docker::usage(), "error": null}))
+            }
             Ok(items) => {
                 for i in items {
                     println!("{}\t{}\t{}", i.name, i.state, i.image);

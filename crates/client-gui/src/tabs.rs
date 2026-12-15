@@ -876,6 +876,21 @@ impl Twc {
                 cx,
             ));
         out.push(doors.into_any_element());
+        {
+            let points = tw_client::watch::series(&tw_client::state::config_dir(), id);
+            let scored: Vec<(usize, f64, String)> = points
+                .iter()
+                .filter_map(|p| p.score.map(|v| (p.t, v as f64)))
+                .enumerate()
+                .map(|(i, (t, v))| (i, v, stamp(t)))
+                .collect();
+            let body: Vec<AnyElement> = if scored.len() < 2 {
+                vec![ui::muted(cx, self.tr("trendNeed")).into_any_element()]
+            } else {
+                vec![trend_chart(scored, score_color)]
+            };
+            out.push(ui::card(cx, Some(self.tr("trendTitle")), body).into_any_element());
+        }
         let certs = list(&o["certs"]);
         if !certs.is_empty() {
             let rows: Vec<AnyElement> = certs
@@ -4292,6 +4307,27 @@ impl Twc {
                 .child(div().flex_1().min_w(px(200.)).child(Input::new(&search)))
                 .into_any_element(),
         );
+        let usage = list(&r["usage"]);
+        if !usage.is_empty() {
+            out.push(
+                ui::row()
+                    .child(ui::muted(cx, self.tr("dkUsage")))
+                    .children(usage.iter().filter_map(|u| {
+                        let kind = u[0].as_str()?;
+                        let key = format!("du_{kind}");
+                        let label = self.tr(&key);
+                        Some(ui::chip(
+                            cx.theme().primary,
+                            format!(
+                                "{} {}",
+                                if label == key { kind.to_owned() } else { label },
+                                u[1].as_str()?
+                            ),
+                        ))
+                    }))
+                    .into_any_element(),
+            );
+        }
         if let Some(card) = self.removal_card(id, cx) {
             out.push(card);
         }
@@ -4303,6 +4339,7 @@ impl Twc {
                 || (filter == "stopped" && running)
                 || (!needle.is_empty()
                     && !name.to_lowercase().contains(&needle)
+                    && !s(c, "project").to_lowercase().contains(&needle)
                     && !s(c, "image").to_lowercase().contains(&needle))
             {
                 continue;
@@ -4436,7 +4473,15 @@ impl Twc {
                                                     .truncate()
                                                     .text_xs()
                                                     .text_color(cx.theme().muted_foreground)
-                                                    .child(s(c, "image")),
+                                                    .child(if s(c, "project").is_empty() {
+                                                        s(c, "image")
+                                                    } else {
+                                                        format!(
+                                                            "{} · {}",
+                                                            s(c, "project"),
+                                                            s(c, "image")
+                                                        )
+                                                    }),
                                             ),
                                     ),
                             )
@@ -4868,7 +4913,202 @@ impl Twc {
                 );
             out.push(row.into_any_element());
         }
+        if let Some(card) = self.compare_card(cx) {
+            out.push(card);
+        }
+        out.push(self.sites_card(cx));
         out
+    }
+
+    /// The same facts of every checked server in one table; a row where they differ is marked.
+    fn compare_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let checked: Vec<(String, Value)> = self
+            .m
+            .servers()
+            .iter()
+            .filter_map(|s| {
+                let id = s["id"].as_u64()?;
+                Some((
+                    s["name"].as_str()?.to_owned(),
+                    self.m.overview.get(&id)?.1.clone(),
+                ))
+            })
+            .collect();
+        if checked.len() < 2 {
+            return None;
+        }
+        let fact = |o: &Value| -> Vec<String> {
+            let scan = &o["scan"];
+            let open = list(&scan["listener_queues"])
+                .iter()
+                .filter(|l| {
+                    let a = l["address"].as_str().unwrap_or_default();
+                    !(a.starts_with("127.") || a == "::1")
+                })
+                .filter_map(|l| l["port"].as_u64())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            vec![
+                s(scan, "os"),
+                s(scan, "kernel"),
+                format!(
+                    "{} × {}",
+                    scan["cpu_count"].as_u64().unwrap_or(0),
+                    gib(scan["memory_total_kib"].as_u64().unwrap_or(0))
+                ),
+                s(scan, "virtualization"),
+                o["score"].as_i64().map_or("—".into(), |n| n.to_string()),
+                o["update_count"]
+                    .as_u64()
+                    .or_else(|| o["updates"].as_array().map(|a| a.len() as u64))
+                    .map_or("—".into(), |n| n.to_string()),
+                open.to_string(),
+            ]
+        };
+        let facts: Vec<Vec<String>> = checked.iter().map(|c| fact(&c.1)).collect();
+        let labels = [
+            self.tr("system"),
+            self.tr("kernel"),
+            format!("{} / {}", self.tr("cpu"), self.tr("memory")),
+            self.tr("virt"),
+            self.tr("score"),
+            self.tr("updates"),
+            self.tr("cmpOpen"),
+        ];
+        let mut header = vec![self.tr("cmpName")];
+        header.extend(checked.iter().map(|c| c.0.clone()));
+        let rows: Vec<Vec<String>> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let same = facts.iter().all(|f| f[i] == facts[0][i]);
+                let mut row = vec![format!("{}{label}", if same { "" } else { "≠ " })];
+                row.extend(facts.iter().map(|f| f[i].clone()));
+                row
+            })
+            .collect();
+        Some(
+            ui::card(
+                cx,
+                Some(self.tr("cmpTitle")),
+                vec![
+                    ui::muted(cx, self.tr("cmpNote")).into_any_element(),
+                    ui::table(cx, header, rows).into_any_element(),
+                ],
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// Websites watched from this computer.
+    fn sites_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let results = self
+            .site_results
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let busy = self.site_busy.load(std::sync::atomic::Ordering::SeqCst);
+        let mut body = vec![ui::muted(cx, self.tr("sitesNote")).into_any_element()];
+        for url in self.sites.clone() {
+            let (color, text) = match results.get(&url) {
+                None => (theme.muted_foreground, self.tr("siteWait")),
+                Some(o) if o.up() => {
+                    let mut t = format!("{} · {} ms", o.status.unwrap_or(0), o.ms.unwrap_or(0));
+                    if let Some(d) = o.cert_days {
+                        t.push_str(&format!(
+                            " · {}",
+                            self.trf("siteCert", &[("n", d.to_string())])
+                        ));
+                    }
+                    let soon = o.cert_days.is_some_and(|d| d <= 14);
+                    (if soon { theme.warning } else { theme.success }, t)
+                }
+                Some(o) => (
+                    theme.danger,
+                    o.status.map_or_else(
+                        || self.tr("siteDown"),
+                        |c| self.trf("siteCode", &[("code", c.to_string())]),
+                    ),
+                ),
+            };
+            let gone = url.clone();
+            body.push(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().size(px(8.)).flex_none().rounded_full().bg(color))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .child(url.clone()),
+                    )
+                    .child(ui::chip(color, text))
+                    .child(
+                        ui::button(SharedString::from(format!("site-del-{url}")))
+                            .xsmall()
+                            .ghost()
+                            .label(self.tr("siteRemove"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.sites.retain(|s| *s != gone);
+                                tw_client::sites::save(
+                                    &tw_client::state::config_dir(),
+                                    &this.sites,
+                                );
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let input = self.site_input.clone();
+        body.push(
+            ui::row()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(220.))
+                        .child(Input::new(&self.site_input)),
+                )
+                .child(
+                    ui::button("site-add")
+                        .label(self.tr("siteAdd"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let url = input.read(cx).value().trim().to_owned();
+                            if !tw_client::sites::valid(&url) {
+                                let text = this.tr("siteInvalid");
+                                this.toast(NotificationType::Error, text, window, cx);
+                                return;
+                            }
+                            if !this.sites.contains(&url) {
+                                this.sites.push(url);
+                                tw_client::sites::save(
+                                    &tw_client::state::config_dir(),
+                                    &this.sites,
+                                );
+                            }
+                            input.update(cx, |i, cx| i.set_value("", window, cx));
+                            this.check_sites();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    ui::button("site-check")
+                        .primary()
+                        .loading(busy)
+                        .disabled(busy || self.sites.is_empty())
+                        .label(self.tr("siteCheck"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.check_sites();
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        );
+        ui::card(cx, Some(self.tr("sitesTitle")), body).into_any_element()
     }
 }
 
@@ -5824,4 +6064,27 @@ impl Twc {
         out.push(ui::muted(cx, self.tr("krCli")).into_any_element());
         out
     }
+}
+
+/// The score over the checks, newest on the right; the tooltip tells the day.
+fn trend_chart(data: Vec<(usize, f64, String)>, color: gpui::Hsla) -> gpui::AnyElement {
+    use gpui_component::chart::AreaChart;
+    let labels: Vec<String> = data.iter().map(|d| d.2.clone()).collect();
+    let points: Vec<(usize, f64)> = data.iter().map(|d| (d.0, d.1)).collect();
+    let fill = gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(color.opacity(0.35), 0.),
+        gpui::linear_color_stop(color.opacity(0.02), 1.),
+    );
+    let chart = AreaChart::new(points)
+        .id("score-trend")
+        .x(move |(i, _)| labels.get(*i).cloned().unwrap_or_default())
+        .y(|(_, v)| *v)
+        .stroke(color)
+        .fill(fill)
+        .natural()
+        .x_axis(false)
+        .y_domain(0., 100.)
+        .tooltip_value(|_, _, v| format!("{v:.0}/100").into());
+    div().h(px(120.)).w_full().child(chart).into_any_element()
 }

@@ -19,6 +19,8 @@ pub struct Item {
     pub cpu: Option<f64>,
     pub memory_percent: Option<f64>,
     pub memory_usage: String,
+    /// The compose project it belongs to, when it was started by compose.
+    pub project: String,
 }
 
 /// What Docker accepts as a name; anything else (a dash first, a space, a slash) is refused
@@ -40,6 +42,15 @@ fn percent(v: &Value) -> Option<f64> {
     v.as_str()?.trim_end_matches('%').trim().parse().ok()
 }
 
+/// One label out of docker's `a=b,c=d` text.
+fn label_of(labels: &str, key: &str) -> String {
+    labels
+        .split(',')
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+        .unwrap_or_default()
+        .to_owned()
+}
+
 pub fn parse(ps: &str, stats: &str) -> Vec<Item> {
     let stats = json_lines(stats);
     let mut items: Vec<Item> = json_lines(ps)
@@ -50,6 +61,7 @@ pub fn parse(ps: &str, stats: &str) -> Vec<Item> {
             let live = stats.iter().find(|s| s["Name"].as_str() == Some(&name));
             Item {
                 image: text("Image"),
+                project: label_of(&text("Labels"), "com.docker.compose.project"),
                 state: text("State"),
                 status: text("Status"),
                 ports: text("Ports"),
@@ -78,6 +90,24 @@ fn docker(args: &[&str]) -> Result<std::process::Output> {
         .stdin(Stdio::null())
         .output()
         .context("docker is not installed or not reachable")
+}
+
+/// What Docker's own storage takes: images, containers, volumes, build cache (type, size).
+pub fn usage() -> Vec<(String, String)> {
+    docker(&["system", "df", "--format", "{{json .}}"])
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .map(|t| {
+            json_lines(&t)
+                .iter()
+                .filter_map(|v| {
+                    Some((
+                        v["Type"].as_str()?.to_owned(),
+                        v["Size"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn list() -> Result<Vec<Item>> {
@@ -360,7 +390,7 @@ mod tests {
 
     #[test]
     fn running_containers_come_first_with_their_numbers() {
-        let ps = r#"{"Names":"zeta","Image":"nginx","State":"exited","Status":"Exited (0) 2 days ago","Ports":""}
+        let ps = r#"{"Names":"zeta","Image":"nginx","State":"exited","Status":"Exited (0) 2 days ago","Ports":"","Labels":"a=b,com.docker.compose.project=shop,c=d"}
 {"Names":"api","Image":"app:1","State":"running","Status":"Up 3 hours","Ports":"0.0.0.0:8080->80/tcp"}
 not json
 "#;
@@ -372,6 +402,8 @@ not json
         assert_eq!(items[0].cpu, Some(12.5));
         assert_eq!(items[0].memory_percent, Some(3.1));
         assert_eq!(items[1].name, "zeta");
+        assert_eq!(items[1].project, "shop");
+        assert_eq!(items[0].project, "");
         assert_eq!(items[1].cpu, None);
     }
 }

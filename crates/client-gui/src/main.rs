@@ -2,6 +2,7 @@
 //! It drives Tunewright on servers over the system `ssh`; the part that does this is `tw-client`.
 mod dialogs;
 mod monitor;
+mod notify;
 mod tabs;
 mod ui;
 mod updater;
@@ -28,7 +29,10 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tw_client::{
@@ -60,6 +64,9 @@ pub const TABS: [&str; 15] = [
     "history",
     "report",
 ];
+
+/// A watched site that turned for the worse: what, which address, and a number (days left).
+pub type SiteAlert = (&'static str, String, i64);
 
 /// What to do when the jobs of a batch have ended.
 pub type Cont = Box<dyn FnOnce(&mut Twc, Vec<Value>, &mut Window, &mut Context<Twc>)>;
@@ -103,6 +110,18 @@ pub struct Twc {
     pub log_inputs: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
     /// The summary of all servers is shown while this server is the selected one.
     pub fleet: Option<Option<u64>>,
+    pub prefs: tw_client::watch::Prefs,
+    /// When each server was last checked by the timer, so a failing server is not hammered.
+    pub auto_tried: HashMap<u64, u64>,
+    /// Websites watched from this computer, their last answers, and the work in the background.
+    pub sites: Vec<String>,
+    pub site_input: Entity<InputState>,
+    pub site_results: Arc<Mutex<HashMap<String, tw_client::sites::Outcome>>>,
+    pub site_rev: Arc<AtomicU64>,
+    pub site_seen: u64,
+    pub site_busy: Arc<AtomicBool>,
+    pub site_alerts: Arc<Mutex<Vec<SiteAlert>>>,
+    pub site_auto: u64,
     /// The containers tab: the filter (`all`, `running`, `stopped`) and the search box, per server.
     pub cont_filter: HashMap<u64, &'static str>,
     pub cont_search: HashMap<u64, Entity<InputState>>,
@@ -333,6 +352,16 @@ impl Twc {
             logs_for: HashMap::new(),
             log_inputs: HashMap::new(),
             fleet: None,
+            prefs: tw_client::watch::Prefs::load(&state::config_dir()),
+            auto_tried: HashMap::new(),
+            sites: tw_client::sites::load(&state::config_dir()),
+            site_input: cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com")),
+            site_results: Arc::default(),
+            site_rev: Arc::default(),
+            site_seen: 0,
+            site_busy: Arc::default(),
+            site_alerts: Arc::default(),
+            site_auto: state::now(),
             cont_filter: HashMap::new(),
             cont_search: HashMap::new(),
             tool_pick: HashMap::new(),
@@ -416,6 +445,13 @@ impl Twc {
         }
         self.update_seen = shown;
         self.poll_metrics(window, cx);
+        self.auto_check(window, cx);
+        self.announce_sites(window, cx);
+        let rev = self.site_rev.load(Ordering::SeqCst);
+        if rev != self.site_seen {
+            self.site_seen = rev;
+            cx.notify();
+        }
         let before = self.m.data.clone();
         let finished = self.m.poll();
         changed |= !finished.is_empty() || self.m.data != before;
@@ -480,7 +516,139 @@ impl Twc {
         self.act(id, "metrics", json!({}), window, cx);
     }
 
+    /// The background check: a server not looked at for the chosen time is checked again.
+    fn auto_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let minutes = u64::from(self.prefs.notify_minutes);
+        if minutes == 0 || !self.signed_in {
+            return;
+        }
+        let now = state::now();
+        if now.saturating_sub(self.site_auto) >= minutes * 60 {
+            self.site_auto = now;
+            self.check_sites();
+        }
+        let due: Vec<u64> = self
+            .m
+            .servers()
+            .iter()
+            .filter(|s| s["state"] == "ok" && s["checked"].as_u64().unwrap_or(0) > 0)
+            .filter_map(|s| s["id"].as_u64())
+            .filter(|id| {
+                let seen = self
+                    .m
+                    .server(*id)
+                    .and_then(|s| s["checked"].as_u64())
+                    .unwrap_or(0)
+                    .max(self.auto_tried.get(id).copied().unwrap_or(0));
+                now.saturating_sub(seen) >= minutes * 60 && !self.m.any_busy(*id)
+            })
+            .collect();
+        for id in due {
+            self.auto_tried.insert(id, now);
+            self.act(id, "overview", json!({}), window, cx);
+        }
+    }
+
+    /// Looks at every watched site on a thread of its own; what got worse is queued as an alert.
+    pub fn check_sites(&mut self) {
+        if self.sites.is_empty() || self.site_busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let urls = self.sites.clone();
+        let (results, rev, busy, alerts) = (
+            self.site_results.clone(),
+            self.site_rev.clone(),
+            self.site_busy.clone(),
+            self.site_alerts.clone(),
+        );
+        std::thread::spawn(move || {
+            for url in urls {
+                let now = tw_client::sites::check(&url);
+                let before = results
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&url)
+                    .cloned();
+                // Only a turn for the worse is an alert, and only against an earlier look.
+                if let Some(before) = before {
+                    let mut queue = alerts.lock().unwrap_or_else(|e| e.into_inner());
+                    if before.up() && !now.up() {
+                        queue.push(("down", url.clone(), 0));
+                    }
+                    if let Some(d) = now.cert_days.filter(|d| *d <= 14)
+                        && before.cert_days.is_none_or(|b| b > 14)
+                    {
+                        queue.push(("cert", url.clone(), d));
+                    }
+                }
+                results
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(url, now);
+                rev.fetch_add(1, Ordering::SeqCst);
+            }
+            busy.store(false, Ordering::SeqCst);
+        });
+    }
+
+    fn announce_sites(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let queued: Vec<_> =
+            std::mem::take(&mut *self.site_alerts.lock().unwrap_or_else(|e| e.into_inner()));
+        for (kind, url, n) in queued {
+            let text = if kind == "down" {
+                self.trf("siteAlertDown", &[("url", url)])
+            } else {
+                self.trf("siteAlertCert", &[("url", url), ("n", n.to_string())])
+            };
+            self.toast(NotificationType::Warning, text.clone(), window, cx);
+            if self.prefs.notify_minutes > 0 {
+                notify::system("Tunewright", &text);
+            }
+        }
+    }
+
+    /// What a finished check found that is worse than before: a toast, and a notification of
+    /// the system when the person asked for them.
+    fn announce(&mut self, job: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(server) = job["server"].as_u64() else {
+            return;
+        };
+        let name = self.m.name(server);
+        for a in job["result"]["alerts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        {
+            let (a1, b1) = (a["a"].as_i64().unwrap_or(0), a["b"].as_i64().unwrap_or(0));
+            let text = match a["kind"].as_str() {
+                Some("score") => self.trf(
+                    "alertScore",
+                    &[("a", a1.to_string()), ("b", b1.to_string())],
+                ),
+                Some("problems") => self.trf("alertProblems", &[("n", (b1 - a1).to_string())]),
+                Some("cert") => self.trf(
+                    "alertCert",
+                    &[("name", s_of(&a, "name")), ("n", a1.to_string())],
+                ),
+                Some("reboot") => self.tr("alertReboot"),
+                _ => continue,
+            };
+            self.toast(
+                NotificationType::Warning,
+                format!("{name}: {text}"),
+                window,
+                cx,
+            );
+            if self.prefs.notify_minutes > 0 {
+                notify::system(&name, &text);
+            }
+        }
+    }
+
     fn on_finished(&mut self, job: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        if job["action"] == "overview" && job["state"] == "done" {
+            self.announce(job, window, cx);
+        }
         if job["action"] == "metrics" {
             if job["state"] == "done"
                 && let Some(server) = job["server"].as_u64()
@@ -793,6 +961,27 @@ impl Twc {
             )
             .child(div().flex_1())
             .when_some(self.update_button(cx), |d, b| d.child(b))
+            .child(
+                Button::new("notify")
+                    .ghost()
+                    .small()
+                    .label(format!(
+                        "🔔 {}",
+                        self.tr(match self.prefs.notify_minutes {
+                            15 => "notify15",
+                            60 => "notify60",
+                            360 => "notify360",
+                            _ => "notifyOff",
+                        })
+                    ))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.prefs = this.prefs.next();
+                        this.prefs.save(&state::config_dir());
+                        let hint = this.tr("notifyHint");
+                        this.toast(NotificationType::Info, hint, window, cx);
+                        cx.notify();
+                    })),
+            )
             .child(
                 Button::new("fleet")
                     .ghost()
@@ -1515,3 +1704,7 @@ impl Render for Twc {
 
 use gpui::AnimationExt as _;
 use gpui::prelude::FluentBuilder as _;
+
+fn s_of(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or_default().to_owned()
+}

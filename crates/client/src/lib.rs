@@ -6,9 +6,11 @@ pub mod digest;
 pub mod i18n;
 pub mod model;
 pub mod report;
+pub mod sites;
 pub mod ssh;
 pub mod state;
 pub mod update;
+pub mod watch;
 
 /// Random bytes from the operating system as hexadecimal text.
 pub fn random_hex(bytes: usize) -> String {
