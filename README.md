@@ -17,7 +17,7 @@ Taken by `tests/screenshots.py` in a throwaway Ubuntu 24.04 container.
 
 ## Install (released binary)
 
-Download the static binary and `SHA256SUMS` from the release page, then:
+Everything is on one page: **Releases** of this repository. Download for your platform: `tw-*-x86_64-linux-musl` or `tw-*-aarch64-linux-musl` for a server, `Tunewright-*-macos-arm64.dmg` for the Mac window. Then, for a server:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS   # must print: OK

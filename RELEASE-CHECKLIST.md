@@ -39,6 +39,12 @@ Stop and ask for help if a step does not give the result shown.
 
 Never publish a file you did not test in step C. Never skip the checksum.
 
+## Releases on GitHub
+
+`git tag v0.1.0 && git push github v0.1.0` starts the `Release` workflow. It builds the Mac disk image and both
+static `tw` files, writes one `SHA256SUMS` and creates a **draft** release. Nothing is public until a person opens
+the draft, checks the files and presses Publish. To try the build without a release: Actions, Release, Run workflow.
+
 ## Signing the checksum file
 
 Maintainer only; the private key never leaves the maintainer's machine.
