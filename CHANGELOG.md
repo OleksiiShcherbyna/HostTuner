@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Faster: commands to one server share a single SSH login for two minutes (except "confirm from a new session"); the security list no longer reads the whole sshd log; the window is redrawn only when something changed; long tables show the first 120 rows.
+- Mac window: Zed One Dark colours, denser panels, narrower sidebar.
+
 ## 0.1.1
 
 - Mac window: text is drawn (the text system was off); with a key login the sudo password field says that it is needed when sudo asks for one, and that error is shown in the language of the window.

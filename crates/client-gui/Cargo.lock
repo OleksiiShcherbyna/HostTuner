@@ -6033,7 +6033,7 @@ dependencies = [
 
 [[package]]
 name = "tw-client"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "getrandom 0.4.4",
  "serde",
@@ -6042,7 +6042,7 @@ dependencies = [
 
 [[package]]
 name = "twc-gui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "gpui",
  "gpui-component",

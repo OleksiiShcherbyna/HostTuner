@@ -824,6 +824,8 @@ impl App {
             &remote,
             input,
             step.timeout,
+            // A confirmation proves a NEW login works, so it must not ride on an old one.
+            job.action != "fix-confirm",
             &mut |is_error, data| {
                 if is_error || text_output {
                     let lines = &mut unfinished[usize::from(is_error)];
@@ -1089,6 +1091,7 @@ fn probe_server(target: &Target, sudo_password: &Secret) -> Result<Probe, Failur
             remote,
             input,
             Duration::from_secs(60),
+            true,
             &mut |_, _| {},
         )
     };

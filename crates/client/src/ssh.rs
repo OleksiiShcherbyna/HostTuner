@@ -112,14 +112,11 @@ fn options(command: &mut Command, list: &[&str]) {
     }
 }
 
-/// Options for every connection. No connection sharing: each connection logs in again, which
-/// is what makes "confirm from a new session" a real proof of access.
-const COMMON: [&str; 11] = [
+/// Options for every connection.
+const COMMON: [&str; 9] = [
     "ConnectTimeout=15",
     "ServerAliveInterval=15",
     "ServerAliveCountMax=4",
-    "ControlMaster=no",
-    "ControlPath=none",
     "ForwardAgent=no",
     "ForwardX11=no",
     "ClearAllForwardings=yes",
@@ -222,12 +219,47 @@ pub fn askpass() -> i32 {
     }
 }
 
+/// A private directory for the sockets of shared connections, made once per run. Its path is
+/// short: a socket path may not be longer than about a hundred characters.
+#[cfg(unix)]
+fn control_dir() -> Option<&'static Path> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = PathBuf::from(format!("/tmp/twc-{}", crate::random_hex(4)));
+        std::fs::create_dir(&dir).ok()?;
+        private(&dir, 0o700).ok()?;
+        Some(dir)
+    })
+    .as_deref()
+}
+
+/// Connection sharing: the first command of a server logs in, the next ones for two minutes
+/// use that connection and start at once. It is not used where a new login is the point:
+/// "confirm from a new session" must prove that a new login works.
+fn sharing(command: &mut Command, share: bool) {
+    #[cfg(unix)]
+    if share && let Some(dir) = control_dir() {
+        options(
+            command,
+            &[
+                "ControlMaster=auto",
+                "ControlPersist=120",
+                &format!("ControlPath={}/%C", dir.display()),
+            ],
+        );
+        return;
+    }
+    let _ = share;
+    options(command, &["ControlMaster=no", "ControlPath=none"]);
+}
+
 /// An `ssh` command for one connection, without the remote command.
-fn command(target: &Target) -> Result<Command, String> {
+fn command(target: &Target, share: bool) -> Result<Command, String> {
     let resolved = resolve(target)?;
     let mut command = base_command();
     command.args(["-T", "-C"]);
     options(&mut command, &COMMON);
+    sharing(&mut command, share);
     options(
         &mut command,
         &["StrictHostKeyChecking=yes", "NumberOfPasswordPrompts=1"],
@@ -303,9 +335,10 @@ pub fn run(
     remote: &str,
     input: Vec<u8>,
     timeout: Duration,
+    share: bool,
     progress: &mut dyn FnMut(bool, &[u8]),
 ) -> Result<Outcome, String> {
-    let mut command = command(target)?;
+    let mut command = command(target, share)?;
     destination(&mut command, target);
     command.arg(remote);
     let mut child = command

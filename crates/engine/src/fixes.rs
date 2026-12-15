@@ -221,7 +221,53 @@ impl SshControl for RealSsh {
         Ok(parse_ss(&String::from_utf8_lossy(&out.stdout)))
     }
     fn key_login_seen(&self) -> bool {
-        ["ssh", "sshd"].iter().any(|unit| {
+        // A listing asks this once for the preview and once for the conditions: ask the log once.
+        static CACHE: std::sync::Mutex<Option<(std::time::Instant, bool)>> =
+            std::sync::Mutex::new(None);
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, seen)) = *cache
+            && at.elapsed() < std::time::Duration::from_secs(20)
+        {
+            return seen;
+        }
+        let seen = key_login_in_journal();
+        *cache = Some((std::time::Instant::now(), seen));
+        seen
+    }
+}
+
+/// Is there a successful key login in the last 7 days? On a server open to the internet the log
+/// holds hundreds of thousands of lines from scanners, so it must not be read whole: the newest
+/// match is enough, and the search stops there.
+fn key_login_in_journal() -> bool {
+    let fast = std::process::Command::new("/usr/bin/journalctl")
+        .args([
+            "-u",
+            "ssh",
+            "-u",
+            "sshd",
+            "--since",
+            "-7d",
+            "--grep",
+            "Accepted publickey for ",
+            "--reverse",
+            "-n",
+            "1",
+            "-o",
+            "cat",
+            "--no-pager",
+            "-q",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    match fast {
+        // Found, or not found (older systemd exits with 1 when nothing matches).
+        Ok(out) if out.status.success() || out.status.code() == Some(1) => {
+            has_key_login(&String::from_utf8_lossy(&out.stdout))
+        }
+        // This journalctl does not know --grep: read the log, as before.
+        _ => ["ssh", "sshd"].iter().any(|unit| {
             crate::scan::fixed_command(
                 "/usr/bin/journalctl",
                 &[
@@ -236,7 +282,7 @@ impl SshControl for RealSsh {
                 ],
             )
             .is_some_and(|text| has_key_login(&text))
-        })
+        }),
     }
 }
 

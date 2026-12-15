@@ -23,12 +23,12 @@ pub fn heading(cx: &App, value: impl Into<SharedString>) -> Div {
 
 pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
     let mut body = v_flex()
-        .gap_3()
-        .p_4()
-        .rounded_lg()
+        .gap_2()
+        .p_3()
+        .rounded_md()
         .border_1()
         .border_color(cx.theme().border)
-        .bg(cx.theme().background);
+        .bg(cx.theme().sidebar);
     if let Some(title) = title {
         body = body.child(
             div()
@@ -196,11 +196,24 @@ pub fn table(cx: &App, header: Vec<String>, rows: Vec<Vec<String>>) -> Div {
             .border_color(cx.theme().border)
             .children(header.into_iter().map(|h| cell(cx, h, true))),
     );
-    for row in rows {
+    // Hundreds of rows laid out every frame make the window sluggish; the rest is a count.
+    const SHOWN: usize = 120;
+    let hidden = rows.len().saturating_sub(SHOWN);
+    for row in rows.into_iter().take(SHOWN) {
         t = t.child(
             h_flex()
                 .items_start()
                 .children(row.into_iter().map(|c| cell(cx, c, false))),
+        );
+    }
+    if hidden > 0 {
+        t = t.child(
+            div()
+                .px_1()
+                .py_1()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(format!("… +{hidden}")),
         );
     }
     t

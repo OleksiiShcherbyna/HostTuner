@@ -72,7 +72,56 @@ pub struct Twc {
     /// The two fields of the diagnosis tab, per server.
     pub diag: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
     batches: Vec<Batch>,
+    ticks: u32,
     host_asked: HashSet<String>,
+}
+
+/// The colours and sizes of Zed's One Dark: dense, quiet panels with thin borders.
+fn zed_colors(cx: &mut App) {
+    let c = |hex: u32| gpui::rgb(hex).into();
+    let t = gpui_component::Theme::global_mut(cx);
+    t.font_size = px(13.);
+    t.mono_font_size = px(12.);
+    t.radius = px(4.);
+    t.radius_lg = px(6.);
+    let k = &mut t.colors;
+    k.background = c(0x282c34);
+    k.foreground = c(0xdce0e5);
+    k.border = c(0x363c46);
+    k.input = c(0x363c46);
+    k.muted = c(0x2f343e);
+    k.muted_foreground = c(0x878a98);
+    k.popover = c(0x2f343e);
+    k.primary = c(0x74ade8);
+    k.primary_hover = c(0x8bbcee);
+    k.primary_active = c(0x5c9bd8);
+    k.primary_foreground = c(0x1b1e24);
+    k.secondary = c(0x2f343e);
+    k.secondary_hover = c(0x363c46);
+    k.secondary_active = c(0x464b57);
+    k.secondary_foreground = c(0xdce0e5);
+    k.accent = c(0x363c46);
+    k.accent_foreground = c(0xdce0e5);
+    k.danger = c(0xd07277);
+    k.danger_foreground = c(0x1b1e24);
+    k.warning = c(0xdec184);
+    k.success = c(0xa1c181);
+    k.link = c(0x74ade8);
+    k.ring = c(0x47679e);
+    k.selection = c(0x74ade83d);
+    k.list_active = c(0x363c46);
+    k.list_hover = c(0x2f343e);
+    k.sidebar = c(0x2f343e);
+    k.sidebar_foreground = c(0xdce0e5);
+    k.sidebar_border = c(0x363c46);
+    k.sidebar_accent = c(0x3b414d);
+    k.title_bar = c(0x2f343e);
+    k.title_bar_border = c(0x363c46);
+    k.tab_bar = c(0x2f343e);
+    k.tab = c(0x2f343e);
+    k.tab_foreground = c(0x878a98);
+    k.tab_active = c(0x282c34);
+    k.tab_active_foreground = c(0xdce0e5);
 }
 
 fn main() {
@@ -101,7 +150,8 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             // Light or dark, as the Mac is set.
-            gpui_component::Theme::sync_system_appearance(None, cx);
+            gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
+            zed_colors(cx);
             let options = WindowOptions {
                 window_min_size: Some(size(px(900.), px(600.))),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -149,6 +199,7 @@ impl Twc {
             diag: HashMap::new(),
             batches: Vec::new(),
             host_asked: HashSet::new(),
+            ticks: 0,
         };
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
         // The jobs run on their own threads; the window looks at them twice a second.
@@ -202,7 +253,9 @@ impl Twc {
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.m.data.clone();
         let finished = self.m.poll();
+        let mut changed = !finished.is_empty() || self.m.data != before;
         for job in &finished {
             self.on_finished(job, window, cx);
         }
@@ -226,11 +279,24 @@ impl Twc {
                 .filter_map(|id| self.m.ended.get(id).cloned())
                 .collect();
             (batch.then)(self, jobs, window, cx);
+            changed = true;
+        }
+        // Running timers move once a second; an idle window is not redrawn at all.
+        self.ticks = self.ticks.wrapping_add(1);
+        if self.m.data["jobs"].as_array().is_some_and(|j| {
+            j.iter()
+                .any(|j| matches!(j["state"].as_str(), Some("queued" | "running")))
+        }) && self.ticks % 2 == 0
+        {
+            changed = true;
         }
         if self.selected.is_none_or(|id| self.m.server(id).is_none()) {
             self.selected = self.m.servers().first().and_then(|s| s["id"].as_u64());
+            changed = true;
         }
-        cx.notify();
+        if changed {
+            cx.notify();
+        }
     }
 
     fn on_finished(&mut self, job: &Value, window: &mut Window, cx: &mut Context<Self>) {
@@ -414,16 +480,18 @@ impl Twc {
             }))
         };
         h_flex()
-            .gap_3()
-            .px_4()
-            .py_2()
+            .gap_2()
+            .px_3()
+            .py_1()
             .items_center()
+            .bg(cx.theme().title_bar)
             .border_b_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().title_bar_border)
             .child(
                 div()
-                    .size(px(32.))
-                    .rounded_lg()
+                    .size(px(20.))
+                    .text_xs()
+                    .rounded_md()
                     .bg(cx.theme().primary)
                     .text_color(cx.theme().primary_foreground)
                     .font_bold()
@@ -433,14 +501,10 @@ impl Twc {
                     .child("tw"),
             )
             .child(
-                v_flex()
-                    .child(
-                        div()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child("Tunewright"),
-                    )
-                    .child(ui::muted(cx, self.tr("subtitle")).text_xs()),
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child("Tunewright"),
             )
             .child(div().flex_1())
             .child(chip("ru", cx))
@@ -620,7 +684,8 @@ impl Twc {
 
         v_flex()
             .id("sidebar")
-            .w(px(300.))
+            .w(px(240.))
+            .bg(cx.theme().sidebar)
             .flex_none()
             .h_full()
             .gap_3()
