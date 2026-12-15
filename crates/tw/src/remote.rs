@@ -117,6 +117,69 @@ pub enum ServicesAction {
     },
 }
 
+#[derive(clap::Subcommand)]
+pub enum DockerAction {
+    /// Every container with its state and numbers.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// The end of one container's log.
+    Logs {
+        name: String,
+        #[arg(long, default_value_t = 200)]
+        tail: u32,
+    },
+    /// Start one container after the word START.
+    Start { name: String },
+    /// Stop one container after the word STOP.
+    Stop { name: String },
+    /// Restart one container after the word RESTART.
+    Restart { name: String },
+}
+
+pub fn docker_command(action: DockerAction) -> Result<()> {
+    use tw_engine::docker;
+    match action {
+        DockerAction::List { json } => match docker::list() {
+            Ok(items) if json => print_json(&json!({"items": items, "error": null})),
+            Ok(items) => {
+                for i in items {
+                    println!("{}\t{}\t{}", i.name, i.state, i.image);
+                }
+            }
+            // Not installed is an answer, not a failure of the client.
+            Err(e) if json => print_json(&json!({"items": [], "error": format!("{e:#}")})),
+            Err(e) => return Err(e),
+        },
+        DockerAction::Logs { name, tail } => print!("{}", docker::logs(&name, tail)?),
+        DockerAction::Start { name } => change_container("start", "START", &name)?,
+        DockerAction::Stop { name } => change_container("stop", "STOP", &name)?,
+        DockerAction::Restart { name } => change_container("restart", "RESTART", &name)?,
+    }
+    Ok(())
+}
+
+/// One container, named by the person, after the typed word.
+fn change_container(verb: &str, word: &str, name: &str) -> Result<()> {
+    anyhow::ensure!(
+        tw_engine::docker::valid_name(name),
+        "Unexpected container name"
+    );
+    ask(
+        &mut std::io::stdout(),
+        &format!("{verb} container {name}? Type {word}:"),
+        word,
+    )?;
+    tw_engine::docker::act(verb, name)?;
+    println!("{name}: {verb} done.");
+    Ok(())
+}
+
+pub fn metrics_command() {
+    print_json(&serde_json::to_value(tw_engine::metrics::read()).unwrap_or(Value::Null));
+}
+
 /// Asks on `prompts` and reads one line from standard input.
 fn ask(prompts: &mut dyn Write, prompt: &str, word: &str) -> Result<()> {
     writeln!(prompts, "{prompt}")?;
@@ -375,6 +438,8 @@ pub fn updates_command(action: UpdatesAction) -> Result<()> {
 struct Chosen {
     install: Vec<String>,
     installed: Vec<String>,
+    /// Of those, the ones apt installed under this name: only these can be removed.
+    removable: Vec<String>,
     unavailable: Vec<String>,
 }
 
@@ -384,7 +449,12 @@ fn choose(catalog: &[software::Entry], names: &[String]) -> Chosen {
     let mut seen = std::collections::BTreeSet::new();
     for name in names.iter().filter(|n| seen.insert(n.as_str())) {
         let list = match catalog.iter().find(|e| e.name == name) {
-            Some(entry) if entry.installed => &mut chosen.installed,
+            Some(entry) if entry.installed => {
+                if entry.managed {
+                    chosen.removable.push(name.clone());
+                }
+                &mut chosen.installed
+            }
             Some(_) => &mut chosen.install,
             None => &mut chosen.unavailable,
         };
@@ -428,14 +498,18 @@ fn preview_removal(names: &[String]) -> Result<(Vec<String>, Vec<updates::Packag
         !chosen.installed.is_empty(),
         "None of these programs is installed"
     );
-    let plan = updates::simulate(&updates::Action::Remove(chosen.installed.clone()))?;
+    anyhow::ensure!(
+        !chosen.removable.is_empty(),
+        "These programs were not installed by apt under this name (a maker's repository, a snap or by hand), so Tunewright leaves them alone"
+    );
+    let plan = updates::simulate(&updates::Action::Remove(chosen.removable.clone()))?;
     let protected = updates::protected_in(&plan);
     anyhow::ensure!(
         protected.is_empty(),
         "Refused: removing this would also remove {}, which the system or your way in needs",
         protected.join(", ")
     );
-    Ok((chosen.installed, plan))
+    Ok((chosen.removable, plan))
 }
 
 fn describe(preview: &Preview) {
@@ -690,6 +764,7 @@ mod tests {
             name,
             about: "",
             installed,
+            managed: installed,
             source: None,
         };
         let catalog = [entry("mc", false), entry("htop", true)];
@@ -699,6 +774,7 @@ mod tests {
             Chosen {
                 install: vec!["mc".into()],
                 installed: vec!["htop".into()],
+                removable: vec!["htop".into()],
                 unavailable: vec!["evil".into()],
             }
         );

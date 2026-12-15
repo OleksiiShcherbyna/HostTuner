@@ -170,6 +170,17 @@ fn choice<'a>(params: &'a Value, key: &str, allowed: &[&str]) -> Result<&'a str,
         .ok_or_else(|| format!("unknown {key}"))
 }
 
+/// A container name as Docker allows it: nothing that could be read as an option.
+fn container(params: &Value) -> Result<String, String> {
+    let name = text(params, "name");
+    let mut chars = name.chars();
+    (name.len() <= 128
+        && chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c)))
+    .then(|| name.to_owned())
+    .ok_or_else(|| "Unexpected container name".to_owned())
+}
+
 fn id(params: &Value) -> Result<String, String> {
     let value = text(params, "id");
     valid_id(value)
@@ -183,7 +194,9 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "upgrade" => vec!["UPGRADE"],
         "install" => vec!["INSTALL"],
         "remove" => vec!["REMOVE"],
-        "restart" => vec!["RESTART"],
+        "restart" | "docker-restart" => vec!["RESTART"],
+        "docker-start" => vec!["START"],
+        "docker-stop" => vec!["STOP"],
         "fix-apply" if text(params, "fix") == "ssh-password-off" => vec!["APPLY", "KEY LOGIN OK"],
         "fix-apply" => vec!["APPLY"],
         "fix-confirm" | "net-confirm" => vec!["ACCESS OK"],
@@ -244,6 +257,26 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             args
         }
         "containers" => list(&["containers", "--json"]),
+        "metrics" => {
+            minutes = 1;
+            list(&["metrics", "--json"])
+        }
+        "docker" => list(&["docker", "list", "--json"]),
+        "docker-logs" => {
+            output = Output::Text;
+            let name = container(params)?;
+            let tail = params["tail"]
+                .as_u64()
+                .unwrap_or(200)
+                .clamp(10, 2000)
+                .to_string();
+            vec!["docker".into(), "logs".into(), name, "--tail".into(), tail]
+        }
+        "docker-start" | "docker-stop" | "docker-restart" => {
+            output = Output::Text;
+            let verb = action.trim_start_matches("docker-");
+            vec!["docker".into(), verb.into(), container(params)?]
+        }
         "updates" => list(&["updates", "list", "--json"]),
         "refresh" => {
             output = Output::Text;
@@ -388,9 +421,8 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
     };
     // `tw apply` takes its words as arguments; the others ask on standard input.
     let words = match action {
-        "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure" => {
-            words
-        }
+        "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure"
+        | "docker-start" | "docker-stop" | "docker-restart" => words,
         _ => Vec::new(),
     };
     Ok(Step {
@@ -465,6 +497,38 @@ mod tests {
         );
         let none = json!({"names": ["nginx"]});
         assert!(build("remove", &none, &consent(&["REMOVE"])).is_err());
+    }
+
+    #[test]
+    fn a_container_is_changed_only_by_a_plain_name_and_after_its_word() {
+        let web = json!({"name": "web-1"});
+        for (action, word) in [
+            ("docker-start", "START"),
+            ("docker-stop", "STOP"),
+            ("docker-restart", "RESTART"),
+        ] {
+            assert!(
+                build(action, &web, &[]).is_err(),
+                "{action} without the word"
+            );
+            assert!(build(action, &web, &consent(&["RESTART"])).is_ok() == (word == "RESTART"));
+            let step = build(action, &web, &consent(&[word])).unwrap();
+            assert_eq!(step.args.last().map(String::as_str), Some("web-1"));
+            assert_eq!(step.words, [word]);
+        }
+        for bad in ["--all", "a b", "x;y", "", "-f", "a/b"] {
+            let p = json!({"name": bad});
+            assert!(
+                build("docker-stop", &p, &consent(&["STOP"])).is_err(),
+                "{bad}"
+            );
+            assert!(build("docker-logs", &p, &[]).is_err(), "{bad}");
+        }
+        // Reading needs no word.
+        assert!(build("docker", &json!({}), &[]).is_ok());
+        assert!(build("metrics", &json!({}), &[]).is_ok());
+        let logs = build("docker-logs", &json!({"name":"web","tail":99999}), &[]).unwrap();
+        assert_eq!(logs.args.last().map(String::as_str), Some("2000"));
     }
 
     #[test]

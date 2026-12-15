@@ -52,6 +52,16 @@ enum Command {
         #[command(subcommand)]
         action: remote::ProgramsAction,
     },
+    /// Docker containers: list, log, start, stop, restart one.
+    Docker {
+        #[command(subcommand)]
+        action: remote::DockerAction,
+    },
+    /// One reading of the server's counters (CPU, memory, disk, network) as JSON.
+    Metrics {
+        #[arg(long, required = true)]
+        json: bool,
+    },
     /// Services that need a restart after an upgrade.
     Services {
         #[command(subcommand)]
@@ -323,6 +333,8 @@ fn main() -> anyhow::Result<()> {
         Command::Updates { action } => remote::updates_command(action)?,
         Command::Programs { action } => remote::programs_command(action)?,
         Command::Services { action } => remote::services_command(action)?,
+        Command::Docker { action } => remote::docker_command(action)?,
+        Command::Metrics { .. } => remote::metrics_command(),
         Command::Scan { json: true } => {
             println!("{}", serde_json::to_string_pretty(&scan_host())?);
         }

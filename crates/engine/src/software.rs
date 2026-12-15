@@ -494,7 +494,10 @@ pub const CATALOG: &[(&str, &[(&str, &str)])] = &[
             ("etckeeper", "keeps /etc in git"),
             ("apparmor-utils", "tools for AppArmor profiles"),
             ("acl", "getfacl and setfacl"),
-            ("chrony", "keeps the clock right; replaces other time services"),
+            (
+                "chrony",
+                "keeps the clock right; replaces other time services",
+            ),
         ],
     ),
     (
@@ -533,7 +536,11 @@ pub struct Entry {
     pub category: &'static str,
     pub name: &'static str,
     pub about: &'static str,
+    /// Present on the server, by whatever means: the apt package, or the program itself
+    /// (Docker from its maker's repository is `docker-ce`, not the `docker.io` of the list).
     pub installed: bool,
+    /// The apt package of this name is installed, so apt can remove it.
+    pub managed: bool,
     /// The maker whose repository it comes from, when not the distribution.
     pub source: Option<&'static str>,
 }
@@ -579,6 +586,7 @@ fn entries(
                 name,
                 about,
                 installed: known.get(*name).copied().unwrap_or(false),
+                managed: known.get(*name).copied().unwrap_or(false),
                 source: Some(vendor.name),
             });
         }
@@ -590,6 +598,7 @@ fn entries(
                 name,
                 about,
                 installed: Path::new(program).exists(),
+                managed: Path::new(program).exists(),
                 source: Some("snap"),
             });
         }
@@ -604,6 +613,7 @@ fn entries(
                     name,
                     about,
                     installed: *installed,
+                    managed: *installed,
                     source: None,
                 });
             }
@@ -633,16 +643,110 @@ pub fn catalog() -> Result<Vec<Entry>> {
         .stdin(Stdio::null())
         .output()
         .context("apt-cache is not available; this works on Debian and Ubuntu")?;
-    Ok(entries(
+    let mut list = entries(
         &parse_policy(&String::from_utf8_lossy(&out.stdout)),
         &codename(),
         makers,
         Path::new("/usr/bin/snap").exists(),
-    ))
+    );
+    // Installed some other way than the package of this name: from a maker's repository,
+    // by hand, from a snap. It counts as there, and Tunewright neither installs a second copy
+    // on top of it nor removes it.
+    for entry in &mut list {
+        if !entry.installed && is_present(entry.name) {
+            entry.installed = true;
+        }
+    }
+    Ok(list)
+}
+
+/// The programs a catalogue name stands for, where they differ from the package name.
+fn programs_of(name: &str) -> Vec<&str> {
+    match name {
+        "docker.io" => vec!["docker"],
+        "docker-compose-v2" => vec!["docker-compose"],
+        "ripgrep" => vec!["rg"],
+        "fd-find" => vec!["fdfind", "fd"],
+        "bat" => vec!["batcat", "bat"],
+        "bind9-dnsutils" => vec!["dig"],
+        "mtr-tiny" => vec!["mtr"],
+        "iproute2" => vec!["ip"],
+        "net-tools" => vec!["netstat"],
+        "postgresql-client" => vec!["psql"],
+        "redis-tools" => vec!["redis-cli"],
+        "mariadb-client" => vec!["mysql", "mariadb"],
+        "python3-pip" => vec!["pip3", "pip"],
+        "build-essential" => vec!["make", "gcc"],
+        "sysstat" => vec!["iostat"],
+        "unattended-upgrades" => vec!["unattended-upgrade"],
+        "awscli" | "aws-cli" => vec!["aws"],
+        "azure-cli" => vec!["az"],
+        "google-cloud-cli" => vec!["gcloud"],
+        "apparmor-utils" => vec!["aa-status"],
+        "nfs-common" => vec!["showmount"],
+        "cifs-utils" => vec!["mount.cifs"],
+        "pciutils" => vec!["lspci"],
+        "usbutils" => vec!["lsusb"],
+        "smartmontools" => vec!["smartctl"],
+        "nvme-cli" => vec!["nvme"],
+        "acl" => vec!["getfacl"],
+        "mdadm" => vec!["mdadm"],
+        "lvm2" => vec!["lvs"],
+        "borgbackup" => vec!["borg"],
+        "chrony" => vec!["chronyd"],
+        "etckeeper" => vec!["etckeeper"],
+        "auditd" => vec!["auditctl"],
+        "python3-venv" | "zip" | "unzip" => vec![],
+        other => vec![other],
+    }
+}
+
+fn on_path(program: &str) -> bool {
+    [
+        "/usr/local/sbin",
+        "/usr/local/bin",
+        "/usr/sbin",
+        "/usr/bin",
+        "/sbin",
+        "/bin",
+        "/snap/bin",
+    ]
+    .iter()
+    .any(|d| Path::new(d).join(program).is_file())
+}
+
+/// Docker's compose is a plugin of `docker`, not a program of its own, from either source.
+fn compose_plugin() -> bool {
+    [
+        "/usr/libexec/docker/cli-plugins/docker-compose",
+        "/usr/lib/docker/cli-plugins/docker-compose",
+        "/usr/local/lib/docker/cli-plugins/docker-compose",
+    ]
+    .iter()
+    .any(|p| Path::new(p).is_file())
+}
+
+pub fn is_present(name: &str) -> bool {
+    if name == "docker-compose-v2" && compose_plugin() {
+        return true;
+    }
+    programs_of(name).iter().any(|p| on_path(p))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_program_is_looked_for_by_its_own_name_where_it_differs_from_the_package() {
+        assert_eq!(programs_of("docker.io"), ["docker"]);
+        assert_eq!(programs_of("ripgrep"), ["rg"]);
+        assert_eq!(programs_of("htop"), ["htop"]);
+        assert!(programs_of("zip").is_empty());
+        // Something that certainly is not there.
+        assert!(!is_present("definitely-not-a-program-xyz"));
+        // `sh` is on every system this runs on.
+        assert!(on_path("sh"));
+    }
+
     use super::*;
 
     #[test]

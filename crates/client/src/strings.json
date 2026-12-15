@@ -375,7 +375,8 @@
   "svcNone": "все свежие",
   "uptimeLine": "Сервер",
   "sinceCheck": "с прошлой проверки",
-  "rebootNote": "Нужна после обновления ядра и ключевых библиотек"
+  "rebootNote": "Нужна после обновления ядра и ключевых библиотек",
+  "otherWay": "установлен другим способом"
  },
  "en": {
   "subtitle": "server tuning",
@@ -744,6 +745,7 @@
   "svcNone": "all up to date",
   "uptimeLine": "Server",
   "sinceCheck": "since the last check",
-  "rebootNote": "Needed after kernel and core library updates"
+  "rebootNote": "Needed after kernel and core library updates",
+  "otherWay": "installed another way"
  }
 }

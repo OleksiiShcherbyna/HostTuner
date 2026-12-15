@@ -247,6 +247,10 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
         .and_then(|l| l.split_whitespace().nth(1)?.parse().ok());
     s.virtualization =
         detect_virtualization(root, &read(proc_root.join("cpuinfo")).unwrap_or_default());
+    // On the live system the machine can be asked what it is; a test directory cannot.
+    if root == Path::new("/") {
+        s.virtualization = refine_virtualization(root, s.virtualization.take());
+    }
     s.mounts = read(proc_root.join("self/mounts"))
         .unwrap_or_default()
         .lines()
@@ -433,6 +437,131 @@ fn detect_virtualization(root: &Path, cpuinfo: &str) -> Option<String> {
     None
 }
 
+/// The name a person knows for what `systemd-detect-virt` or DMI call a hypervisor.
+fn friendly_virtualization(id: &str) -> String {
+    match id.to_ascii_lowercase().as_str() {
+        "kvm" => "KVM",
+        "qemu" => "QEMU (no KVM)",
+        "vmware" => "VMware",
+        "microsoft" => "Microsoft Hyper-V",
+        "oracle" | "virtualbox" => "VirtualBox",
+        "xen" => "Xen",
+        "parallels" => "Parallels",
+        "bhyve" => "bhyve (FreeBSD)",
+        "apple" => "Apple Virtualization",
+        "google" => "Google Compute Engine",
+        "amazon" => "Amazon EC2 (Nitro)",
+        "openstack" => "OpenStack",
+        "acrn" => "ACRN",
+        "zvm" => "IBM z/VM",
+        "powervm" => "IBM PowerVM",
+        "bochs" => "Bochs",
+        "uml" => "User-mode Linux",
+        other => return other.to_owned(),
+    }
+    .to_owned()
+}
+
+/// Hosting companies recognised by what the firmware says about the machine.
+const PROVIDERS: &[(&str, &str)] = &[
+    ("DigitalOcean", "DigitalOcean"),
+    ("Hetzner", "Hetzner"),
+    ("Vultr", "Vultr"),
+    ("OVH", "OVHcloud"),
+    ("Linode", "Linode (Akamai)"),
+    ("Akamai", "Linode (Akamai)"),
+    ("Scaleway", "Scaleway"),
+    ("Alibaba", "Alibaba Cloud"),
+    ("OracleCloud", "Oracle Cloud"),
+    ("Contabo", "Contabo"),
+    ("UpCloud", "UpCloud"),
+    ("Amazon EC2", "Amazon EC2"),
+    ("Google Compute Engine", "Google Cloud"),
+    (
+        "Microsoft Corporation Virtual Machine",
+        "Microsoft Azure or Hyper-V",
+    ),
+    ("Proxmox", "Proxmox"),
+    ("OpenStack", "OpenStack"),
+];
+
+fn provider(ids: &str) -> Option<&'static str> {
+    PROVIDERS.iter().find(|(m, _)| ids.contains(m)).map(|p| p.1)
+}
+
+/// Joins what was found into one line, e.g. `KVM · DigitalOcean`. `generic` is what the cheap
+/// checks gave; `asked` is the answer of `systemd-detect-virt`; `lscpu` is its hypervisor vendor.
+fn describe_virtualization(
+    generic: &str,
+    asked: Option<&str>,
+    lscpu_vendor: Option<&str>,
+    dmi_ids: &str,
+) -> String {
+    let exact = asked
+        .filter(|a| !a.is_empty() && *a != "none")
+        .map(friendly_virtualization)
+        .or_else(|| {
+            lscpu_vendor
+                .filter(|v| !v.is_empty())
+                .map(friendly_virtualization)
+        });
+    let base = match exact {
+        Some(name) => name,
+        // The cheap checks may already know the name; a vague answer stays vague.
+        None if generic.starts_with("hypervisor detected") => generic.to_owned(),
+        None => friendly_virtualization(generic),
+    };
+    match provider(dmi_ids) {
+        Some(p) if !base.contains(p) => format!("{base} · {p}"),
+        _ => base,
+    }
+}
+
+fn run_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(program)
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+fn refine_virtualization(root: &Path, found: Option<String>) -> Option<String> {
+    // A container is not bare metal either, and says so.
+    if let Some(c) = run_stdout("systemd-detect-virt", &["--container"]).filter(|c| c != "none") {
+        return Some(format!("container: {c}"));
+    }
+    let generic = found?;
+    let asked = run_stdout("systemd-detect-virt", &["--vm"]);
+    let vendor = run_stdout("lscpu", &[]).and_then(|t| {
+        t.lines()
+            .find_map(|l| l.strip_prefix("Hypervisor vendor:"))
+            .map(|v| v.trim().to_owned())
+    });
+    let dmi = |f: &str| {
+        read(root.join("sys/class/dmi/id").join(f))
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    let ids = format!(
+        "{} {} {} {}",
+        dmi("sys_vendor"),
+        dmi("product_name"),
+        dmi("bios_vendor"),
+        dmi("board_vendor")
+    );
+    Some(describe_virtualization(
+        &generic,
+        asked.as_deref(),
+        vendor.as_deref(),
+        &ids,
+    ))
+}
+
 fn read(p: impl AsRef<Path>) -> Option<String> {
     fs::read_to_string(p).ok()
 }
@@ -587,6 +716,45 @@ mod tests {
             detect_virtualization(root.path(), "flags\t: fpu nohypervisorx\n"),
             None
         );
+    }
+    #[test]
+    fn the_hypervisor_gets_a_name_a_person_knows() {
+        // The machine said kvm, firmware says DigitalOcean.
+        assert_eq!(
+            describe_virtualization(
+                "hypervisor detected (exact type unknown)",
+                Some("kvm"),
+                None,
+                "DigitalOcean Droplet DigitalOcean"
+            ),
+            "KVM · DigitalOcean"
+        );
+        // Only lscpu knows.
+        assert_eq!(
+            describe_virtualization(
+                "hypervisor detected (exact type unknown)",
+                None,
+                Some("VMware"),
+                ""
+            ),
+            "VMware"
+        );
+        // Nobody knows more: say what is known.
+        assert_eq!(
+            describe_virtualization(
+                "hypervisor detected (exact type unknown)",
+                Some("none"),
+                None,
+                ""
+            ),
+            "hypervisor detected (exact type unknown)"
+        );
+        // A name already found by DMI is only made readable.
+        assert_eq!(
+            describe_virtualization("microsoft", None, None, ""),
+            "Microsoft Hyper-V"
+        );
+        assert_eq!(friendly_virtualization("oracle"), "VirtualBox");
     }
     #[test]
     fn listener_parser_keeps_only_listening_tcp_and_udp() {

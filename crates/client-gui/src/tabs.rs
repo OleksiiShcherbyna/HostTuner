@@ -1947,7 +1947,8 @@ impl Twc {
                             )
                             .into_any_element()
                         };
-                        let remove = (installed && !bulk).then(|| {
+                        let managed = e["managed"] != false;
+                        let remove = (installed && managed && !bulk).then(|| {
                             let n = name.clone();
                             ui::button(SharedString::from(format!("rm-{prefix}{name}")))
                                 .xsmall()
@@ -2003,6 +2004,9 @@ impl Twc {
                                     "warn",
                                     self.trf("fromMaker", &[("name", s(e, "source"))]),
                                 ))
+                            })
+                            .when(installed && !managed, |d| {
+                                d.child(ui::badge("", self.tr("otherWay")))
                             })
                             .children(install_one)
                             .children(remove)

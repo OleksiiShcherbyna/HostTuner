@@ -848,6 +848,7 @@ mod tests {
                             name: "mc",
                             about: "",
                             installed: false,
+                            managed: false,
                             source: None,
                         },
                         Entry {
@@ -855,6 +856,7 @@ mod tests {
                             name: "nano",
                             about: "",
                             installed: true,
+                            managed: true,
                             source: None,
                         },
                     ])
