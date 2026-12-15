@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Builds Tunewright.app on a Mac: the window (GPUI) plus the two Linux binaries it copies to servers.
-# Needs a current Rust (rustup update) and Xcode with its command line tools (Metal compiler).
+# Needs rustup (https://rustup.rs) and Xcode with its command line tools (Metal compiler).
+# The script installs the Rust beta toolchain the window needs, next to your own.
 #   packaging/macos/build-app.sh            -> dist/Tunewright.app
 #   DIST=/path/to/linux-binaries ...        -> use ready tw-*-linux-musl files
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ "$(uname -s)" = Darwin ] || { echo "Run this on a Mac."; exit 1; }
-command -v cargo >/dev/null || { echo "Install Rust first: https://rustup.rs"; exit 1; }
+command -v rustup >/dev/null || { echo "Install Rust first: https://rustup.rs  (then open a new Terminal window)"; exit 1; }
+command -v cc >/dev/null || { echo "Install Xcode command line tools first: xcode-select --install"; exit 1; }
 
 version=$(cargo pkgid -p tw-client | sed 's/.*[#@]//')
 dist=${DIST:-dist}
@@ -26,7 +28,8 @@ for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
 done
 
 # The window is its own Cargo workspace: GPUI needs a newer Rust than the server tools.
-(cd crates/client-gui && cargo build --release --locked)
+rustup toolchain install beta --profile minimal
+(cd crates/client-gui && cargo +beta build --release --locked)
 gui_target=${CARGO_TARGET_DIR:-crates/client-gui/target}
 
 rm -rf "$app"
