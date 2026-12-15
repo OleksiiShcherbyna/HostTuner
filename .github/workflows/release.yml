@@ -47,7 +47,7 @@ jobs:
           path: Tunewright-*-macos-arm64.dmg
           retention-days: 7
 
-  draft-release:
+  publish-release:
     # Only for a tag.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux, macos]
@@ -69,7 +69,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cat > notes.md <<'NOTES'
+          ## Which file do I need?
+
+          | I want | Download |
+          |---|---|
+          | The window for my Mac (Apple Silicon) | **Tunewright-*-macos-arm64.dmg**: open it, drag Tunewright to Applications; the first time, right-click and choose Open |
+          | The terminal program (the full-screen TUI, `sudo tw`) on an Intel or AMD Linux server | **tw-*-x86_64-linux-musl** |
+          | The same on an ARM Linux server (also Multipass on an Apple Silicon Mac) | **tw-*-aarch64-linux-musl** |
+
+          Install on a server: `sudo install -m 0755 tw-*-linux-musl /usr/local/bin/tw`, then `sudo tw`.
+          Check a download: `sha256sum -c --ignore-missing SHA256SUMS`. What changed: CHANGELOG.md.
+          NOTES
+          sed -i 's/^          //' notes.md
           gh release create "$GITHUB_REF_NAME" files/* \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Tunewright ${GITHUB_REF_NAME#v}" \
-            --notes "Downloads: **Tunewright-*-macos-arm64.dmg** is the window for a Mac with Apple Silicon (right-click, Open, the first time). **tw-*-linux-musl** is the program for servers (x86_64 or aarch64). Check a download with \`sha256sum -c --ignore-missing SHA256SUMS\`. What changed: CHANGELOG.md."
+            --notes-file notes.md
