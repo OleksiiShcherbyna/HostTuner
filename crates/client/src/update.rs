@@ -92,14 +92,24 @@ fn curl(url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// The latest published release, if it has the files this client needs.
+/// The highest version among the published releases that have the files this client needs.
+/// GitHub's own "latest" is the one made last, and builds finish in any order.
+pub fn highest(releases: &Value) -> Option<Release> {
+    releases
+        .as_array()?
+        .iter()
+        .filter(|r| r["draft"] != true && r["prerelease"] != true)
+        .filter_map(read_release)
+        .max_by_key(|r| parse_version(&r.version))
+}
+
 pub fn latest() -> Result<Option<Release>, String> {
     let body = curl(
-        &format!("https://api.github.com/repos/{REPO}/releases/latest"),
+        &format!("https://api.github.com/repos/{REPO}/releases?per_page=30"),
         None,
     )?;
     let json: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
-    Ok(read_release(&json))
+    Ok(highest(&json))
 }
 
 /// The checksum a `SHA256SUMS` file lists for `name`.
@@ -270,6 +280,27 @@ mod tests {
         );
         let without = json!({"tag_name": "v0.3.0", "assets": [release["assets"][1].clone()]});
         assert!(read_release(&without).is_none());
+    }
+
+    #[test]
+    fn the_highest_version_wins_whatever_the_order_and_prereleases_are_skipped() {
+        let make = |tag: &str, pre: bool| {
+            json!({
+                "tag_name": tag, "prerelease": pre, "draft": false,
+                "assets": [
+                    {"name": format!("Tunewright-{}-macos-arm64.dmg", tag.trim_start_matches('v')), "browser_download_url": "https://github.com/b"},
+                    {"name": "SHA256SUMS", "browser_download_url": "https://github.com/c"},
+                ]
+            })
+        };
+        let list = json!([
+            make("v0.1.4", false),
+            make("v0.10.0", true),
+            make("v0.2.2", false),
+            make("v0.2.1", false)
+        ]);
+        assert_eq!(highest(&list).unwrap().version, "0.2.2");
+        assert!(highest(&json!([])).is_none());
     }
 
     #[test]

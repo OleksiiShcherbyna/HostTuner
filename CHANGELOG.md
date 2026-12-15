@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- The self-update picks the highest published version, not GitHub's "latest" (which is the release made last).
+
 ## 0.2.2
 
 - Mac window updates itself: it looks for a newer release after the start and every six hours, downloads the disk image, checks it against the release's `SHA256SUMS`, and shows a button "Update to X and restart" in the header. A click puts the new application in place of the running one and starts it again (not while a task runs on a server). Only a copy that runs from an application folder does this; `TWC_NO_UPDATE=1` turns it off.
