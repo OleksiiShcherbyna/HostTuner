@@ -6,7 +6,7 @@ on:
     inputs:
       runner:
         description: Runner label
-        default: macos-15
+        default: macos-latest
   push:
     paths:
       - crates/client/**
@@ -16,16 +16,20 @@ on:
 
 jobs:
   macos-app:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@beta
       - run: packaging/macos/build-app.sh
-      - name: Zip the app (keeps its signature and permissions)
-        run: ditto -c -k --keepParent dist/Tunewright.app Tunewright-macos.zip
+      - name: Make a disk image (keeps the signature and permissions)
+        run: |
+          mkdir dmg
+          cp -R dist/Tunewright.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Tunewright -srcfolder dmg -ov -format UDZO Tunewright.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: Tunewright-macos
-          path: Tunewright-macos.zip
+          path: Tunewright.dmg
           retention-days: 30
