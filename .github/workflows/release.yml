@@ -1,6 +1,6 @@
 name: Release
 # Builds every download in one run and puts it on one page (Releases).
-#   git tag v0.1.0 && git push github v0.1.0   -> a DRAFT release with all files; a person reads it and presses Publish
+#   git tag v0.1.0 && git push github v0.1.0   -> a published release with all files
 #   Actions -> Release -> Run workflow          -> the same files as run artifacts only, no release is made
 on:
   push:
@@ -48,7 +48,7 @@ jobs:
           retention-days: 7
 
   draft-release:
-    # Only for a tag. The release stays a draft until a person publishes it.
+    # Only for a tag.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux, macos]
     runs-on: ubuntu-24.04
@@ -65,11 +65,11 @@ jobs:
           sha256sum tw-*-linux-musl Tunewright-*.dmg > SHA256SUMS
           sha256sum -c SHA256SUMS
           ls -l
-      - name: Create the draft release
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" files/* \
-            --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Tunewright ${GITHUB_REF_NAME#v}" \
             --notes "Downloads: **Tunewright-*-macos-arm64.dmg** is the window for a Mac with Apple Silicon (right-click, Open, the first time). **tw-*-linux-musl** is the program for servers (x86_64 or aarch64). Check a download with \`sha256sum -c --ignore-missing SHA256SUMS\`. What changed: CHANGELOG.md."
