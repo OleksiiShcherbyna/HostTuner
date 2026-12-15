@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Same as 0.2.0 (0.2.0 was not published: the lock file of the window was behind).
+
 ## 0.2.0
 
 - Mac window, redesigned: new application icon (drawn by `cargo xtask icon`, in Rust); buttons in the accent colour and no longer stretched across the window; the overview shows figures in colour, groups the network interfaces and ports instead of listing hundreds of them; security fixes as compact cards with the preview folded; the tuning steps as a stepper; progress and results of installs in cards.
