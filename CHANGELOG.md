@@ -4,7 +4,7 @@
 
 First release candidate.
 
-- `twc`: a client for macOS (and Linux or Windows) with a local web page that checks, updates, installs programs, fixes and tunes one or several servers over the system `ssh` (docs/client.md).
+- `twc`: a window for macOS (GPUI, as in the Zed editor; its own Cargo workspace in `crates/client-gui`) that checks, updates, installs programs, fixes and tunes one or several servers over the system `ssh`, with an application icon (docs/client.md). It replaces the first version, which showed a local web page.
 - `tw overview --json`, `tw updates`, `tw programs`, `tw services`, `--json` for `plan`, `apply`, `fix list` and `fix apply`, `tw apply --expect`.
 - The automatic-undo timers keep their own copy of `tw` until disarmed, so they work after a temporary binary is removed.
 - `tw diagnose` also reports container CPU use and CPU-limit throttling, the connection tracking table and dropped incoming connections; the full report includes the diagnosis.

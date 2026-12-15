@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds Tunewright.app on a Mac: the client plus the two Linux binaries it copies to servers.
+# Builds Tunewright.app on a Mac: the window (GPUI) plus the two Linux binaries it copies to servers.
+# Needs a current Rust (rustup update) and Xcode with its command line tools (Metal compiler).
 #   packaging/macos/build-app.sh            -> dist/Tunewright.app
 #   DIST=/path/to/linux-binaries ...        -> use ready tw-*-linux-musl files
 set -euo pipefail
@@ -24,11 +25,13 @@ for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   fi
 done
 
-cargo build --release --locked -p tw-client
+# The window is its own Cargo workspace: GPUI needs a newer Rust than the server tools.
+(cd crates/client-gui && cargo build --release --locked)
+gui_target=${CARGO_TARGET_DIR:-crates/client-gui/target}
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "${CARGO_TARGET_DIR:-target}/release/twc" "$app/Contents/MacOS/twc"
+cp "$gui_target/release/twc" "$app/Contents/MacOS/twc"
 for arch in x86_64 aarch64; do
   # Exactly one file per architecture: the newest.
   cp "$(ls -t "$dist"/tw-*-"$arch"-linux-musl | head -n 1)" "$app/Contents/Resources/"
@@ -36,12 +39,17 @@ done
 
 chmod -R go-w "$app"
 
-# The launcher ends at once, so that clicking the app again opens a new page.
-cat >"$app/Contents/MacOS/Tunewright" <<'LAUNCHER'
-#!/bin/sh
-"$(dirname "$0")/twc" >/dev/null 2>&1 &
-LAUNCHER
-chmod +x "$app/Contents/MacOS/Tunewright" "$app/Contents/MacOS/twc"
+chmod +x "$app/Contents/MacOS/twc"
+
+# The icon: one 1024 px picture, scaled to every size macOS asks for.
+icon=packaging/macos/icon/icon-1024.png
+iconset=$(mktemp -d)/Tunewright.iconset
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$icon" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) "$icon" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/Tunewright.icns"
 
 cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -50,15 +58,17 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>Tunewright</string>
   <key>CFBundleIdentifier</key><string>io.github.tunewright.client</string>
-  <key>CFBundleExecutable</key><string>Tunewright</string>
+  <key>CFBundleExecutable</key><string>twc</string>
+  <key>CFBundleIconFile</key><string>Tunewright</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
-  <key>LSUIElement</key><true/>
 </dict>
 </plist>
 PLIST
 
 # Apple Silicon runs only signed code; a local ad-hoc signature is enough for your own Mac.
-codesign --force --sign - "$app/Contents/MacOS/twc"
+codesign --force --deep --sign - "$app"
 echo "Ready: $app"

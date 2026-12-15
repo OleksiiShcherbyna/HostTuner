@@ -29,7 +29,7 @@ The binary is static: no Rust, no libraries. A SHA256 sum proves the file was no
 
 ## Client for your own computer
 
-`twc` runs on macOS (and builds for Linux and Windows), opens a page in the browser and drives one or several servers over SSH, without installing anything on them. See [docs/client.md](docs/client.md) (in Russian).
+`twc` is a window of its own for macOS, built on GPUI (the toolkit of the Zed editor). It drives one or several servers over SSH, without installing anything on them. See [docs/client.md](docs/client.md) (in Russian).
 
 ## First commands (nothing changes yet)
 
