@@ -4,3 +4,4 @@ dist/
 __pycache__/
 tunewright-report-*.html
 .claude/worktrees/
+/crates/client-gui/target/

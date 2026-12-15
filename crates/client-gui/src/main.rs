@@ -1,0 +1,1041 @@
+//! `twc`: the Tunewright client as a window of its own (GPUI, the toolkit of the Zed editor).
+//! It drives Tunewright on servers over the system `ssh`; the part that does this is `tw-client`.
+mod dialogs;
+mod tabs;
+mod ui;
+
+use dialogs::{Block, Done, Panel, ServerForm};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement, Render, StatefulInteractiveElement as _, Styled, Window, WindowOptions, div, px,
+    size,
+};
+use gpui_component::{
+    ActiveTheme, Disableable, Root, Sizable, StyledExt, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
+    h_flex,
+    input::InputState,
+    notification::NotificationType,
+    tab::{Tab, TabBar},
+    v_flex,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+use tw_client::{
+    i18n::{Lang, error_text, t, tf},
+    model::Model,
+    state::{self, App as Client},
+};
+
+const USAGE: &str = "twc — Tunewright client\n\n\
+Usage: twc [--bin-dir DIR]\n\n\
+  --bin-dir DIR   directory with the Linux binaries tw-*-{x86_64,aarch64}-linux-musl\n";
+
+/// The tabs of one server, in order.
+pub const TABS: [&str; 10] = [
+    "overview",
+    "diagnose",
+    "updates",
+    "programs",
+    "security",
+    "tune",
+    "services",
+    "containers",
+    "history",
+    "report",
+];
+
+/// What to do when the jobs of a batch have ended.
+pub type Cont = Box<dyn FnOnce(&mut Twc, Vec<Value>, &mut Window, &mut Context<Twc>)>;
+
+struct Batch {
+    ids: Vec<u64>,
+    then: Cont,
+}
+
+pub struct Twc {
+    pub m: Model,
+    pub selected: Option<u64>,
+    pub checked: BTreeSet<u64>,
+    pub tab: usize,
+    pub group: Option<String>,
+    /// The action shown on the cards of several servers, and which servers.
+    pub bulk: Option<(String, Vec<u64>)>,
+    pub bulk_programs: BTreeSet<String>,
+    pub catalogue: bool,
+    /// The two fields of the diagnosis tab, per server.
+    pub diag: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
+    batches: Vec<Batch>,
+    host_asked: HashSet<String>,
+}
+
+fn main() {
+    // ssh starts this same program to ask for a password; see `ssh::askpass`.
+    if std::env::var_os(tw_client::ssh::ASKPASS_MARK).is_some() {
+        std::process::exit(tw_client::ssh::askpass());
+    }
+    let mut bin_dir: Option<PathBuf> = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--bin-dir" => match args.next() {
+                Some(dir) => bin_dir = Some(dir.into()),
+                None => return eprintln!("twc: --bin-dir needs a path"),
+            },
+            "-h" | "--help" => return print!("{USAGE}"),
+            "-V" | "--version" => return println!("twc {}", env!("CARGO_PKG_VERSION")),
+            // macOS adds a process serial number when an app is opened from Finder.
+            other if other.starts_with("-psn_") => {}
+            other => return eprintln!("twc: unknown argument {other}\n{USAGE}"),
+        }
+    }
+    let app = Arc::new(Client::new(state::config_dir(), bin_dir));
+    gpui_platform::application()
+        .with_assets(gpui_kit_assets::Assets)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            // Light or dark, as the Mac is set.
+            gpui_component::Theme::sync_system_appearance(None, cx);
+            let options = WindowOptions {
+                window_min_size: Some(size(px(900.), px(600.))),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("Tunewright".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            cx.open_window(options, move |window, cx| {
+                let view = cx.new(|cx| Twc::new(app, window, cx));
+                cx.new(|cx| Root::new(view, window, cx))
+            })
+            .detach();
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
+}
+
+impl Twc {
+    fn new(app: Arc<Client>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let lang = std::env::var("LANG")
+            .ok()
+            .map(|l| {
+                if l.starts_with("en") {
+                    Lang::En
+                } else {
+                    Lang::Ru
+                }
+            })
+            .unwrap_or(Lang::Ru);
+        let mut this = Self {
+            m: Model::new(app, lang),
+            selected: None,
+            checked: BTreeSet::new(),
+            tab: 0,
+            group: None,
+            bulk: None,
+            bulk_programs: BTreeSet::new(),
+            catalogue: false,
+            diag: HashMap::new(),
+            batches: Vec::new(),
+            host_asked: HashSet::new(),
+        };
+        this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
+        // The jobs run on their own threads; the window looks at them twice a second.
+        cx.spawn_in(window, async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                if view
+                    .update_in(cx, |this, window, cx| this.tick(window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        this
+    }
+
+    pub fn lang(&self) -> Lang {
+        self.m.lang
+    }
+
+    /// Runs `then` when all these jobs have ended.
+    pub fn push_batch(&mut self, ids: Vec<u64>, then: Cont) {
+        self.batches.push(Batch { ids, then });
+    }
+
+    pub fn tr(&self, key: &str) -> String {
+        t(self.m.lang, key)
+    }
+
+    pub fn trf(&self, key: &str, values: &[(&str, String)]) -> String {
+        tf(self.m.lang, key, values)
+    }
+
+    pub fn toast(
+        &self,
+        kind: NotificationType,
+        text: impl Into<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let text: String = text.into();
+        window.push_notification((kind, text), cx);
+    }
+
+    pub fn error(&self, text: impl Into<String>, window: &mut Window, cx: &mut App) {
+        self.toast(NotificationType::Error, text, window, cx);
+    }
+
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let finished = self.m.poll();
+        for job in &finished {
+            self.on_finished(job, window, cx);
+        }
+        let mut i = 0;
+        let mut ready = Vec::new();
+        while i < self.batches.len() {
+            if self.batches[i]
+                .ids
+                .iter()
+                .all(|id| self.m.ended.contains_key(id))
+            {
+                ready.push(self.batches.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        for batch in ready {
+            let jobs = batch
+                .ids
+                .iter()
+                .filter_map(|id| self.m.ended.get(id).cloned())
+                .collect();
+            (batch.then)(self, jobs, window, cx);
+        }
+        if self.selected.is_none_or(|id| self.m.server(id).is_none()) {
+            self.selected = self.m.servers().first().and_then(|s| s["id"].as_u64());
+        }
+        cx.notify();
+    }
+
+    fn on_finished(&mut self, job: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        if job["state"] != "failed" {
+            return;
+        }
+        let Some(server) = job["server"].as_u64() else {
+            return;
+        };
+        match job["kind"].as_str() {
+            Some("hostkey")
+                if job["fingerprints"]
+                    .as_array()
+                    .is_some_and(|f| !f.is_empty()) =>
+            {
+                self.ask_host_key(server, job, window, cx);
+            }
+            Some("hostkey-changed") => {
+                let text = format!("{}: {}", self.m.name(server), self.tr("hostChanged"));
+                self.error(text, window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn ask_host_key(
+        &mut self,
+        server: u64,
+        job: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fingerprints: Vec<String> = job["fingerprints"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|f| f.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let key = format!("{server}:{}", fingerprints.join(","));
+        if !self.host_asked.insert(key.clone()) {
+            return;
+        }
+        let blocks = vec![
+            Block::Text(self.trf("hostText", &[("name", self.m.name(server))])),
+            Block::Pre(fingerprints.join("\n")),
+        ];
+        let done: Done =
+            Box::new(
+                move |twc, _, window, cx| match twc.m.app.trust(server, &fingerprints) {
+                    Ok(()) => twc.act(server, "overview", json!({}), window, cx),
+                    Err(e) => twc.error(e, window, cx),
+                },
+            );
+        let title = self.tr("hostTitle");
+        let ok = self.tr("trust");
+        Panel::open(
+            self,
+            title,
+            blocks,
+            &[],
+            Some(ok),
+            false,
+            Some(done),
+            window,
+            cx,
+        );
+    }
+
+    /// Starts an action on servers. `then` runs when every one of its jobs has ended.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run(
+        &mut self,
+        action: &str,
+        ids: &[u64],
+        params: Value,
+        consent: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: Option<Cont>,
+    ) {
+        match self.m.start(action, ids, params, consent) {
+            Ok(jobs) => {
+                if let Some(then) = then {
+                    self.batches.push(Batch { ids: jobs, then });
+                }
+            }
+            Err(error) => {
+                let text = error_text(self.m.lang, &error);
+                self.error(text, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn act(
+        &mut self,
+        id: u64,
+        action: &str,
+        params: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run(action, &[id], params, &[], window, cx, None);
+    }
+
+    /// Saves the form of a server; the new server is checked at once.
+    pub fn save_server(
+        &mut self,
+        request: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let id = self
+            .m
+            .app
+            .put_server(request)
+            .map_err(|e| error_text(self.m.lang, &e))?;
+        if let Some(old) = request["id"].as_u64() {
+            let changed = self.m.server(old).is_some_and(|s| {
+                let host = request["host"].as_str().unwrap_or_default().trim();
+                let user = request["user"].as_str().unwrap_or_default().trim();
+                s["host"] != host || s["user"] != user
+            });
+            if changed {
+                self.m.forget(old);
+            }
+        }
+        self.m.overview.remove(&id);
+        self.selected = Some(id);
+        self.checked.clear();
+        self.tab = 0;
+        self.m.poll();
+        self.act(id, "overview", json!({}), window, cx);
+        Ok(())
+    }
+
+    /// Asks for typed words, then runs `done`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn consent(
+        &mut self,
+        words: &[&str],
+        blocks: Vec<Block>,
+        ids: &[u64],
+        danger: bool,
+        done: Done,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut all = vec![Block::Servers(
+            ids.iter().map(|id| self.m.name(*id)).collect(),
+        )];
+        all.extend(blocks);
+        let title = self.tr("confirmTitle");
+        Panel::open(
+            self,
+            title,
+            all,
+            words,
+            None,
+            danger,
+            Some(done),
+            window,
+            cx,
+        );
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let lang = self.lang();
+        let chip = |code: &'static str, cx: &mut Context<Self>| {
+            let mut b = Button::new(code).label(code.to_uppercase()).small();
+            if lang.code() == code {
+                b = b.primary();
+            } else {
+                b = b.ghost();
+            }
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                this.m.lang = Lang::from_code(code);
+                cx.notify();
+            }))
+        };
+        h_flex()
+            .gap_3()
+            .px_4()
+            .py_2()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .size(px(32.))
+                    .rounded_lg()
+                    .bg(cx.theme().primary)
+                    .text_color(cx.theme().primary_foreground)
+                    .font_bold()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child("tw"),
+            )
+            .child(
+                v_flex()
+                    .child(
+                        div()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child("Tunewright"),
+                    )
+                    .child(ui::muted(cx, self.tr("subtitle")).text_xs()),
+            )
+            .child(div().flex_1())
+            .child(chip("ru", cx))
+            .child(chip("en", cx))
+            .child(
+                Button::new("settings")
+                    .ghost()
+                    .small()
+                    .label(format!("⚙ {}", self.tr("settings")))
+                    .on_click(cx.listener(|this, _, window, cx| this.settings(window, cx))),
+            )
+            .child(
+                Button::new("quit")
+                    .ghost()
+                    .small()
+                    .label(self.tr("quit"))
+                    .on_click(|_, _, cx| cx.quit()),
+            )
+            .into_any_element()
+    }
+
+    fn settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut blocks = vec![Block::Heading(self.tr("binaries"))];
+        for b in self.m.data["binaries"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        {
+            let arch = b["arch"].as_str().unwrap_or_default();
+            let place = b["path"]
+                .as_str()
+                .or(b["error"].as_str())
+                .map_or_else(|| self.tr("missing"), str::to_owned);
+            blocks.push(Block::Pre(format!("{arch}: {place}")));
+        }
+        blocks.push(Block::Muted(self.tr("binariesHint")));
+        let title = self.tr("settings");
+        Panel::open(self, title, blocks, &[], None, false, None, window, cx);
+    }
+
+    fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let servers: Vec<Value> = self.m.servers().to_vec();
+        let mut groups: Vec<String> = servers
+            .iter()
+            .filter_map(|s| {
+                s["group"]
+                    .as_str()
+                    .filter(|g| !g.is_empty())
+                    .map(str::to_owned)
+            })
+            .collect();
+        groups.sort();
+        groups.dedup();
+        if self.group.as_ref().is_some_and(|g| !groups.contains(g)) {
+            self.group = None;
+        }
+        let visible: Vec<&Value> = servers
+            .iter()
+            .filter(|s| self.group.as_deref().is_none_or(|g| s["group"] == g))
+            .collect();
+        let visible_ids: Vec<u64> = visible.iter().filter_map(|s| s["id"].as_u64()).collect();
+        let all_checked =
+            !visible_ids.is_empty() && visible_ids.iter().all(|id| self.checked.contains(id));
+
+        let mut list = v_flex().gap_1();
+        for s in &visible {
+            let Some(id) = s["id"].as_u64() else { continue };
+            let active = self.selected == Some(id) && self.checked.len() < 2;
+            let state = if self.m.any_busy(id) {
+                "busy"
+            } else {
+                s["state"].as_str().unwrap_or("")
+            };
+            let dot = match state {
+                "busy" => cx.theme().warning,
+                "ok" => cx.theme().success,
+                "error" | "hostkey" => cx.theme().danger,
+                _ => cx.theme().muted_foreground,
+            };
+            let address = format!(
+                "{}@{}{}",
+                s["user"].as_str().unwrap_or_default(),
+                s["host"].as_str().unwrap_or_default(),
+                s["port"]
+                    .as_u64()
+                    .map(|p| format!(":{p}"))
+                    .unwrap_or_default()
+            );
+            let summary = summary_line(s, self.m.lang);
+            list = list.child(
+                h_flex()
+                    .id(("server", id))
+                    .gap_2()
+                    .p_2()
+                    .rounded_md()
+                    .items_start()
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(cx.theme().accent))
+                    .hover(|d| d.bg(cx.theme().accent))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = Some(id);
+                        this.checked.clear();
+                        cx.notify();
+                    }))
+                    .child(
+                        Checkbox::new(("check", id))
+                            .checked(self.checked.contains(&id))
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                if *on {
+                                    this.checked.insert(id);
+                                } else {
+                                    this.checked.remove(&id);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .mt(px(6.))
+                            .size(px(8.))
+                            .rounded_full()
+                            .bg(dot)
+                            .flex_none(),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .child(s["name"].as_str().unwrap_or_default().to_owned()),
+                            )
+                            .child(ui::muted(cx, address).text_xs())
+                            .when_some(summary, |d, line| d.child(ui::muted(cx, line).text_xs())),
+                    ),
+            );
+        }
+        if visible.is_empty() {
+            list = list.child(ui::muted(cx, self.tr("noServers")));
+        }
+
+        let mut chips = ui::row();
+        if !groups.is_empty() {
+            let all = Button::new("group-all")
+                .label(self.tr("all"))
+                .xsmall()
+                .when(self.group.is_none(), |b| b.primary())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.group = None;
+                    this.checked.clear();
+                    cx.notify();
+                }));
+            chips = chips.child(all);
+            for g in groups {
+                let name = g.clone();
+                chips = chips.child(
+                    Button::new(gpui::SharedString::from(format!("group-{g}")))
+                        .label(g.clone())
+                        .xsmall()
+                        .when(self.group.as_deref() == Some(g.as_str()), |b| b.primary())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.checked = this
+                                .m
+                                .servers()
+                                .iter()
+                                .filter(|s| s["group"] == name.as_str())
+                                .filter_map(|s| s["id"].as_u64())
+                                .collect();
+                            this.group = Some(name.clone());
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+
+        v_flex()
+            .id("sidebar")
+            .w(px(300.))
+            .flex_none()
+            .h_full()
+            .gap_3()
+            .p_3()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .overflow_y_scroll()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Checkbox::new("check-all")
+                            .checked(all_checked)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                for id in &visible_ids {
+                                    if *on {
+                                        this.checked.insert(*id);
+                                    } else {
+                                        this.checked.remove(id);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(self.tr("servers")),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("add-server")
+                            .primary()
+                            .small()
+                            .label(self.tr("add"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                ServerForm::open(this, None, window, cx)
+                            })),
+                    ),
+            )
+            .child(chips)
+            .child(list)
+            .into_any_element()
+    }
+
+    /// Changes waiting for confirmation from a new connection, each with its countdown.
+    fn pending_banners(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let list: Vec<Value> = self.m.pending().to_vec();
+        let now = self.m.now();
+        let mut out = Vec::new();
+        for p in &list {
+            let (Some(server), Some(change), Some(kind)) =
+                (p["server"].as_u64(), p["id"].as_str(), p["kind"].as_str())
+            else {
+                continue;
+            };
+            let left = p["deadline"].as_u64().unwrap_or(0).saturating_sub(now);
+            let what = p["what"].as_str().unwrap_or_default();
+            let action = if kind == "fix" {
+                "fix-confirm"
+            } else {
+                "net-confirm"
+            };
+            let busy = self.m.is_busy(server, action);
+            let one = vec![p.clone()];
+            let (kind_a, change_a) = (kind.to_owned(), change.to_owned());
+            out.push(
+                h_flex()
+                    .gap_3()
+                    .p_3()
+                    .items_center()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().warning)
+                    .child(
+                        div()
+                            .font_semibold()
+                            .text_color(cx.theme().warning)
+                            .child(format!("{}:{:02}", left / 60, left % 60)),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(format!(
+                                        "{} — {}",
+                                        self.m.name(server),
+                                        self.trf("pending", &[("what", what.to_owned())])
+                                    )),
+                            )
+                            .child(ui::muted(cx, self.tr("pendingHint"))),
+                    )
+                    .child(
+                        Button::new(("confirm", server))
+                            .primary()
+                            .label(self.tr("confirmAccess"))
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.confirm_pending(one.clone(), window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new(("rollback", server))
+                            .danger()
+                            .label(self.tr("rollback"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.rollback(server, &kind_a, &change_a, window, cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if list.len() > 1 {
+            out.push(
+                Button::new("confirm-all")
+                    .label(self.tr("confirmAll"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.confirm_pending(list.clone(), window, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    fn confirm_pending(&mut self, list: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = {
+            let mut v: Vec<u64> = list.iter().filter_map(|p| p["server"].as_u64()).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        let blocks = vec![Block::Text(self.tr("pendingHint"))];
+        let done: Done = Box::new(move |twc, words, window, cx| {
+            for p in &list {
+                let (Some(server), Some(change), Some(kind)) =
+                    (p["server"].as_u64(), p["id"].as_str(), p["kind"].as_str())
+                else {
+                    continue;
+                };
+                let action = if kind == "fix" {
+                    "fix-confirm"
+                } else {
+                    "net-confirm"
+                };
+                let net = kind != "fix";
+                let then: Cont = Box::new(move |twc, jobs, window, cx| {
+                    let Some(job) = jobs.first() else { return };
+                    if job["state"] == "done" {
+                        if net {
+                            twc.m.form(server).needs_confirm = false;
+                        }
+                        let text = format!("{}: {}", twc.m.name(server), outcome(job));
+                        twc.toast(NotificationType::Success, text, window, cx);
+                    }
+                });
+                twc.run(
+                    action,
+                    &[server],
+                    json!({"id": change}),
+                    &words,
+                    window,
+                    cx,
+                    Some(then),
+                );
+            }
+        });
+        self.consent(&["ACCESS OK"], blocks, &ids, false, done, window, cx);
+    }
+
+    /// Undoes one change after the word `ROLLBACK`.
+    pub fn rollback(
+        &mut self,
+        server: u64,
+        kind: &str,
+        change: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (action, change) = (
+            if kind == "fix" {
+                "fix-rollback"
+            } else {
+                "rollback"
+            },
+            change.to_owned(),
+        );
+        let blocks = vec![Block::Pre(change.clone())];
+        let done: Done = Box::new(move |twc, words, window, cx| {
+            let id = change.clone();
+            let then: Cont = Box::new(move |twc, jobs, window, cx| {
+                let Some(job) = jobs.first() else { return };
+                if job["state"] != "done" {
+                    return;
+                }
+                twc.toast(NotificationType::Success, outcome(job), window, cx);
+                let form = twc.m.form(server);
+                if form.applied.as_deref() == Some(id.as_str()) {
+                    form.needs_confirm = false;
+                    form.applied = None;
+                    form.measured_after = false;
+                    form.finished = true;
+                }
+                if twc.m.result(server, "history").is_some() {
+                    twc.act(server, "history", json!({}), window, cx);
+                }
+            });
+            twc.run(
+                action,
+                &[server],
+                json!({"id": change}),
+                &words,
+                window,
+                cx,
+                Some(then),
+            );
+        });
+        self.consent(&["ROLLBACK"], blocks, &[server], true, done, window, cx);
+    }
+
+    fn main_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.m.servers().is_empty() {
+            return v_flex()
+                .gap_3()
+                .p_6()
+                .child(ui::heading(cx, self.tr("noServers")))
+                .child(ui::text(cx, self.tr("addFirst")))
+                .child(
+                    div().child(
+                        Button::new("add-first")
+                            .primary()
+                            .label(self.tr("add"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                ServerForm::open(this, None, window, cx)
+                            })),
+                    ),
+                )
+                .into_any_element();
+        }
+        let mut body = v_flex().gap_4().p_4();
+        for banner in self.pending_banners(cx) {
+            body = body.child(banner);
+        }
+        if self.checked.len() > 1 {
+            return body.children(self.bulk_view(window, cx)).into_any_element();
+        }
+        if self.checked.len() == 1 {
+            self.selected = self.checked.iter().next().copied();
+        }
+        let Some(server) = self.selected.and_then(|id| self.m.server(id)).cloned() else {
+            return body.into_any_element();
+        };
+        let id = server["id"].as_u64().unwrap_or_default();
+        let probe = ["os", "arch"]
+            .iter()
+            .filter_map(|k| server["probe"][k].as_str())
+            .collect::<Vec<_>>();
+        let subtitle = std::iter::once(format!(
+            "{}@{}",
+            server["user"].as_str().unwrap_or_default(),
+            server["host"].as_str().unwrap_or_default()
+        ))
+        .chain(probe.into_iter().map(str::to_owned))
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let head = h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                v_flex()
+                    .child(ui::heading(
+                        cx,
+                        server["name"].as_str().unwrap_or_default().to_owned(),
+                    ))
+                    .child(ui::muted(cx, subtitle)),
+            )
+            .child(div().flex_1())
+            .child({
+                let s = server.clone();
+                Button::new("edit-server")
+                    .small()
+                    .label(self.tr("edit"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        ServerForm::open(this, Some(&s), window, cx)
+                    }))
+            })
+            .child(
+                Button::new("remove-server")
+                    .small()
+                    .danger()
+                    .label(self.tr("remove"))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.confirm_remove(id, window, cx)),
+                    ),
+            );
+        body = body.child(head);
+        let state = server["state"].as_str().unwrap_or_default();
+        let overview_failed = self.tab == 0 && self.m.state_of(id, "overview") == "failed";
+        if matches!(state, "error" | "hostkey") && !overview_failed {
+            let message = error_text(self.m.lang, server["message"].as_str().unwrap_or_default());
+            body = body.child(ui::banner(cx, message, true));
+        }
+        let lang = self.m.lang;
+        body = body.child(
+            TabBar::new("tabs")
+                .underline()
+                .selected_index(self.tab)
+                .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                    this.tab = *ix;
+                    cx.notify();
+                }))
+                .children(
+                    TABS.iter()
+                        .map(|key| Tab::new().label(t(lang, &format!("t_{key}")))),
+                ),
+        );
+        body.children(self.tab_content(&server, window, cx))
+            .into_any_element()
+    }
+
+    fn confirm_remove(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let done: Done = Box::new(move |twc, _, _, cx| {
+            if let Err(e) = twc.m.app.remove_server(id) {
+                tracing_free_log(&e);
+            }
+            twc.m.forget(id);
+            twc.selected = None;
+            twc.checked.remove(&id);
+            cx.notify();
+        });
+        let blocks = vec![Block::Text(self.tr("removeAsk"))];
+        let title = self.tr("remove");
+        Panel::open(
+            self,
+            title,
+            blocks,
+            &[],
+            Some(self.tr("remove")),
+            true,
+            Some(done),
+            window,
+            cx,
+        );
+    }
+}
+
+fn tracing_free_log(error: &str) {
+    eprintln!("twc: {error}");
+}
+
+/// The last line `tw` printed: what happened, without the question before it.
+pub fn outcome(job: &Value) -> String {
+    job["result"]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// `2 problems · 3 updates` for the list of servers.
+fn summary_line(server: &Value, lang: Lang) -> Option<String> {
+    let s = &server["summary"];
+    if s.is_null() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    match (
+        s["problems"].as_u64().unwrap_or(0),
+        s["warnings"].as_u64().unwrap_or(0),
+    ) {
+        (p, _) if p > 0 => parts.push(format!("! {p}")),
+        (_, w) if w > 0 => parts.push(format!("▲ {w}")),
+        _ => parts.push("✓".to_owned()),
+    }
+    if let Some(n) = s["security"].as_u64().filter(|n| *n > 0) {
+        parts.push(format!("{n} {}", t(lang, "security")));
+    } else if let Some(n) = s["updates"].as_u64().filter(|n| *n > 0) {
+        parts.push(format!("↑ {n}"));
+    }
+    if s["reboot"] == true {
+        parts.push(format!("⟳ {}", t(lang, "reboot")));
+    }
+    Some(parts.join(" · "))
+}
+
+impl Render for Twc {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let header = self.header(cx);
+        let sidebar = self.sidebar(cx);
+        let main = self.main_view(window, cx);
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(header)
+            .child(
+                h_flex().flex_1().min_h_0().child(sidebar).child(
+                    div()
+                        .id("main")
+                        .flex_1()
+                        .h_full()
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .child(main),
+                ),
+            )
+    }
+}
+
+use gpui::prelude::FluentBuilder as _;

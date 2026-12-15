@@ -1,0 +1,2880 @@
+//! What each tab of a server shows and does. A port of the first (web) interface, tab by tab.
+use crate::{
+    Cont, TABS, Twc,
+    dialogs::{Block, Done},
+    outcome, ui,
+};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::{
+    ActiveTheme, Disableable, Sizable, StyledExt,
+    button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
+    h_flex,
+    input::{Input, InputState},
+    notification::NotificationType,
+    spinner::Spinner,
+    v_flex,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use tw_client::i18n::{error_text, t};
+
+const PROFILES: [&str; 6] = [
+    "common",
+    "web",
+    "database",
+    "blockchain",
+    "low-latency",
+    "files",
+];
+
+fn s(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or_default().to_owned()
+}
+
+fn num(v: &Value, key: &str) -> f64 {
+    v[key].as_f64().unwrap_or(0.0)
+}
+
+fn list(v: &Value) -> Vec<Value> {
+    v.as_array().cloned().unwrap_or_default()
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    list(v)
+        .iter()
+        .filter_map(|x| x.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn gib(kib: u64) -> String {
+    if kib == 0 {
+        "?".into()
+    } else {
+        format!("{:.1} GiB", kib as f64 / 1_048_576.0)
+    }
+}
+
+/// `2026-12-15 09:50 UTC` from seconds since 1970.
+pub fn stamp(seconds: u64) -> String {
+    if seconds == 0 {
+        return "—".into();
+    }
+    let days = (seconds / 86_400) as i64;
+    let rest = seconds % 86_400;
+    // Days since 1970 to a calendar date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        rest / 3600,
+        rest % 3600 / 60
+    )
+}
+
+/// `sda (214748364800 bytes)` as `sda 200 GiB`, without loop, RAM and optical devices.
+fn real_disks(disks: &[String]) -> String {
+    disks
+        .iter()
+        .filter(|d| {
+            !["loop", "ram", "zram", "sr"]
+                .iter()
+                .any(|p| d.starts_with(p))
+        })
+        .map(|d| match (d.find('('), d.find(" bytes)")) {
+            (Some(a), Some(b)) if a < b => match d[a + 1..b].parse::<f64>() {
+                Ok(bytes) => format!("{}{:.0} GiB", &d[..a], bytes / 1_073_741_824.0),
+                Err(_) => d.clone(),
+            },
+            _ => d.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl Twc {
+    pub fn tab_content(
+        &mut self,
+        server: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let id = server["id"].as_u64().unwrap_or_default();
+        match TABS[self.tab] {
+            "overview" => self.overview_tab(id, server, cx),
+            "diagnose" => self.diagnose_tab(id, window, cx),
+            "updates" => self.updates_tab(id, cx),
+            "programs" => self.programs_tab(id, cx),
+            "security" => self.security_tab(id, server, cx),
+            "tune" => self.tune_tab(id, cx),
+            "services" => self.services_tab(id, cx),
+            "containers" => self.containers_tab(id, cx),
+            "history" => self.history_tab(id, cx),
+            _ => self.report_tab(id, server, cx),
+        }
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    pub fn action_button(
+        &self,
+        cx: &mut Context<Self>,
+        id: u64,
+        action: &'static str,
+        label: &str,
+        params: Value,
+        primary: bool,
+    ) -> Button {
+        let busy = self.m.is_busy(id, action);
+        let b = Button::new(SharedString::from(format!("{id}-{action}-{label}")))
+            .label(label.to_owned())
+            .loading(busy)
+            .disabled(busy)
+            .when(primary, |b| b.primary());
+        b.on_click(
+            cx.listener(move |this, _, window, cx| {
+                this.act(id, action, params.clone(), window, cx)
+            }),
+        )
+    }
+
+    /// The error of the last run of an action, with a way to trust a new host key.
+    fn failure(&self, cx: &mut Context<Self>, id: u64, action: &str) -> Option<AnyElement> {
+        let job = self.m.failed(id, action)?;
+        let mut text = s(job, "error");
+        if job["kind"] == "hostkey-changed" {
+            text = format!("{}\n{}", self.tr("hostChanged"), text);
+        }
+        Some(ui::banner(cx, text, true).into_any_element())
+    }
+
+    /// What a waiting or running job is doing, for how long, and a way out while it waits.
+    fn progress(&self, cx: &mut Context<Self>, id: u64, action: &str) -> Option<AnyElement> {
+        let job = self.m.job(id, action)?;
+        let state = job["state"].as_str().unwrap_or_default();
+        if !matches!(state, "queued" | "running") {
+            return None;
+        }
+        let running = state == "running";
+        let step = s(job, "step");
+        let label = if running && !step.is_empty() {
+            self.tr(&format!("step_{step}"))
+        } else {
+            self.tr(state)
+        };
+        let since = job[if running { "began" } else { "started" }]
+            .as_u64()
+            .unwrap_or(0);
+        let elapsed = if since > 0 {
+            self.trf(
+                "sec",
+                &[("n", self.m.now().saturating_sub(since).to_string())],
+            )
+        } else {
+            String::new()
+        };
+        let job_id = job["id"].as_u64();
+        let mut row = ui::row()
+            .child(Spinner::new().small())
+            .child(ui::muted(cx, label))
+            .child(ui::muted(cx, elapsed));
+        if state == "queued"
+            && let Some(job_id) = job_id
+        {
+            row = row.child(
+                Button::new(SharedString::from(format!("cancel-{job_id}")))
+                    .xsmall()
+                    .label(self.tr("cancelJob"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Err(e) = this.m.app.cancel(job_id) {
+                            this.error(e, window, cx);
+                        }
+                    })),
+            );
+        }
+        let mut col = v_flex().gap_2().child(row);
+        if let Some(share) = job["progress"]["share"].as_f64() {
+            col = col
+                .child(ui::meter(cx, share as f32, cx.theme().primary))
+                .child(ui::muted(
+                    cx,
+                    format!("{:.0}% · {}", share * 100.0, s(&job["progress"], "text")),
+                ));
+        }
+        let tail = s(job, "tail");
+        if !tail.is_empty() {
+            col = col.child(ui::pre(cx, tail));
+        }
+        Some(col.into_any_element())
+    }
+
+    fn status_for(&self, cx: &mut Context<Self>, id: u64, actions: &[&str]) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        for a in actions {
+            out.extend(self.failure(cx, id, a));
+        }
+        for a in actions {
+            out.extend(self.progress(cx, id, a));
+        }
+        out
+    }
+
+    fn checkbox(
+        &self,
+        key: String,
+        on: bool,
+        cx: &mut Context<Self>,
+        change: impl Fn(&mut Twc, bool) + 'static,
+    ) -> Checkbox {
+        Checkbox::new(SharedString::from(key))
+            .checked(on)
+            .on_click(cx.listener(move |this, v: &bool, _, cx| {
+                change(this, *v);
+                cx.notify();
+            }))
+    }
+
+    fn profile_picker(&self, cx: &mut Context<Self>, id: u64, locked: bool) -> AnyElement {
+        let current = self
+            .m
+            .forms
+            .get(&id)
+            .map_or("common", |f| f.profile.as_str())
+            .to_owned();
+        ui::row()
+            .children(PROFILES.iter().map(|p| {
+                let key = (*p).to_owned();
+                Button::new(SharedString::from(format!("profile-{id}-{p}")))
+                    .xsmall()
+                    .label(self.tr(&format!("p_{p}")))
+                    .disabled(locked)
+                    .when(current == *p, |b| b.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.m.form(id).profile = key.clone();
+                        cx.notify();
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ overview
+
+    fn overview_tab(&mut self, id: u64, server: &Value, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let job = self.m.job(id, "overview").cloned().unwrap_or(Value::Null);
+        let busy = self.m.is_busy(id, "overview");
+        // Until there is a full result, show the parts that have arrived.
+        let early = busy && !job["partial"]["scan"].is_null();
+        let value = self.m.overview.get(&id).map(|o| o.1.clone()).or_else(|| {
+            early.then(|| {
+                let mut v = job["partial"].clone();
+                v["partial"] = json!(true);
+                v
+            })
+        });
+        let checked = server["checked"].as_u64().unwrap_or(0);
+        let head = ui::row()
+            .child(self.action_button(cx, id, "overview", &self.tr("check"), json!({}), true))
+            .child(ui::muted(
+                cx,
+                if value.is_some() {
+                    stamp(checked)
+                } else {
+                    self.tr("checkHint")
+                },
+            ))
+            .into_any_element();
+        let mut out = vec![head];
+        out.extend(self.failure(cx, id, "overview"));
+        out.extend(self.progress(cx, id, "overview"));
+        let Some(o) = value else {
+            if !busy {
+                out.push(
+                    ui::card(
+                        cx,
+                        None,
+                        vec![ui::muted(cx, self.tr("notChecked")).into_any_element()],
+                    )
+                    .into_any_element(),
+                );
+            }
+            return out;
+        };
+        let partial = o["partial"] == true;
+        if partial {
+            out.push(ui::muted(cx, self.tr("partialNote")).into_any_element());
+        }
+        let audit = list(&o["audit"]);
+        let count = |level: &str| audit.iter().filter(|a| a["severity"] == level).count();
+        let updates = list(&o["updates"]);
+        let waiting = if o["updates"].is_array() {
+            Some(updates.len() as u64)
+        } else {
+            o["update_count"].as_u64()
+        };
+        let security = o["security_count"]
+            .as_u64()
+            .unwrap_or_else(|| updates.iter().filter(|u| u["security"] == true).count() as u64);
+        let unknown = if partial { "…" } else { "?" };
+        let audited = !audit.is_empty() || !partial;
+        let pick = |v: Option<String>| v.unwrap_or_else(|| unknown.to_owned());
+        let tiles = ui::row()
+            .child(ui::tile(
+                cx,
+                pick(audited.then(|| count("problem").to_string())),
+                self.tr("problems"),
+                None,
+            ))
+            .child(ui::tile(
+                cx,
+                pick(audited.then(|| count("warn").to_string())),
+                self.tr("warnings"),
+                None,
+            ))
+            .child(ui::tile(
+                cx,
+                pick(waiting.map(|n| n.to_string())),
+                format!(
+                    "{} · {} {}",
+                    self.tr("updates"),
+                    if waiting.is_some() {
+                        security.to_string()
+                    } else {
+                        unknown.into()
+                    },
+                    self.tr("securityUpdates")
+                ),
+                None,
+            ))
+            .child(ui::tile(
+                cx,
+                match o["reboot_required"].as_bool() {
+                    Some(true) => self.tr("yes"),
+                    Some(false) => self.tr("no"),
+                    None => unknown.into(),
+                },
+                self.tr("reboot"),
+                None,
+            ))
+            .child(ui::tile(
+                cx,
+                pick(o["services"].as_array().map(|a| a.len().to_string())),
+                self.tr("toRestart"),
+                None,
+            ));
+        out.push(tiles.into_any_element());
+
+        let rank = |a: &Value| match a["severity"].as_str() {
+            Some("problem") => 0,
+            Some("warn") => 1,
+            Some("info") => 2,
+            _ => 3,
+        };
+        let mut sorted = audit.clone();
+        sorted.sort_by_key(rank);
+        let findings: Vec<AnyElement> = sorted
+            .iter()
+            .map(|a| {
+                let action = (a["fix"].as_str().is_some() || a["fix"] == true).then(|| {
+                    Button::new(SharedString::from(format!("fix-{id}-{}", s(a, "text"))))
+                        .xsmall()
+                        .label(self.tr("fix"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.tab = TABS.iter().position(|t| *t == "security").unwrap_or(0);
+                            this.act(id, "fixes", json!({}), window, cx);
+                        }))
+                        .into_any_element()
+                });
+                ui::finding(
+                    cx,
+                    &s(a, "severity"),
+                    &s(a, "text"),
+                    Some(s(a, "area")),
+                    action,
+                )
+                .into_any_element()
+            })
+            .collect();
+        let scan = &o["scan"];
+        let rows = vec![
+            (self.tr("system"), s(scan, "os")),
+            (
+                self.tr("kernel"),
+                format!("{} ({})", s(scan, "kernel"), s(scan, "architecture")),
+            ),
+            (
+                self.tr("cpu"),
+                format!(
+                    "{} × {}",
+                    scan["cpu_count"].as_u64().unwrap_or(0),
+                    s(scan, "cpu_model")
+                ),
+            ),
+            (
+                self.tr("memory"),
+                gib(scan["memory_total_kib"].as_u64().unwrap_or(0)),
+            ),
+            (
+                self.tr("virt"),
+                if s(scan, "virtualization").is_empty() {
+                    self.tr("no")
+                } else {
+                    s(scan, "virtualization")
+                },
+            ),
+            (self.tr("disks"), real_disks(&strings(&scan["disks"]))),
+            (self.tr("network"), strings(&scan["interfaces"]).join(", ")),
+            (self.tr("firewall"), s(scan, "firewall")),
+            (
+                self.tr("ports"),
+                strings(&scan["listening_ports"]).join(", "),
+            ),
+        ];
+        out.push(
+            h_flex()
+                .gap_4()
+                .items_start()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(ui::card(cx, Some(self.tr("audit")), {
+                            let mut c = findings;
+                            c.push(ui::muted(cx, self.tr("serverText")).into_any_element());
+                            c
+                        })),
+                )
+                .child(div().flex_1().min_w_0().child(ui::card(
+                    cx,
+                    Some(self.tr("system")),
+                    vec![ui::pairs(cx, rows).into_any_element()],
+                )))
+                .into_any_element(),
+        );
+        out
+    }
+
+    // ------------------------------------------------------------ diagnosis
+
+    fn diag_inputs(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<InputState>, Entity<InputState>) {
+        if let Some(pair) = self.diag.get(&id) {
+            return pair.clone();
+        }
+        let seconds = cx.new(|cx| InputState::new(window, cx).default_value("5"));
+        let peer = cx.new(|cx| InputState::new(window, cx).placeholder("db.internal:5432"));
+        self.diag.insert(id, (seconds.clone(), peer.clone()));
+        (seconds, peer)
+    }
+
+    fn diagnose_tab(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (seconds, peer) = self.diag_inputs(id, window, cx);
+        let busy = self.m.is_busy(id, "diagnose");
+        let run = {
+            let (seconds, peer) = (seconds.clone(), peer.clone());
+            Button::new(SharedString::from(format!("run-diagnose-{id}")))
+                .primary()
+                .loading(busy)
+                .disabled(busy)
+                .label(self.tr("run"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let secs: u64 = seconds.read(cx).value().trim().parse().unwrap_or(5);
+                    let peer = peer.read(cx).value().trim().to_owned();
+                    this.act(
+                        id,
+                        "diagnose",
+                        json!({"seconds": secs.clamp(1, 60), "peer": peer}),
+                        window,
+                        cx,
+                    );
+                }))
+        };
+        let controls = ui::card(
+            cx,
+            None,
+            vec![
+                ui::row()
+                    .items_end()
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .w(px(150.))
+                            .child(ui::muted(cx, self.tr("seconds")))
+                            .child(Input::new(&seconds)),
+                    )
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .flex_1()
+                            .child(ui::muted(cx, self.tr("peer")))
+                            .child(Input::new(&peer)),
+                    )
+                    .child(run)
+                    .into_any_element(),
+            ],
+        );
+        let mut out = vec![controls.into_any_element()];
+        out.extend(self.status_for(cx, id, &["diagnose"]));
+        let Some(d) = self.m.result(id, "diagnose").cloned() else {
+            return out;
+        };
+        let hot = |value: f64, warn: f64, cx: &App| {
+            if value >= warn {
+                cx.theme().danger
+            } else {
+                cx.theme().primary
+            }
+        };
+        let busy_pct = num(&d, "cpu_busy_percent");
+        let io = num(&d, "iowait_percent");
+        let steal = num(&d, "steal_percent");
+        let avail = num(&d, "memory_available_percent");
+        let mut tiles = ui::row()
+            .child(ui::tile(
+                cx,
+                format!("{busy_pct:.0}%"),
+                self.tr("cpuBusy"),
+                Some(((busy_pct / 100.0) as f32, hot(busy_pct, 85.0, cx))),
+            ))
+            .child(ui::tile(
+                cx,
+                format!("{io:.1}%"),
+                self.tr("iowait"),
+                Some(((io / 100.0) as f32, hot(io, 10.0, cx))),
+            ))
+            .child(ui::tile(
+                cx,
+                format!("{steal:.1}%"),
+                self.tr("steal"),
+                Some(((steal / 100.0) as f32, hot(steal, 5.0, cx))),
+            ))
+            .child(ui::tile(
+                cx,
+                format!("{avail:.0}%"),
+                self.tr("memFree"),
+                Some((
+                    (avail / 100.0) as f32,
+                    if avail < 10.0 {
+                        cx.theme().danger
+                    } else {
+                        cx.theme().primary
+                    },
+                )),
+            ));
+        if let Some(r) = d["tcp_retransmit_percent"].as_f64() {
+            tiles = tiles.child(ui::tile(cx, format!("{r:.2}%"), self.tr("retrans"), None));
+        }
+        out.push(tiles.into_any_element());
+        let findings = list(&d["findings"]);
+        let mut body: Vec<AnyElement> = if findings.is_empty() {
+            vec![ui::muted(cx, self.tr("nothing")).into_any_element()]
+        } else {
+            findings
+                .iter()
+                .map(|x| {
+                    ui::finding(
+                        cx,
+                        &s(x, "level").to_lowercase(),
+                        &s(x, "text"),
+                        Some(format!("{} · {}", s(x, "area"), s(x, "next"))),
+                        None,
+                    )
+                    .into_any_element()
+                })
+                .collect()
+        };
+        if d["peer"].is_object() {
+            let p = &d["peer"];
+            let ms = |k: &str| p[k].as_f64().map_or("—".to_owned(), |v| format!("{v:.2}"));
+            body.push(
+                ui::text(
+                    cx,
+                    format!(
+                        "{}: {} ms ±{} ms, {}/{} ✗",
+                        s(p, "address"),
+                        ms("median_ms"),
+                        ms("jitter_ms"),
+                        p["failed"],
+                        p["attempts"]
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+        out.push(ui::card(cx, Some(self.tr("findings")), body).into_any_element());
+
+        let bars = |cx: &App, rows: Vec<(String, f64, String)>| -> Div2 {
+            let max = rows.iter().map(|r| r.1).fold(1e-9, f64::max);
+            v_flex()
+                .gap_1()
+                .children(rows.into_iter().map(|(label, value, text)| {
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(170.))
+                                .flex_none()
+                                .truncate()
+                                .text_sm()
+                                .text_color(cx.theme().foreground)
+                                .child(label),
+                        )
+                        .child(div().flex_1().child(ui::meter(
+                            cx,
+                            (value / max) as f32,
+                            cx.theme().primary,
+                        )))
+                        .child(
+                            div()
+                                .w(px(90.))
+                                .flex_none()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(text),
+                        )
+                }))
+        };
+        let mut cards = Vec::new();
+        let top_cpu = list(&d["top_cpu"]);
+        if !top_cpu.is_empty() {
+            let rows = top_cpu
+                .iter()
+                .map(|p| {
+                    (
+                        format!("{} ({})", s(p, "name"), p["pid"]),
+                        num(p, "cpu_percent"),
+                        format!("{:.0}%", num(p, "cpu_percent")),
+                    )
+                })
+                .collect();
+            cards.push(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(ui::card(
+                        cx,
+                        Some(self.tr("topCpu")),
+                        vec![bars(cx, rows).into_any_element()],
+                    ))
+                    .into_any_element(),
+            );
+        }
+        let top_mem = list(&d["top_memory"]);
+        if !top_mem.is_empty() {
+            let rows = top_mem
+                .iter()
+                .map(|p| {
+                    (
+                        format!("{} ({})", s(p, "name"), p["pid"]),
+                        num(p, "rss_mib"),
+                        format!("{:.0} MiB", num(p, "rss_mib")),
+                    )
+                })
+                .collect();
+            cards.push(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(ui::card(
+                        cx,
+                        Some(self.tr("topMem")),
+                        vec![bars(cx, rows).into_any_element()],
+                    ))
+                    .into_any_element(),
+            );
+        }
+        if !cards.is_empty() {
+            out.push(
+                h_flex()
+                    .gap_4()
+                    .items_start()
+                    .children(cards)
+                    .into_any_element(),
+            );
+        }
+        let containers = list(&d["top_containers"]);
+        if !containers.is_empty() {
+            let rows = containers
+                .iter()
+                .map(|c| {
+                    let throttled = num(c, "throttled_percent");
+                    let extra = if throttled > 0.0 {
+                        format!(" · {throttled:.0}% {}", self.tr("throttled"))
+                    } else {
+                        String::new()
+                    };
+                    (
+                        s(c, "id"),
+                        num(c, "cpu_percent"),
+                        format!("{:.0}%{extra}", num(c, "cpu_percent")),
+                    )
+                })
+                .collect();
+            out.push(
+                ui::card(
+                    cx,
+                    Some(self.tr("topContainers")),
+                    vec![bars(cx, rows).into_any_element()],
+                )
+                .into_any_element(),
+            );
+        }
+        let disks = list(&d["disks"]);
+        if !disks.is_empty() {
+            let header = vec![
+                self.tr("device"),
+                "IOPS".into(),
+                self.tr("waitMs"),
+                self.tr("busy"),
+            ];
+            let rows = disks
+                .iter()
+                .map(|x| {
+                    vec![
+                        s(x, "name"),
+                        format!("{:.0}", num(x, "iops")),
+                        format!("{:.1}", num(x, "wait_ms")),
+                        format!("{:.0}", num(x, "busy_percent")),
+                    ]
+                })
+                .collect();
+            out.push(
+                ui::card(
+                    cx,
+                    Some(self.tr("disks")),
+                    vec![ui::table(cx, header, rows).into_any_element()],
+                )
+                .into_any_element(),
+            );
+        }
+        out
+    }
+
+    // ------------------------------------------------------------ updates
+
+    /// Preview first, then ask for the word, then upgrade.
+    pub fn upgrade(
+        &mut self,
+        plans: Vec<(u64, Value)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if plans.is_empty() {
+            return;
+        }
+        let text = self.tr("preparing");
+        self.toast(NotificationType::Info, text, window, cx);
+        let then: Cont = {
+            let plans = plans.clone();
+            Box::new(move |twc, jobs, window, cx| {
+                let ready: Vec<(u64, Value, Vec<Value>)> = jobs
+                    .iter()
+                    .filter(|j| j["state"] == "done" && !list(&j["result"]).is_empty())
+                    .filter_map(|j| {
+                        let server = j["server"].as_u64()?;
+                        let params = plans.iter().find(|p| p.0 == server)?.1.clone();
+                        Some((server, params, list(&j["result"])))
+                    })
+                    .collect();
+                if ready.is_empty() {
+                    // A failed preview has already said why.
+                    if jobs.iter().all(|j| j["state"] == "done") {
+                        let text = twc.tr("noChange");
+                        twc.toast(NotificationType::Info, text, window, cx);
+                    }
+                    return;
+                }
+                let mut blocks = Vec::new();
+                for (server, params, packages) in &ready {
+                    blocks.push(Block::Heading(format!(
+                        "{} — {}",
+                        twc.m.name(*server),
+                        twc.trf("upgradePlan", &[("n", packages.len().to_string())])
+                    )));
+                    let skip = strings(&params["skip"]);
+                    let skipped: Vec<String> = packages
+                        .iter()
+                        .map(|p| s(p, "name"))
+                        .filter(|n| skip.contains(n))
+                        .collect();
+                    if !skipped.is_empty() {
+                        blocks.push(Block::Banner(
+                            twc.trf("skippedWanted", &[("list", skipped.join(", "))]),
+                        ));
+                    }
+                    let lines: Vec<String> = packages
+                        .iter()
+                        .map(|p| {
+                            let old = if s(p, "old").is_empty() {
+                                format!("({})", twc.tr("newDep"))
+                            } else {
+                                s(p, "old")
+                            };
+                            format!("{}  {old} → {}", s(p, "name"), s(p, "new"))
+                        })
+                        .collect();
+                    blocks.push(Block::Pre(lines.join("\n")));
+                }
+                blocks.push(Block::Banner(twc.tr("upgradeWarn")));
+                let ids: Vec<u64> = ready.iter().map(|r| r.0).collect();
+                let done: Done = Box::new(move |twc, words, window, cx| {
+                    // The server installs only if apt still proposes exactly the list shown.
+                    let mut jobs = Vec::new();
+                    for (server, params, packages) in &ready {
+                        let mut p = params.clone();
+                        p["plan"] = json!(packages);
+                        if let Ok(j) = twc.m.start("upgrade", &[*server], p, &words) {
+                            jobs.extend(j);
+                        }
+                    }
+                    let again: Vec<(u64, Value)> =
+                        ready.iter().map(|r| (r.0, r.1.clone())).collect();
+                    twc.batches_push(
+                        jobs,
+                        Box::new(move |twc, done, window, cx| {
+                            let stale: Vec<u64> = done
+                                .iter()
+                                .filter(|j| j["kind"] == "stale-plan")
+                                .filter_map(|j| j["server"].as_u64())
+                                .collect();
+                            for (server, _) in &again {
+                                if !stale.contains(server) {
+                                    twc.m.form(*server).chosen.clear();
+                                }
+                                twc.act(*server, "updates", json!({}), window, cx);
+                                twc.act(*server, "overview", json!({}), window, cx);
+                            }
+                            if !stale.is_empty() {
+                                let text = twc.tr("stale");
+                                twc.toast(NotificationType::Warning, text, window, cx);
+                                let redo = again
+                                    .iter()
+                                    .filter(|a| stale.contains(&a.0))
+                                    .cloned()
+                                    .collect();
+                                twc.upgrade(redo, window, cx);
+                            }
+                        }),
+                    );
+                    cx.notify();
+                    let _ = window;
+                });
+                twc.consent(&["UPGRADE"], blocks, &ids, true, done, window, cx);
+            })
+        };
+        let mut ids = Vec::new();
+        for (server, params) in &plans {
+            match self
+                .m
+                .start("preview-upgrade", &[*server], params.clone(), &[])
+            {
+                Ok(j) => ids.extend(j),
+                Err(e) => {
+                    let text = error_text(self.lang(), &e);
+                    self.error(text, window, cx);
+                }
+            }
+        }
+        self.batches_push(ids, then);
+    }
+
+    fn updates_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let lang = self.lang();
+        let refresh_busy = self.m.is_busy(id, "refresh");
+        let controls = ui::row()
+            .child(self.action_button(cx, id, "updates", &t(lang, "loadUpdates"), json!({}), true))
+            .child(
+                Button::new(SharedString::from(format!("refresh-{id}")))
+                    .label(self.tr("refreshIndexes"))
+                    .loading(refresh_busy)
+                    .disabled(refresh_busy)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let then: Cont = Box::new(move |twc, _, window, cx| {
+                            twc.act(id, "updates", json!({}), window, cx)
+                        });
+                        this.run_refresh(id, then, window, cx);
+                    })),
+            );
+        let mut out = vec![controls.into_any_element()];
+        out.extend(self.status_for(
+            cx,
+            id,
+            &["updates", "refresh", "preview-upgrade", "upgrade"],
+        ));
+        if let Some(done) = self.m.result(id, "upgrade") {
+            out.push(
+                ui::card(
+                    cx,
+                    Some(self.tr("results")),
+                    vec![ui::pre(cx, s(done, "text")).into_any_element()],
+                )
+                .into_any_element(),
+            );
+        }
+        let Some(result) = self.m.result(id, "updates").cloned() else {
+            return out;
+        };
+        let packages = list(&result["packages"]);
+        if result["reboot_required"] == true {
+            out.push(ui::banner(cx, self.tr("reboot"), false).into_any_element());
+        }
+        if packages.is_empty() {
+            out.push(
+                ui::card(
+                    cx,
+                    None,
+                    vec![ui::muted(cx, self.tr("upToDate")).into_any_element()],
+                )
+                .into_any_element(),
+            );
+            return out;
+        }
+        let chosen = self.m.form(id).chosen.clone();
+        let names: Vec<String> = packages.iter().map(|p| s(p, "name")).collect();
+        let picked: Vec<String> = names
+            .iter()
+            .filter(|n| chosen.contains(*n))
+            .cloned()
+            .collect();
+        let security: Vec<String> = packages
+            .iter()
+            .filter(|p| p["security"] == true)
+            .map(|p| s(p, "name"))
+            .collect();
+        let busy = self.m.is_busy(id, "upgrade") || self.m.is_busy(id, "preview-upgrade");
+        let button = |key: &str,
+                      label: String,
+                      plans: Option<Value>,
+                      primary: bool,
+                      cx: &mut Context<Self>| {
+            Button::new(SharedString::from(format!("up-{id}-{key}")))
+                .label(label)
+                .disabled(busy || plans.is_none())
+                .when(primary, |b| b.primary())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(p) = plans.clone() {
+                        this.upgrade(vec![(id, p)], window, cx);
+                    }
+                }))
+        };
+        let all_but: Vec<String> = names
+            .iter()
+            .filter(|n| !chosen.contains(*n))
+            .cloned()
+            .collect();
+        let toolbar = ui::row()
+            .child(button(
+                "all",
+                format!("{} ({})", self.tr("installAll"), packages.len()),
+                Some(json!({"mode": "all"})),
+                true,
+                cx,
+            ))
+            .child(button(
+                "sec",
+                format!("{} ({})", self.tr("installSecurity"), security.len()),
+                (!security.is_empty()).then(|| json!({"mode": "security"})),
+                false,
+                cx,
+            ))
+            .child(button(
+                "sel",
+                format!("{} ({})", self.tr("installSelected"), picked.len()),
+                (!picked.is_empty()).then(|| json!({"mode": "selected", "packages": picked})),
+                false,
+                cx,
+            ))
+            .child(button(
+                "except",
+                self.tr("installExcept"),
+                (!picked.is_empty() && picked.len() != names.len())
+                    .then(|| json!({"mode": "selected", "packages": all_but, "skip": picked})),
+                false,
+                cx,
+            ))
+            .child(div().flex_1())
+            .child({
+                let sec = security.clone();
+                Button::new(SharedString::from(format!("tick-sec-{id}")))
+                    .xsmall()
+                    .label(self.tr("selectSecurity"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.m.form(id).chosen = sec.iter().cloned().collect();
+                        cx.notify();
+                    }))
+            })
+            .child(
+                Button::new(SharedString::from(format!("clear-{id}")))
+                    .xsmall()
+                    .label(self.tr("clear"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.m.form(id).chosen.clear();
+                        cx.notify();
+                    })),
+            );
+        let rows: Vec<AnyElement> = packages
+            .iter()
+            .map(|p| {
+                let name = s(p, "name");
+                let n = name.clone();
+                h_flex()
+                    .gap_3()
+                    .py_1()
+                    .items_center()
+                    .child(self.checkbox(
+                        format!("pkg-{id}-{name}"),
+                        chosen.contains(&name),
+                        cx,
+                        move |this, on| {
+                            let f = this.m.form(id);
+                            if on {
+                                f.chosen.insert(n.clone());
+                            } else {
+                                f.chosen.remove(&n);
+                            }
+                        },
+                    ))
+                    .child(
+                        div()
+                            .w(px(220.))
+                            .flex_none()
+                            .truncate()
+                            .text_sm()
+                            .text_color(cx.theme().foreground)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .w(px(200.))
+                            .flex_none()
+                            .truncate()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(s(p, "old")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .child(s(p, "new")),
+                    )
+                    .when(p["security"] == true, |d| {
+                        d.child(ui::badge("serious", self.tr("security")))
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        out.push(
+            ui::card(
+                cx,
+                None,
+                vec![
+                    toolbar.into_any_element(),
+                    div()
+                        .id(SharedString::from(format!("packages-{id}")))
+                        .max_h(px(420.))
+                        .overflow_y_scroll()
+                        .child(v_flex().children(rows))
+                        .into_any_element(),
+                ],
+            )
+            .into_any_element(),
+        );
+        out
+    }
+
+    // ------------------------------------------------------------ programs
+
+    /// Preview on every server, show what each would get, ask for the word, install.
+    pub fn install_programs(
+        &mut self,
+        ids: Vec<u64>,
+        names: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ids.is_empty() || names.is_empty() {
+            return;
+        }
+        let text = self.tr("preparing");
+        self.toast(NotificationType::Info, text, window, cx);
+        let then: Cont = {
+            let names = names.clone();
+            Box::new(move |twc, jobs, window, cx| {
+                let ready: Vec<(u64, Value)> = jobs
+                    .iter()
+                    .filter(|j| j["state"] == "done")
+                    .filter_map(|j| Some((j["server"].as_u64()?, j["result"].clone())))
+                    .collect();
+                let work: Vec<(u64, Value)> = ready
+                    .iter()
+                    .filter(|r| !list(&r.1["plan"]).is_empty())
+                    .cloned()
+                    .collect();
+                if work.is_empty() {
+                    if !ready.is_empty() {
+                        let text = twc.tr("nothingToInstall");
+                        twc.toast(NotificationType::Info, text, window, cx);
+                    }
+                    return;
+                }
+                let mut blocks = Vec::new();
+                for (server, r) in &ready {
+                    let plan = list(&r["plan"]);
+                    let wanted = strings(&r["names"]);
+                    let mut heading = twc.m.name(*server);
+                    if !plan.is_empty() {
+                        heading = format!(
+                            "{heading} — {}",
+                            twc.trf("toInstall", &[("n", plan.len().to_string())])
+                        );
+                    }
+                    blocks.push(Block::Heading(heading));
+                    if !plan.is_empty() {
+                        let lines: Vec<String> = plan
+                            .iter()
+                            .map(|x| {
+                                let tail = if !s(x, "old").is_empty() {
+                                    format!("{} → {}", s(x, "old"), s(x, "new"))
+                                } else if wanted.contains(&s(x, "name")) {
+                                    s(x, "new")
+                                } else {
+                                    format!("{} ({})", s(x, "new"), twc.tr("newDep"))
+                                };
+                                format!("{}  {tail}", s(x, "name"))
+                            })
+                            .collect();
+                        blocks.push(Block::Pre(lines.join("\n")));
+                    }
+                    for v in list(&r["repositories"]) {
+                        blocks.push(Block::Banner(format!(
+                            "{} {}",
+                            twc.trf("connectsRepo", &[("name", s(&v, "name"))]),
+                            s(&v, "url")
+                        )));
+                    }
+                    for name in strings(&r["snaps"]) {
+                        blocks.push(Block::Banner(twc.trf("snapNote", &[("name", name)])));
+                    }
+                    let installed = strings(&r["installed"]);
+                    if !installed.is_empty() {
+                        blocks.push(Block::Muted(
+                            twc.trf("alreadyThere", &[("list", installed.join(", "))]),
+                        ));
+                    }
+                    let unavailable = strings(&r["unavailable"]);
+                    if !unavailable.is_empty() {
+                        blocks.push(Block::Muted(
+                            twc.trf("notOffered", &[("list", unavailable.join(", "))]),
+                        ));
+                    }
+                }
+                blocks.push(Block::Muted(twc.tr("programsNote")));
+                let server_ids: Vec<u64> = work.iter().map(|w| w.0).collect();
+                let done: Done = {
+                    let names = names.clone();
+                    Box::new(move |twc, words, window, cx| {
+                        twc.bulk = Some(("install".into(), work.iter().map(|w| w.0).collect()));
+                        let mut started = Vec::new();
+                        for (server, r) in &work {
+                            let pins: Vec<Value> = list(&r["repositories"])
+                                .iter()
+                                .map(|v| v["pin"].clone())
+                                .collect();
+                            let params = json!({"names": r["names"], "plan": r["plan"], "repositories": pins});
+                            if let Ok(j) = twc.m.start("install", &[*server], params, &words) {
+                                started.extend(j);
+                            }
+                        }
+                        let (work, names) = (work.clone(), names.clone());
+                        twc.batches_push(
+                            started,
+                            Box::new(move |twc, done, window, cx| {
+                                let stale: Vec<u64> = done
+                                    .iter()
+                                    .filter(|j| j["kind"] == "stale-plan")
+                                    .filter_map(|j| j["server"].as_u64())
+                                    .collect();
+                                for (server, r) in &work {
+                                    if done
+                                        .iter()
+                                        .any(|j| j["server"] == *server && j["state"] == "done")
+                                    {
+                                        for n in strings(&r["names"]) {
+                                            twc.m.form(*server).programs.remove(&n);
+                                            twc.bulk_programs.remove(&n);
+                                        }
+                                    }
+                                    twc.act(*server, "programs", json!({}), window, cx);
+                                    twc.act(*server, "overview", json!({}), window, cx);
+                                }
+                                if !stale.is_empty() {
+                                    let text = twc.tr("planChanged");
+                                    twc.toast(NotificationType::Warning, text, window, cx);
+                                    twc.install_programs(stale, names, window, cx);
+                                }
+                            }),
+                        );
+                        let _ = window;
+                        cx.notify();
+                    })
+                };
+                twc.consent(&["INSTALL"], blocks, &server_ids, false, done, window, cx);
+            })
+        };
+        let mut started = Vec::new();
+        for id in &ids {
+            match self
+                .m
+                .start("preview-programs", &[*id], json!({"names": names}), &[])
+            {
+                Ok(j) => started.extend(j),
+                Err(e) => {
+                    let text = error_text(self.lang(), &e);
+                    self.error(text, window, cx);
+                }
+            }
+        }
+        self.batches_push(started, then);
+    }
+
+    /// The catalogue with tick boxes, grouped as `tw` sends it.
+    fn catalogue_list(
+        &self,
+        cx: &mut Context<Self>,
+        prefix: &str,
+        entries: &[Value],
+        chosen: &BTreeSet<String>,
+        bulk: bool,
+        id: u64,
+    ) -> Vec<AnyElement> {
+        let mut categories: Vec<String> = Vec::new();
+        for e in entries {
+            let c = s(e, "category");
+            if !categories.contains(&c) {
+                categories.push(c);
+            }
+        }
+        categories
+            .into_iter()
+            .map(|category| {
+                let inside: Vec<&Value> = entries
+                    .iter()
+                    .filter(|e| s(e, "category") == category)
+                    .collect();
+                let missing: Vec<String> = inside
+                    .iter()
+                    .filter(|e| e["installed"] != true)
+                    .map(|e| s(e, "name"))
+                    .collect();
+                let title = {
+                    let key = format!("c_{category}");
+                    let text = self.tr(&key);
+                    if text == key { category.clone() } else { text }
+                };
+                let none_missing = missing.is_empty();
+                let tick = Button::new(SharedString::from(format!("{prefix}tickcat-{category}")))
+                    .xsmall()
+                    .label(self.tr("tickCategory"))
+                    .disabled(none_missing)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let set = if bulk {
+                            &mut this.bulk_programs
+                        } else {
+                            &mut this.m.form(id).programs
+                        };
+                        set.extend(missing.iter().cloned());
+                        cx.notify();
+                    }));
+                let rows: Vec<AnyElement> = inside
+                    .iter()
+                    .map(|e| {
+                        let name = s(e, "name");
+                        let installed = e["installed"] == true;
+                        let n = name.clone();
+                        let lead: AnyElement = if installed {
+                            div()
+                                .w(px(20.))
+                                .text_color(cx.theme().success)
+                                .child("✓")
+                                .into_any_element()
+                        } else {
+                            self.checkbox(
+                                format!("{prefix}{name}"),
+                                chosen.contains(&name),
+                                cx,
+                                move |this, on| {
+                                    let set = if bulk {
+                                        &mut this.bulk_programs
+                                    } else {
+                                        &mut this.m.form(id).programs
+                                    };
+                                    if on {
+                                        set.insert(n.clone());
+                                    } else {
+                                        set.remove(&n);
+                                    }
+                                },
+                            )
+                            .into_any_element()
+                        };
+                        h_flex()
+                            .gap_3()
+                            .py_1()
+                            .items_center()
+                            .child(lead)
+                            .child(
+                                div()
+                                    .w(px(140.))
+                                    .flex_none()
+                                    .font_semibold()
+                                    .text_sm()
+                                    .text_color(cx.theme().foreground)
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(s(e, "about")),
+                            )
+                            .when(!s(e, "note").is_empty(), |d| {
+                                d.child(ui::badge("", s(e, "note")))
+                            })
+                            .when(!s(e, "source").is_empty() && !installed, |d| {
+                                d.child(ui::badge(
+                                    "warn",
+                                    self.trf("fromMaker", &[("name", s(e, "source"))]),
+                                ))
+                            })
+                            .into_any_element()
+                    })
+                    .collect();
+                ui::card(
+                    cx,
+                    None,
+                    vec![
+                        ui::row()
+                            .child(ui::heading(cx, title))
+                            .child(div().flex_1())
+                            .child(tick)
+                            .into_any_element(),
+                        v_flex().children(rows).into_any_element(),
+                    ],
+                )
+                .into_any_element()
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn catalogue_bar(
+        &self,
+        cx: &mut Context<Self>,
+        entries: &[Value],
+        chosen: &BTreeSet<String>,
+        busy: bool,
+        ids: Vec<u64>,
+        bulk: bool,
+        id: u64,
+    ) -> AnyElement {
+        // Ticks for programs that are installed by now do not count.
+        let names: Vec<String> = entries
+            .iter()
+            .filter(|e| e["installed"] != true && chosen.contains(&s(e, "name")))
+            .map(|e| s(e, "name"))
+            .collect();
+        let installed = entries.iter().filter(|e| e["installed"] == true).count();
+        let count = names.len();
+        ui::card(
+            cx,
+            None,
+            vec![
+                ui::row()
+                    .child(ui::text(
+                        cx,
+                        self.trf(
+                            "installedOf",
+                            &[
+                                ("n", installed.to_string()),
+                                ("m", entries.len().to_string()),
+                            ],
+                        ),
+                    ))
+                    .child(ui::badge(
+                        if count > 0 { "good" } else { "" },
+                        self.trf("ticked", &[("n", count.to_string())]),
+                    ))
+                    .child(div().flex_1())
+                    .child(
+                        Button::new(SharedString::from(format!("clear-programs-{bulk}-{id}")))
+                            .xsmall()
+                            .label(self.tr("clear"))
+                            .disabled(chosen.is_empty())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if bulk {
+                                    this.bulk_programs.clear();
+                                } else {
+                                    this.m.form(id).programs.clear();
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("install-programs-{bulk}-{id}")))
+                            .primary()
+                            .label(format!("{} ({count})", self.tr("install")))
+                            .disabled(names.is_empty() || busy)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.install_programs(ids.clone(), names.clone(), window, cx)
+                            })),
+                    )
+                    .into_any_element(),
+            ],
+        )
+        .into_any_element()
+    }
+
+    fn programs_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let refresh_busy = self.m.is_busy(id, "refresh");
+        let controls = ui::row()
+            .child(self.action_button(
+                cx,
+                id,
+                "programs",
+                &self.tr("loadCatalogue"),
+                json!({}),
+                true,
+            ))
+            .child(
+                Button::new(SharedString::from(format!("refresh-programs-{id}")))
+                    .label(self.tr("refreshIndexes"))
+                    .loading(refresh_busy)
+                    .disabled(refresh_busy)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let then: Cont = Box::new(move |twc, _, window, cx| {
+                            twc.act(id, "programs", json!({}), window, cx)
+                        });
+                        this.run_refresh(id, then, window, cx);
+                    })),
+            );
+        let mut out = vec![controls.into_any_element()];
+        out.extend(self.status_for(
+            cx,
+            id,
+            &["programs", "refresh", "preview-programs", "install"],
+        ));
+        if let Some(done) = self.m.result(id, "install") {
+            out.push(
+                ui::card(
+                    cx,
+                    Some(self.tr("results")),
+                    vec![
+                        ui::pre(cx, s(done, "text")).into_any_element(),
+                        ui::muted(cx, self.tr("restartHint")).into_any_element(),
+                    ],
+                )
+                .into_any_element(),
+            );
+        }
+        let Some(entries) = self.m.result(id, "programs").map(list) else {
+            return out;
+        };
+        let chosen = self.m.form(id).programs.clone();
+        let busy = self.m.is_busy(id, "install") || self.m.is_busy(id, "preview-programs");
+        out.push(self.catalogue_bar(cx, &entries, &chosen, busy, vec![id], false, id));
+        out.push(ui::muted(cx, self.tr("programsNote")).into_any_element());
+        out.extend(self.catalogue_list(cx, "prog-", &entries, &chosen, false, id));
+        out
+    }
+
+    /// One catalogue for several servers: what each offers and has.
+    fn bulk_catalogue(&mut self, cx: &mut Context<Self>, ids: &[u64]) -> Vec<AnyElement> {
+        let loaded: Vec<u64> = ids
+            .iter()
+            .copied()
+            .filter(|id| self.m.result(*id, "programs").is_some())
+            .collect();
+        if loaded.is_empty() {
+            return Vec::new();
+        }
+        let mut order: Vec<String> = Vec::new();
+        let mut merged: Vec<(Value, usize, usize)> = Vec::new();
+        for id in &loaded {
+            for e in self.m.result(*id, "programs").map(list).unwrap_or_default() {
+                let c = s(&e, "category");
+                if !order.contains(&c) {
+                    order.push(c);
+                }
+                match merged.iter_mut().find(|m| m.0["name"] == e["name"]) {
+                    Some(m) => {
+                        m.2 += 1;
+                        m.1 += usize::from(e["installed"] == true);
+                    }
+                    None => merged.push((e.clone(), usize::from(e["installed"] == true), 1)),
+                }
+            }
+        }
+        merged.sort_by_key(|m| order.iter().position(|c| *c == s(&m.0, "category")));
+        let entries: Vec<Value> = merged
+            .into_iter()
+            .map(|(mut e, have, offered)| {
+                let mut notes = Vec::new();
+                if have > 0 && have < offered {
+                    notes.push(self.trf(
+                        "haveOn",
+                        &[("n", have.to_string()), ("m", offered.to_string())],
+                    ));
+                }
+                if offered < loaded.len() {
+                    notes.push(self.trf(
+                        "offeredOn",
+                        &[("n", offered.to_string()), ("m", loaded.len().to_string())],
+                    ));
+                }
+                e["installed"] = json!(have == offered);
+                e["note"] = json!(notes.join(", "));
+                e
+            })
+            .collect();
+        let busy = loaded
+            .iter()
+            .any(|id| self.m.is_busy(*id, "install") || self.m.is_busy(*id, "preview-programs"));
+        let chosen = self.bulk_programs.clone();
+        let mut out =
+            vec![self.catalogue_bar(cx, &entries, &chosen, busy, loaded.clone(), true, 0)];
+        out.push(ui::muted(cx, self.tr("programsNote")).into_any_element());
+        out.extend(self.catalogue_list(cx, "bulk-prog-", &entries, &chosen, true, 0));
+        out
+    }
+
+    // ------------------------------------------------------------ security
+
+    pub fn apply_fix(
+        &mut self,
+        ids: Vec<u64>,
+        fix: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut blocks = vec![Block::Heading(fix.clone())];
+        for id in &ids {
+            let user_auth = self
+                .m
+                .server(*id)
+                .map(|s| (s["auth"].clone(), s["user"].clone()));
+            let name = self.m.name(*id);
+            if let Some((auth, user)) = user_auth {
+                if fix == "ssh-password-off" && auth == "password" {
+                    blocks.push(Block::Error(format!(
+                        "{name}: {}",
+                        self.tr("loginPasswordWarn")
+                    )));
+                }
+                if fix == "ssh-root-login-off" && user == "root" {
+                    blocks.push(Block::Error(format!(
+                        "{name}: {}",
+                        self.tr("loginRootWarn")
+                    )));
+                }
+            }
+            let preview = self
+                .m
+                .result(*id, "fixes")
+                .map(list)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|f| s(f, "id") == fix)
+                .map(|f| s(&f, "preview"));
+            if let Some(p) = preview {
+                blocks.push(Block::Pre(format!("{name}\n{p}")));
+            }
+        }
+        if fix != "auto-updates-on" {
+            blocks.push(Block::Banner(self.tr("autoUndo")));
+        }
+        let words: &[&str] = if fix == "ssh-password-off" {
+            &["APPLY", "KEY LOGIN OK"]
+        } else {
+            &["APPLY"]
+        };
+        let targets = ids.clone();
+        let done: Done = Box::new(move |twc, typed, window, cx| {
+            let then: Cont = {
+                let ids = targets.clone();
+                Box::new(move |twc, _, window, cx| {
+                    for id in &ids {
+                        if twc.m.result(*id, "fixes").is_some() {
+                            twc.act(*id, "fixes", json!({}), window, cx);
+                        }
+                    }
+                })
+            };
+            twc.run(
+                "fix-apply",
+                &targets,
+                json!({"fix": fix}),
+                &typed,
+                window,
+                cx,
+                Some(then),
+            );
+        });
+        self.consent(words, blocks, &ids, true, done, window, cx);
+    }
+
+    fn security_tab(
+        &mut self,
+        id: u64,
+        _server: &Value,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut out = vec![
+            self.action_button(cx, id, "fixes", &self.tr("load"), json!({}), true)
+                .into_any_element(),
+        ];
+        out.extend(self.status_for(
+            cx,
+            id,
+            &["fixes", "fix-apply", "fix-confirm", "fix-rollback"],
+        ));
+        let Some(fixes) = self.m.result(id, "fixes").map(list) else {
+            return out;
+        };
+        let applying = self.m.is_busy(id, "fix-apply");
+        let cards: Vec<AnyElement> = fixes
+            .iter()
+            .map(|x| {
+                let met = x["met"] == true;
+                let fix_id = s(x, "id");
+                let mut body = vec![
+                    ui::row()
+                        .child(ui::badge("", fix_id.clone()))
+                        .child(if met {
+                            ui::badge("good", format!("✓ {}", self.tr("condMet")))
+                        } else {
+                            ui::badge("warn", format!("▲ {}", self.tr("condNot")))
+                        })
+                        .into_any_element(),
+                ];
+                if !met {
+                    body.push(ui::muted(cx, s(x, "reason")).into_any_element());
+                }
+                body.push(
+                    ui::text(cx, format!("{}: {}", self.tr("effect"), s(x, "effect")))
+                        .text_sm()
+                        .into_any_element(),
+                );
+                body.push(
+                    ui::text(cx, format!("{}: {}", self.tr("risk"), s(x, "risk")))
+                        .text_sm()
+                        .into_any_element(),
+                );
+                body.push(ui::muted(cx, self.tr("preview")).into_any_element());
+                body.push(ui::pre(cx, s(x, "preview")).into_any_element());
+                body.push(
+                    div()
+                        .child(
+                            Button::new(SharedString::from(format!("apply-fix-{id}-{fix_id}")))
+                                .primary()
+                                .label(self.tr("apply"))
+                                .disabled(!met || applying)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.apply_fix(vec![id], fix_id.clone(), window, cx)
+                                })),
+                        )
+                        .into_any_element(),
+                );
+                div()
+                    .w_full()
+                    .child(ui::card(cx, Some(s(x, "title")), body))
+                    .into_any_element()
+            })
+            .collect();
+        out.push(v_flex().gap_4().children(cards).into_any_element());
+        out
+    }
+
+    // ------------------------------------------------------------ tuning
+
+    fn tune_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let form = self.m.form(id);
+        let (profile, applied, measured_after, finished, needs_confirm) = (
+            form.profile.clone(),
+            form.applied.clone(),
+            form.measured_after,
+            form.finished,
+            form.needs_confirm,
+        );
+        let plan = self
+            .m
+            .result(id, "plan")
+            .filter(|p| s(p, "profile") == profile)
+            .cloned();
+        let pending = self
+            .m
+            .pending()
+            .iter()
+            .any(|p| p["server"] == id && p["kind"] == "net");
+        let expired = applied.is_some() && needs_confirm && !pending;
+        let has_baseline = plan
+            .as_ref()
+            .is_some_and(|p| !p["baseline"].is_null() && p["baseline"] != false)
+            || (self.m.result(id, "measure").is_some() && applied.is_none());
+        let comparison = self.m.result(id, "compare").cloned();
+        let items = plan.as_ref().map(|p| list(&p["items"])).unwrap_or_default();
+        let stage = if comparison.is_some() && applied.is_some() || measured_after {
+            5
+        } else if applied.is_some() {
+            if pending { 3 } else { 4 }
+        } else if !items.is_empty() {
+            if has_baseline { 2 } else { 1 }
+        } else {
+            0
+        };
+        let steps = ui::row().children((1..=6).map(|n| {
+            let kind = if n - 1 < stage {
+                "good"
+            } else if n - 1 == stage {
+                "warn"
+            } else {
+                ""
+            };
+            ui::badge(kind, self.tr(&format!("s{n}")))
+        }));
+        let mut out = vec![steps.into_any_element()];
+        let picker = self.profile_picker(cx, id, applied.is_some());
+        let show_plan = self.action_button(
+            cx,
+            id,
+            "plan",
+            &self.tr("showPlan"),
+            json!({"profile": profile}),
+            true,
+        );
+        out.push(
+            ui::card(
+                cx,
+                None,
+                vec![
+                    ui::row()
+                        .child(ui::text(cx, self.tr("profile")))
+                        .child(picker)
+                        .into_any_element(),
+                    show_plan.into_any_element(),
+                ],
+            )
+            .into_any_element(),
+        );
+        out.extend(self.status_for(cx, id, &["plan", "measure", "apply", "compare"]));
+        if let Some(plan) = &plan {
+            let body: Vec<AnyElement> = if items.is_empty() {
+                vec![ui::text(cx, self.tr("emptyPlan")).into_any_element()]
+            } else {
+                let header = vec![
+                    self.tr("setting"),
+                    self.tr("change"),
+                    self.tr("why"),
+                    self.tr("risk"),
+                ];
+                let rows = items
+                    .iter()
+                    .map(|i| {
+                        let reboot = if i["reboot_required"] == true {
+                            format!(" ({})", self.tr("needsReboot"))
+                        } else {
+                            String::new()
+                        };
+                        vec![
+                            format!("{}{reboot}", s(i, "key")),
+                            format!("{} → {}", s(i, "current"), s(i, "proposed")),
+                            s(i, "summary"),
+                            s(i, "risk"),
+                        ]
+                    })
+                    .collect();
+                vec![ui::table(cx, header, rows).into_any_element()]
+            };
+            let mut body = body;
+            body.push(ui::muted(cx, self.tr("fullPlan")).into_any_element());
+            body.push(ui::pre(cx, s(plan, "text")).into_any_element());
+            out.push(ui::card(cx, None, body).into_any_element());
+        }
+        if let Some(plan) = &plan
+            && applied.is_none()
+            && !items.is_empty()
+        {
+            let reboot = items.iter().any(|i| i["reboot_required"] == true);
+            let pins = strings(&plan["pins"]);
+            let profile_a = profile.clone();
+            let measure_busy = self.m.is_busy(id, "measure");
+            let apply_busy = self.m.is_busy(id, "apply");
+            out.push(
+                ui::card(
+                    cx,
+                    None,
+                    vec![
+                        ui::muted(
+                            cx,
+                            self.tr(if has_baseline {
+                                "hasBaseline"
+                            } else {
+                                "noBaseline"
+                            }),
+                        )
+                        .into_any_element(),
+                        ui::row()
+                            .child(
+                                Button::new(SharedString::from(format!("measure-before-{id}")))
+                                    .label(self.tr("measureBefore"))
+                                    .when(!has_baseline, |b| b.primary())
+                                    .disabled(measure_busy)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.measure(id, false, window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("apply-plan-{id}")))
+                                    .primary()
+                                    .label(self.tr("applyPlan"))
+                                    .disabled(!has_baseline || apply_busy)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.apply_plan(
+                                            id,
+                                            profile_a.clone(),
+                                            pins.clone(),
+                                            reboot,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .into_any_element(),
+                    ],
+                )
+                .into_any_element(),
+            );
+        }
+        if expired {
+            out.push(
+                ui::row()
+                    .child(ui::banner(
+                        cx,
+                        self.trf("expired", &[("id", applied.clone().unwrap_or_default())]),
+                        true,
+                    ))
+                    .child(
+                        Button::new(SharedString::from(format!("to-history-{id}")))
+                            .label(self.tr("t_history"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let f = this.m.form(id);
+                                f.applied = None;
+                                f.needs_confirm = false;
+                                this.tab = TABS.iter().position(|t| *t == "history").unwrap_or(0);
+                                this.act(id, "history", json!({}), window, cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        } else if let Some(change) = applied.clone() {
+            let measure_busy = self.m.is_busy(id, "measure");
+            let change_r = change.clone();
+            out.push(
+                ui::card(
+                    cx,
+                    None,
+                    vec![
+                        ui::text(cx, self.trf("applied", &[("id", change)])).into_any_element(),
+                        ui::row()
+                            .child(
+                                Button::new(SharedString::from(format!("measure-after-{id}")))
+                                    .primary()
+                                    .label(self.tr("measureAfter"))
+                                    .disabled(pending || measure_busy)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.measure(id, true, window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("keep-{id}")))
+                                    .label(self.tr("keep"))
+                                    .disabled(pending)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let f = this.m.form(id);
+                                        f.applied = None;
+                                        f.measured_after = false;
+                                        f.finished = true;
+                                        let text = this.tr("kept");
+                                        this.toast(NotificationType::Success, text, window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("rollback-net-{id}")))
+                                    .danger()
+                                    .label(self.tr("rollback"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.rollback(id, "net", &change_r, window, cx)
+                                    })),
+                            )
+                            .into_any_element(),
+                    ],
+                )
+                .into_any_element(),
+            );
+        }
+        if let Some(c) = &comparison
+            && (measured_after
+                || finished
+                || (applied.is_none() && plan.as_ref().is_some_and(|p| !p["baseline"].is_null())))
+        {
+            if applied.is_none() && !measured_after && !finished {
+                out.push(
+                    self.action_button(cx, id, "compare", &self.tr("compare"), json!({}), false)
+                        .into_any_element(),
+                );
+            }
+            out.push(self.comparison_card(cx, c));
+        } else if applied.is_none() && plan.as_ref().is_some_and(|p| !p["baseline"].is_null()) {
+            out.push(
+                self.action_button(cx, id, "compare", &self.tr("compare"), json!({}), false)
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    fn comparison_card(&self, cx: &mut Context<Self>, data: &Value) -> AnyElement {
+        let mut metrics: Vec<(String, String, f64, f64)> = vec![(
+            "CPU".into(),
+            "ops/s".into(),
+            num(&data["before"], "operations_per_second"),
+            num(&data["after"], "operations_per_second"),
+        )];
+        for tool in list(&data["after"]["tools"]) {
+            let Some(old) = list(&data["before"]["tools"])
+                .into_iter()
+                .find(|x| x["tool"] == tool["tool"] && x["target"] == tool["target"])
+            else {
+                continue;
+            };
+            if tool["stats"].is_null() || old["stats"].is_null() {
+                continue;
+            }
+            let name = s(&tool, "tool");
+            metrics.push((
+                name.clone(),
+                s(&tool["stats"], "unit"),
+                num(&old["stats"], "median"),
+                num(&tool["stats"], "median"),
+            ));
+            for p in ["95", "99"] {
+                let key = format!("median_p{p}_us");
+                if let (Some(a), Some(b)) =
+                    (old["stats"][&key].as_f64(), tool["stats"][&key].as_f64())
+                {
+                    metrics.push((format!("{name} p{p}"), "µs".into(), a, b));
+                }
+            }
+        }
+        let tiles: Vec<AnyElement> = metrics
+            .into_iter()
+            .map(|(name, unit, before, after)| {
+                let max = before.max(after).max(1e-9);
+                let change = if before != 0.0 {
+                    (after - before) / before * 100.0
+                } else {
+                    0.0
+                };
+                let verdict = data["verdicts"][&name].as_str().unwrap_or_default();
+                let (kind, icon, key) = match verdict {
+                    "better" => ("good", "▲", "better"),
+                    "worse" => ("critical", "▼", "worse"),
+                    "no difference" => ("", "=", "nodiff"),
+                    "" => ("", "", ""),
+                    _ => ("warn", "?", "unconfirmed"),
+                };
+                let line = |label: String, value: f64, color: gpui::Hsla, cx: &App| {
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(50.))
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(ui::meter(cx, (value / max) as f32, color)),
+                        )
+                        .child(
+                            div()
+                                .w(px(90.))
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(format!("{value:.2}")),
+                        )
+                };
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .w(px(330.))
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        ui::row()
+                            .child(
+                                div()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(name),
+                            )
+                            .child(ui::muted(cx, unit))
+                            .child(div().flex_1())
+                            .when(!key.is_empty(), |d| {
+                                d.child(ui::badge(kind, format!("{icon} {}", self.tr(key))))
+                            }),
+                    )
+                    .child(line(
+                        self.tr("before"),
+                        before,
+                        cx.theme().muted_foreground,
+                        cx,
+                    ))
+                    .child(line(self.tr("after"), after, cx.theme().primary, cx))
+                    .child(ui::muted(cx, format!("{change:+.1}%")))
+                    .into_any_element()
+            })
+            .collect();
+        let mut body = vec![ui::row().children(tiles).into_any_element()];
+        let issues = strings(&data["issues"]);
+        if !issues.is_empty() {
+            body.push(
+                ui::banner(
+                    cx,
+                    format!("{}\n{}", self.tr("notes"), issues.join("\n")),
+                    false,
+                )
+                .into_any_element(),
+            );
+        }
+        ui::card(cx, Some(self.tr("s6")), body).into_any_element()
+    }
+
+    pub fn measure(&mut self, id: u64, after: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let blocks = vec![Block::Banner(self.tr("measureWarn"))];
+        let done: Done = Box::new(move |twc, words, window, cx| {
+            let then: Cont = Box::new(move |twc, jobs, window, cx| {
+                if jobs.first().is_none_or(|j| j["state"] != "done") {
+                    return;
+                }
+                if after {
+                    twc.m.form(id).measured_after = true;
+                    twc.act(id, "compare", json!({}), window, cx);
+                } else {
+                    let profile = twc.m.form(id).profile.clone();
+                    twc.act(id, "plan", json!({"profile": profile}), window, cx);
+                }
+            });
+            twc.run(
+                "measure",
+                &[id],
+                json!({"after": after}),
+                &words,
+                window,
+                cx,
+                Some(then),
+            );
+        });
+        self.consent(&["MEASURE"], blocks, &[id], false, done, window, cx);
+    }
+
+    fn apply_plan(
+        &mut self,
+        id: u64,
+        profile: String,
+        pins: Vec<String>,
+        reboot: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let blocks = vec![
+            Block::Pre(pins.join("\n")),
+            Block::Banner(self.tr("applyWarn")),
+        ];
+        let words: &[&str] = if reboot {
+            &["APPLY", "WITH REBOOT"]
+        } else {
+            &["APPLY"]
+        };
+        let done: Done = Box::new(move |twc, typed, window, cx| {
+            let (profile_c, pins_c) = (profile.clone(), pins.clone());
+            let then: Cont = Box::new(move |twc, jobs, window, cx| {
+                let Some(job) = jobs.first() else { return };
+                if job["state"] == "done" {
+                    let f = twc.m.form(id);
+                    f.applied = job["result"]["id"].as_str().map(str::to_owned);
+                    f.needs_confirm = job["result"]["needs_confirm"] == true;
+                    f.measured_after = false;
+                    f.finished = false;
+                    twc.m.jobs.remove(&(id, "compare".to_owned()));
+                } else {
+                    let profile = profile_c.clone();
+                    twc.act(id, "plan", json!({"profile": profile}), window, cx);
+                }
+            });
+            twc.run(
+                "apply",
+                &[id],
+                json!({"profile": profile, "pins": pins_c, "reboot": reboot}),
+                &typed,
+                window,
+                cx,
+                Some(then),
+            );
+        });
+        self.consent(words, blocks, &[id], true, done, window, cx);
+    }
+
+    // ------------------------------------------------------------ services, containers, history, report
+
+    fn services_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![
+            self.action_button(cx, id, "services", &self.tr("load"), json!({}), true)
+                .into_any_element(),
+        ];
+        out.extend(self.status_for(cx, id, &["services", "restart"]));
+        let Some(result) = self.m.result(id, "services").cloned() else {
+            return out;
+        };
+        if let Some(error) = result["error"].as_str() {
+            out.push(
+                ui::banner(
+                    cx,
+                    format!("{} {error}", self.tr("needrestartMissing")),
+                    false,
+                )
+                .into_any_element(),
+            );
+            return out;
+        }
+        let services = list(&result["services"]);
+        if services.is_empty() {
+            out.push(
+                ui::card(
+                    cx,
+                    None,
+                    vec![ui::muted(cx, self.tr("noServices")).into_any_element()],
+                )
+                .into_any_element(),
+            );
+            return out;
+        }
+        let ticked = self.m.form(id).services.clone();
+        let chosen: Vec<String> = services
+            .iter()
+            .map(|x| s(x, "name"))
+            .filter(|n| ticked.contains(n))
+            .collect();
+        let rows: Vec<AnyElement> = services
+            .iter()
+            .map(|x| {
+                let name = s(x, "name");
+                let may = x["may_restart"] == true;
+                let n = name.clone();
+                ui::row()
+                    .child(
+                        self.checkbox(
+                            format!("svc-{id}-{name}"),
+                            ticked.contains(&name),
+                            cx,
+                            move |this, on| {
+                                let f = this.m.form(id);
+                                if on {
+                                    f.services.insert(n.clone());
+                                } else {
+                                    f.services.remove(&n);
+                                }
+                            },
+                        )
+                        .disabled(!may),
+                    )
+                    .child(
+                        div()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_sm()
+                            .text_color(cx.theme().foreground)
+                            .child(name),
+                    )
+                    .when(!may, |d| d.child(ui::muted(cx, self.tr("notRestartable"))))
+                    .into_any_element()
+            })
+            .collect();
+        let pick = chosen.clone();
+        out.push(
+            ui::card(
+                cx,
+                Some(self.tr("services")),
+                vec![
+                    v_flex().gap_1().children(rows).into_any_element(),
+                    div()
+                        .child(
+                            Button::new(SharedString::from(format!("restart-{id}")))
+                                .primary()
+                                .label(self.tr("restart"))
+                                .disabled(chosen.is_empty())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.restart_services(id, pick.clone(), window, cx)
+                                })),
+                        )
+                        .into_any_element(),
+                ],
+            )
+            .into_any_element(),
+        );
+        out
+    }
+
+    fn restart_services(
+        &mut self,
+        id: u64,
+        services: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let blocks = vec![
+            Block::Pre(services.join("\n")),
+            Block::Text(self.tr("restartWarn")),
+        ];
+        let done: Done = Box::new(move |twc, words, window, cx| {
+            let then: Cont = Box::new(move |twc, jobs, window, cx| {
+                if let Some(job) = jobs.first().filter(|j| j["state"] == "done") {
+                    twc.toast(NotificationType::Success, outcome(job), window, cx);
+                }
+                twc.m.form(id).services.clear();
+                twc.act(id, "services", json!({}), window, cx);
+            });
+            twc.run(
+                "restart",
+                &[id],
+                json!({"services": services}),
+                &words,
+                window,
+                cx,
+                Some(then),
+            );
+        });
+        self.consent(&["RESTART"], blocks, &[id], true, done, window, cx);
+    }
+
+    fn containers_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![
+            self.action_button(cx, id, "containers", &self.tr("load"), json!({}), true)
+                .into_any_element(),
+        ];
+        out.extend(self.status_for(cx, id, &["containers"]));
+        let Some(r) = self.m.result(id, "containers").cloned() else {
+            return out;
+        };
+        let advice = strings(&r["advice"]);
+        let body: Vec<AnyElement> = if advice.is_empty() {
+            vec![ui::muted(cx, self.tr("noAdvice")).into_any_element()]
+        } else {
+            advice
+                .iter()
+                .map(|a| ui::finding(cx, "warn", a, None, None).into_any_element())
+                .collect()
+        };
+        out.push(ui::card(cx, Some(self.tr("advice")), body).into_any_element());
+        let containers = list(&r["containers"]);
+        if !containers.is_empty() {
+            let header = vec![
+                self.tr("name"),
+                self.tr("health"),
+                self.tr("limit"),
+                self.tr("restarts"),
+            ];
+            let rows = containers
+                .iter()
+                .map(|c| {
+                    vec![
+                        s(c, "name"),
+                        c["health_interval"]
+                            .as_u64()
+                            .map_or("—".into(), |v| v.to_string()),
+                        c["memory_limit"]
+                            .as_u64()
+                            .map_or(self.tr("none"), |v| format!("{} MiB", v / 1_048_576)),
+                        c["restarts"].to_string(),
+                    ]
+                })
+                .collect();
+            out.push(
+                ui::card(
+                    cx,
+                    Some(format!("{} ({})", self.tr("containers"), containers.len())),
+                    vec![ui::table(cx, header, rows).into_any_element()],
+                )
+                .into_any_element(),
+            );
+        }
+        out
+    }
+
+    fn history_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![
+            self.action_button(cx, id, "history", &self.tr("load"), json!({}), true)
+                .into_any_element(),
+        ];
+        out.extend(self.status_for(cx, id, &["history", "rollback", "fix-rollback"]));
+        let changes = self
+            .m
+            .result(id, "history")
+            .cloned()
+            .or_else(|| self.m.overview.get(&id).map(|o| o.1["history"].clone()))
+            .map(|v| list(&v));
+        let Some(changes) = changes else { return out };
+        if changes.is_empty() {
+            out.push(
+                ui::card(
+                    cx,
+                    None,
+                    vec![ui::muted(cx, self.tr("noHistory")).into_any_element()],
+                )
+                .into_any_element(),
+            );
+            return out;
+        }
+        let rows: Vec<AnyElement> = changes
+            .iter()
+            .map(|c| {
+                let state = s(c, "state");
+                let undoable =
+                    ["applied", "confirmed", "rollback_failed"].contains(&state.as_str());
+                let (kind, change) = (
+                    if s(c, "kind") == "Fix" { "fix" } else { "net" },
+                    s(c, "id"),
+                );
+                h_flex()
+                    .gap_3()
+                    .py_1()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(160.))
+                            .flex_none()
+                            .text_sm()
+                            .text_color(cx.theme().foreground)
+                            .child(stamp(c["unix_time"].as_u64().unwrap_or(0))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(cx.theme().foreground)
+                            .child(strings(&c["what"]).join(", ")),
+                    )
+                    .child(ui::badge(if undoable { "good" } else { "" }, state))
+                    .when(undoable, |d| {
+                        d.child(
+                            Button::new(SharedString::from(format!("undo-{id}-{change}")))
+                                .xsmall()
+                                .danger()
+                                .label(self.tr("undo"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.rollback(id, kind, &change, window, cx)
+                                })),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        out.push(ui::card(cx, Some(self.tr("history")), rows).into_any_element());
+        out
+    }
+
+    fn report_tab(&mut self, id: u64, server: &Value, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let profile = self.m.form(id).profile.clone();
+        let report = self.m.result(id, "report").cloned();
+        let host = s(server, "host");
+        let mut head = vec![
+            ui::muted(cx, self.tr("reportNote")).into_any_element(),
+            ui::row()
+                .child(self.profile_picker(cx, id, false))
+                .into_any_element(),
+            ui::row()
+                .child(self.action_button(
+                    cx,
+                    id,
+                    "report",
+                    &self.tr("makeReport"),
+                    json!({"profile": profile}),
+                    true,
+                ))
+                .when_some(report, |d, r| {
+                    let html = s(&r, "html");
+                    d.child(
+                        Button::new(SharedString::from(format!("save-report-{id}")))
+                            .label(format!("↓ {}", self.tr("download")))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.save_report(&host, &html, window, cx)
+                            })),
+                    )
+                })
+                .into_any_element(),
+        ];
+        head.extend(self.status_for(cx, id, &["report"]));
+        let mut out = vec![ui::card(cx, Some(self.tr("report")), head).into_any_element()];
+        for action in ["latency", "node"] {
+            let mut body = vec![
+                self.action_button(
+                    cx,
+                    id,
+                    if action == "latency" {
+                        "latency"
+                    } else {
+                        "node"
+                    },
+                    &self.tr("run"),
+                    json!({}),
+                    false,
+                )
+                .into_any_element(),
+            ];
+            body.extend(self.status_for(cx, id, &[action]));
+            if let Some(r) = self.m.result(id, action) {
+                body.push(ui::pre(cx, s(r, "text")).into_any_element());
+            }
+            out.push(ui::card(cx, Some(self.tr(action)), body).into_any_element());
+        }
+        out
+    }
+
+    /// Writes the report into the Downloads folder.
+    fn save_report(&mut self, host: &str, html: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default()
+            .join("Downloads");
+        let day = &stamp(tw_client::state::now())[..10];
+        let safe: String = host
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let path = dir.join(format!("tunewright-{safe}-{day}.html"));
+        let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, html));
+        match written {
+            Ok(()) => {
+                let text = format!("{}", path.display());
+                self.toast(NotificationType::Success, text, window, cx);
+            }
+            Err(e) => self.error(format!("{}: {e}", path.display()), window, cx),
+        }
+    }
+
+    // ------------------------------------------------------------ several servers
+
+    pub fn bulk_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let ids: Vec<u64> = self
+            .m
+            .servers()
+            .iter()
+            .filter_map(|s| s["id"].as_u64())
+            .filter(|id| self.checked.contains(id))
+            .collect();
+        let working = |this: &Self, action: &str| ids.iter().any(|id| this.m.is_busy(*id, action));
+        let run = |key: &'static str,
+                   label: String,
+                   action: &'static str,
+                   params: Value,
+                   primary: bool,
+                   busy: bool,
+                   ids: Vec<u64>,
+                   cx: &mut Context<Self>| {
+            Button::new(key)
+                .label(label)
+                .disabled(busy)
+                .when(primary, |b| b.primary())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.catalogue = action == "programs";
+                    this.bulk = Some((action.to_owned(), ids.clone()));
+                    this.run(action, &ids, params.clone(), &[], window, cx, None);
+                }))
+        };
+        let upgrade_btn = |key: &'static str,
+                           label: String,
+                           mode: &'static str,
+                           busy: bool,
+                           ids: Vec<u64>,
+                           cx: &mut Context<Self>| {
+            Button::new(key)
+                .label(label)
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.bulk = Some(("upgrade".into(), ids.clone()));
+                    this.upgrade(
+                        ids.iter().map(|id| (*id, json!({"mode": mode}))).collect(),
+                        window,
+                        cx,
+                    );
+                }))
+        };
+        let upgrading = working(self, "preview-upgrade") || working(self, "upgrade");
+        let mut fix_buttons = ui::row();
+        for fix in [
+            "auto-updates-on",
+            "firewall-ufw",
+            "ssh-password-off",
+            "ssh-root-login-off",
+        ] {
+            let targets = ids.clone();
+            fix_buttons = fix_buttons.child(
+                Button::new(SharedString::from(format!("bulk-fix-{fix}")))
+                    .xsmall()
+                    .label(fix)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.bulk_fix(targets.clone(), fix.to_owned(), window, cx)
+                    })),
+            );
+        }
+        let b_check = run(
+            "b-check",
+            self.tr("checkAll"),
+            "overview",
+            json!({}),
+            true,
+            working(self, "overview"),
+            ids.clone(),
+            cx,
+        );
+        let b_diag = run(
+            "b-diag",
+            self.tr("diagnoseAll"),
+            "diagnose",
+            json!({"seconds": 5}),
+            false,
+            working(self, "diagnose"),
+            ids.clone(),
+            cx,
+        );
+        let b_updates = run(
+            "b-updates",
+            self.tr("listUpdates"),
+            "updates",
+            json!({}),
+            false,
+            working(self, "updates"),
+            ids.clone(),
+            cx,
+        );
+        let b_refresh = run(
+            "b-refresh",
+            self.tr("refreshIndexes"),
+            "refresh",
+            json!({}),
+            false,
+            working(self, "refresh"),
+            ids.clone(),
+            cx,
+        );
+        let b_sec = upgrade_btn(
+            "b-sec",
+            self.tr("securityAll"),
+            "security",
+            upgrading,
+            ids.clone(),
+            cx,
+        );
+        let b_all = upgrade_btn(
+            "b-all",
+            self.tr("upgradeAll"),
+            "all",
+            upgrading,
+            ids.clone(),
+            cx,
+        );
+        let b_programs = run(
+            "b-programs",
+            format!("{}…", self.tr("t_programs")),
+            "programs",
+            json!({}),
+            false,
+            working(self, "programs"),
+            ids.clone(),
+            cx,
+        );
+        let toolbar = ui::card(
+            cx,
+            None,
+            vec![
+                ui::row()
+                    .child(b_check)
+                    .child(b_diag)
+                    .child(b_updates)
+                    .child(b_refresh)
+                    .child(b_sec)
+                    .child(b_all)
+                    .child(b_programs)
+                    .into_any_element(),
+                ui::row()
+                    .child(ui::muted(cx, self.tr("fixAll")))
+                    .child(fix_buttons)
+                    .into_any_element(),
+            ],
+        );
+        let mut out = vec![
+            ui::heading(cx, self.trf("selected", &[("n", ids.len().to_string())]))
+                .into_any_element(),
+            toolbar.into_any_element(),
+        ];
+        let bulk = self.bulk.clone();
+        let mut cards = Vec::new();
+        for id in &ids {
+            let Some(server) = self.m.server(*id).cloned() else {
+                continue;
+            };
+            let job = bulk
+                .as_ref()
+                .filter(|b| b.1.contains(id))
+                .and_then(|b| self.m.job(*id, &b.0))
+                .cloned();
+            let mut body = vec![
+                ui::row()
+                    .child(ui::heading(cx, s(&server, "name")))
+                    .child(div().flex_1())
+                    .child({
+                        let id = *id;
+                        Button::new(SharedString::from(format!("open-{id}")))
+                            .xsmall()
+                            .label(self.tr("open"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected = Some(id);
+                                this.checked.clear();
+                                cx.notify();
+                            }))
+                    })
+                    .into_any_element(),
+            ];
+            body.extend(self.bulk_job(cx, &server, job.as_ref()));
+            cards.push(
+                div()
+                    .w(px(420.))
+                    .child(ui::card(cx, None, body))
+                    .into_any_element(),
+            );
+        }
+        out.push(ui::row().items_start().children(cards).into_any_element());
+        if self.catalogue {
+            out.extend(self.bulk_catalogue(cx, &ids));
+        }
+        out
+    }
+
+    fn bulk_fix(
+        &mut self,
+        ids: Vec<u64>,
+        fix: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bulk = Some(("fix-apply".into(), ids.clone()));
+        let then: Cont = {
+            let fix = fix.clone();
+            Box::new(move |twc, _, window, cx| {
+                let ready: Vec<u64> = ids
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        twc.m
+                            .result(*id, "fixes")
+                            .map(list)
+                            .unwrap_or_default()
+                            .iter()
+                            .any(|f| s(f, "id") == fix && f["met"] == true)
+                    })
+                    .collect();
+                for id in ids.iter().filter(|id| !ready.contains(id)) {
+                    let reason = twc
+                        .m
+                        .result(*id, "fixes")
+                        .map(list)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|f| s(f, "id") == fix)
+                        .map(|f| s(&f, "reason"))
+                        .filter(|r| !r.is_empty())
+                        .unwrap_or_else(|| twc.tr("condNot"));
+                    let text = format!("{}: {reason}", twc.m.name(*id));
+                    twc.toast(NotificationType::Warning, text, window, cx);
+                }
+                if !ready.is_empty() {
+                    twc.apply_fix(ready, fix.clone(), window, cx);
+                }
+            })
+        };
+        let targets: Vec<u64> = match &self.bulk {
+            Some((_, ids)) => ids.clone(),
+            None => Vec::new(),
+        };
+        self.run("fixes", &targets, json!({}), &[], window, cx, Some(then));
+    }
+
+    fn bulk_job(
+        &self,
+        cx: &mut Context<Self>,
+        server: &Value,
+        job: Option<&Value>,
+    ) -> Vec<AnyElement> {
+        let id = server["id"].as_u64().unwrap_or_default();
+        let mut out = Vec::new();
+        if let Some(line) = crate::summary_line(server, self.lang()) {
+            out.push(ui::muted(cx, line).into_any_element());
+        }
+        let Some(job) = job else {
+            if let Some(message) = server["message"].as_str().filter(|m| !m.is_empty()) {
+                out.push(ui::muted(cx, error_text(self.lang(), message)).into_any_element());
+            }
+            return out;
+        };
+        let state = s(job, "state");
+        if matches!(state.as_str(), "queued" | "running") {
+            out.extend(self.progress(cx, id, &s(job, "action")));
+            return out;
+        }
+        out.push(
+            ui::badge(
+                match state.as_str() {
+                    "done" => "good",
+                    "failed" => "critical",
+                    _ => "",
+                },
+                self.tr(&state),
+            )
+            .into_any_element(),
+        );
+        if state == "failed" {
+            out.push(ui::text(cx, s(job, "error")).text_sm().into_any_element());
+            return out;
+        }
+        let r = &job["result"];
+        match s(job, "action").as_str() {
+            "programs" => {
+                let all = list(r);
+                let have = all.iter().filter(|e| e["installed"] == true).count();
+                out.push(
+                    ui::muted(
+                        cx,
+                        self.trf(
+                            "installedOf",
+                            &[("n", have.to_string()), ("m", all.len().to_string())],
+                        ),
+                    )
+                    .into_any_element(),
+                );
+            }
+            "overview" => {
+                for a in list(&r["audit"])
+                    .iter()
+                    .filter(|a| a["severity"] == "problem" || a["severity"] == "warn")
+                {
+                    out.push(
+                        ui::finding(cx, &s(a, "severity"), &s(a, "text"), None, None)
+                            .into_any_element(),
+                    );
+                }
+            }
+            "diagnose" => {
+                let findings = list(&r["findings"]);
+                if findings.is_empty() {
+                    out.push(ui::muted(cx, self.tr("nothing")).into_any_element());
+                }
+                for x in &findings {
+                    out.push(
+                        ui::finding(cx, &s(x, "level").to_lowercase(), &s(x, "text"), None, None)
+                            .into_any_element(),
+                    );
+                }
+            }
+            "updates" => {
+                let packages = list(&r["packages"]);
+                let text = if packages.is_empty() {
+                    self.tr("upToDate")
+                } else {
+                    packages
+                        .iter()
+                        .map(|p| {
+                            format!(
+                                "{} {} {}",
+                                if p["security"] == true { "!" } else { " " },
+                                s(p, "name"),
+                                s(p, "new")
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                out.push(ui::pre(cx, text).into_any_element());
+            }
+            _ => {
+                if let Some(text) = r["text"].as_str() {
+                    out.push(ui::pre(cx, text.to_owned()).into_any_element());
+                }
+            }
+        }
+        out
+    }
+
+    // ------------------------------------------------------------ small shared flows
+
+    pub fn batches_push(&mut self, ids: Vec<u64>, then: Cont) {
+        self.push_batch(ids, then);
+    }
+
+    /// `apt update` first, then `then`.
+    pub fn run_refresh(
+        &mut self,
+        id: u64,
+        then: Cont,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run("refresh", &[id], json!({}), &[], window, cx, Some(then));
+    }
+}
+
+type Div2 = gpui::Div;

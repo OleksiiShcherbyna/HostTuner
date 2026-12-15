@@ -1,0 +1,362 @@
+//! The dialogs: a confirmation that asks for typed words, a plain question, and the server form.
+//! Each is a small view of its own, opened with `open_dialog`.
+use crate::{Twc, ui};
+use gpui::{
+    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, px,
+};
+use gpui_component::{
+    ActiveTheme, Disableable, Sizable, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    v_flex,
+};
+use serde_json::{Value, json};
+use tw_client::i18n::{Lang, t, tf};
+
+/// What a dialog says above its buttons.
+pub enum Block {
+    Heading(String),
+    Text(String),
+    Muted(String),
+    Pre(String),
+    Banner(String),
+    Error(String),
+    /// The names of the servers it concerns.
+    Servers(Vec<String>),
+}
+
+/// What happens when the person agrees, with the words they typed.
+pub type Done = Box<dyn FnOnce(&mut Twc, Vec<String>, &mut Window, &mut Context<Twc>)>;
+
+pub struct Panel {
+    owner: Entity<Twc>,
+    lang: Lang,
+    blocks: Vec<Block>,
+    words: Vec<(String, Entity<InputState>)>,
+    ok_label: Option<String>,
+    danger: bool,
+    done: Option<Done>,
+}
+
+impl Panel {
+    /// Opens a dialog. With `words`, nothing happens until every one is typed exactly.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open(
+        twc: &Twc,
+        title: String,
+        blocks: Vec<Block>,
+        words: &[&str],
+        ok_label: Option<String>,
+        danger: bool,
+        done: Option<Done>,
+        window: &mut Window,
+        cx: &mut Context<Twc>,
+    ) {
+        let owner = cx.entity();
+        let lang = twc.m.lang;
+        let panel = cx.new(|cx| {
+            let inputs: Vec<(String, Entity<InputState>)> = words
+                .iter()
+                .map(|w| {
+                    let input = cx.new(|cx| InputState::new(window, cx));
+                    cx.subscribe_in(
+                        &input,
+                        window,
+                        |this: &mut Panel, _, event: &InputEvent, window, cx| match event {
+                            InputEvent::Change => cx.notify(),
+                            InputEvent::PressEnter { .. } => this.accept(window, cx),
+                            _ => {}
+                        },
+                    )
+                    .detach();
+                    ((*w).to_owned(), input)
+                })
+                .collect();
+            Panel {
+                owner,
+                lang,
+                blocks,
+                words: inputs,
+                ok_label,
+                danger,
+                done,
+            }
+        });
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title(title.clone()).w(px(640.)).child(panel.clone())
+        });
+    }
+
+    fn matches(&self, cx: &gpui::App) -> bool {
+        self.words
+            .iter()
+            .all(|(word, input)| input.read(cx).value().trim() == word)
+    }
+
+    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.matches(cx) {
+            return;
+        }
+        let words: Vec<String> = self.words.iter().map(|(w, _)| w.clone()).collect();
+        let Some(done) = self.done.take() else { return };
+        window.close_dialog(cx);
+        self.owner
+            .update(cx, |twc, tcx| done(twc, words, window, tcx));
+    }
+}
+
+impl Render for Panel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.lang;
+        let blocks = self.blocks.iter().map(|block| match block {
+            Block::Heading(s) => ui::heading(cx, s.clone()).into_any_element(),
+            Block::Text(s) => ui::text(cx, s.clone()).into_any_element(),
+            Block::Muted(s) => ui::muted(cx, s.clone()).into_any_element(),
+            Block::Pre(s) => ui::pre(cx, s.clone()).into_any_element(),
+            Block::Banner(s) => ui::banner(cx, s.clone(), false).into_any_element(),
+            Block::Error(s) => ui::banner(cx, s.clone(), true).into_any_element(),
+            Block::Servers(names) => ui::row()
+                .child(ui::muted(cx, format!("{}:", t(lang, "onServers"))))
+                .children(names.iter().map(|n| ui::badge("", n.clone())))
+                .into_any_element(),
+        });
+        let words = self.words.iter().map(|(word, input)| {
+            v_flex()
+                .gap_1()
+                .child(ui::text(
+                    cx,
+                    tf(lang, "typeWord", &[("word", word.clone())]),
+                ))
+                .child(Input::new(input))
+        });
+        let ready = self.matches(cx);
+        let mut ok = Button::new("panel-ok")
+            .label(self.ok_label.clone().unwrap_or_else(|| t(lang, "doIt")))
+            .disabled(!ready)
+            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx)));
+        ok = if self.danger {
+            ok.danger()
+        } else {
+            ok.primary()
+        };
+        let mut buttons = h_flex().gap_2().justify_end();
+        buttons = buttons.child(
+            Button::new("panel-cancel")
+                .label(t(
+                    lang,
+                    if self.done.is_some() {
+                        "cancel"
+                    } else {
+                        "close"
+                    },
+                ))
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+        );
+        if self.done.is_some() {
+            buttons = buttons.child(ok);
+        }
+        v_flex()
+            .gap_3()
+            .max_h(px(560.))
+            .child(v_flex().gap_3().children(blocks))
+            .children(words)
+            .child(buttons)
+    }
+}
+
+/// The form for adding a server or changing one.
+pub struct ServerForm {
+    owner: Entity<Twc>,
+    lang: Lang,
+    id: Option<u64>,
+    auth: String,
+    name: Entity<InputState>,
+    host: Entity<InputState>,
+    port: Entity<InputState>,
+    user: Entity<InputState>,
+    password: Entity<InputState>,
+    key_path: Entity<InputState>,
+    passphrase: Entity<InputState>,
+    sudo_password: Entity<InputState>,
+    group: Entity<InputState>,
+    error: Option<String>,
+    has_password: bool,
+}
+
+impl ServerForm {
+    pub fn open(twc: &Twc, server: Option<&Value>, window: &mut Window, cx: &mut Context<Twc>) {
+        let owner = cx.entity();
+        let lang = twc.m.lang;
+        let value = |key: &str| {
+            server
+                .and_then(|s| s[key].as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let id = server.and_then(|s| s["id"].as_u64());
+        let auth = server
+            .and_then(|s| s["auth"].as_str())
+            .unwrap_or("password")
+            .to_owned();
+        let has_password = server.is_some_and(|s| s["has_password"] == true);
+        let port = server
+            .and_then(|s| s["port"].as_u64())
+            .map(|p| p.to_string())
+            .unwrap_or_default();
+        let user = if server.is_some() {
+            value("user")
+        } else {
+            "root".into()
+        };
+        let form = cx.new(|cx| {
+            let plain =
+                |window: &mut Window, cx: &mut Context<ServerForm>, text: String, hint: &str| {
+                    cx.new(|cx| {
+                        InputState::new(window, cx)
+                            .placeholder(hint.to_owned())
+                            .default_value(text)
+                    })
+                };
+            let secret = |window: &mut Window, cx: &mut Context<ServerForm>, hint: String| {
+                cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(hint))
+            };
+            ServerForm {
+                owner,
+                lang,
+                id,
+                auth,
+                name: plain(window, cx, value("name"), ""),
+                host: plain(window, cx, value("host"), "203.0.113.10"),
+                port: plain(window, cx, port, "22"),
+                user: plain(window, cx, user, "root"),
+                password: secret(
+                    window,
+                    cx,
+                    if has_password {
+                        t(lang, "keepPassword")
+                    } else {
+                        String::new()
+                    },
+                ),
+                key_path: plain(window, cx, value("key_path"), "~/.ssh/id_ed25519"),
+                passphrase: secret(window, cx, String::new()),
+                sudo_password: secret(window, cx, String::new()),
+                group: plain(window, cx, value("group"), ""),
+                error: None,
+                has_password,
+            }
+        });
+        let title = if server.is_some() {
+            t(lang, "edit")
+        } else {
+            t(lang, "add").replace("+ ", "")
+        };
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title(title.clone()).w(px(560.)).child(form.clone())
+        });
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        let mut request = json!({
+            "name": text(&self.name), "host": text(&self.host), "port": text(&self.port),
+            "user": text(&self.user), "auth": self.auth, "password": text(&self.password),
+            "key_path": text(&self.key_path), "passphrase": text(&self.passphrase),
+            "sudo_password": text(&self.sudo_password), "group": text(&self.group),
+        });
+        if let Some(id) = self.id {
+            request["id"] = json!(id);
+        }
+        let saved = self
+            .owner
+            .update(cx, |twc, tcx| twc.save_server(&request, window, tcx));
+        match saved {
+            Ok(()) => window.close_dialog(cx),
+            Err(error) => {
+                self.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    fn field(&self, cx: &gpui::App, key: &str, input: &Entity<InputState>) -> gpui::Div {
+        v_flex()
+            .gap_1()
+            .child(ui::muted(cx, t(self.lang, key)))
+            .child(Input::new(input))
+    }
+}
+
+impl Render for ServerForm {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.lang;
+        let user_is_root = self.user.read(cx).value().trim() == "root";
+        let auth_button = |value: &'static str, label: &'static str, cx: &mut Context<Self>| {
+            let mut b = Button::new(value).label(t(lang, label)).small();
+            if self.auth == value {
+                b = b.primary();
+            }
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                this.auth = value.to_owned();
+                cx.notify();
+            }))
+        };
+        let mut form = v_flex()
+            .gap_3()
+            .child(self.field(cx, "name", &self.name))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(div().flex_1().child(self.field(cx, "address", &self.host)))
+                    .child(div().w(px(120.)).child(self.field(cx, "port", &self.port))),
+            )
+            .child(self.field(cx, "user", &self.user))
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(ui::muted(cx, t(lang, "auth")))
+                    .child(
+                        ui::row()
+                            .child(auth_button("password", "byPassword", cx))
+                            .child(auth_button("key", "byKey", cx))
+                            .child(auth_button("agent", "byAgent", cx)),
+                    ),
+            );
+        if self.auth == "password" {
+            form = form.child(self.field(cx, "password", &self.password));
+        }
+        if self.auth == "key" {
+            form = form
+                .child(self.field(cx, "keyPath", &self.key_path))
+                .child(self.field(cx, "passphrase", &self.passphrase));
+        }
+        if !user_is_root {
+            form = form.child(self.field(cx, "sudoPassword", &self.sudo_password));
+        }
+        form = form
+            .child(self.field(cx, "group", &self.group))
+            .child(ui::muted(cx, t(lang, "memoryOnly")));
+        if let Some(error) = &self.error {
+            form = form.child(ui::banner(cx, error.clone(), true));
+        }
+        let _ = self.has_password;
+        form.child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .child(
+                    Button::new("form-cancel")
+                        .label(t(lang, "cancel"))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    Button::new("form-save")
+                        .primary()
+                        .label(t(lang, "save"))
+                        .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                ),
+        )
+        .text_color(cx.theme().foreground)
+    }
+}

@@ -33,6 +33,19 @@ jobs:
           path: target/release/tw
           retention-days: 1
 
+  window:
+    # The Mac client (GPUI) is its own workspace and needs a newer Rust than the server tools.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@beta
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+        working-directory: crates/client-gui
+      - run: cargo clippy --locked -- -D warnings
+        working-directory: crates/client-gui
+
   static-release:
     needs: test
     runs-on: ubuntu-24.04
