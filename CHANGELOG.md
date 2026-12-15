@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The window opens with a registration (once) and a sign-in (every start): a login and a password kept only as a salted Argon2id hash in `account.json` on this computer, then the program fades in. Three wrong answers in a row slow the next tries down.
+- Security score (0-100) in the overview, with the change since the last check; `tw audit` prints it too.
+- Dialogs: one style of field labels, a line above the buttons.
+
 ## 0.2.4
 
 - Release builds for the Mac run on the macos-15 runner (macos-latest was never given to us).

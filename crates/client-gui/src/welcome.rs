@@ -1,0 +1,379 @@
+//! The first screen: register once, sign in at every start, then the window opens.
+//! The left half is the picture, the right half the form.
+use crate::Twc;
+use gpui::{
+    Animation, AnimationExt as _, AppContext as _, Context, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement, Render, StatefulInteractiveElement as _, Styled, Window, div,
+    ease_out_quint, linear_color_stop, linear_gradient, px, relative, rgb, rgba,
+};
+use gpui_component::{
+    ActiveTheme, Sizable, StyledExt,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    v_flex,
+};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use tw_client::{
+    account,
+    i18n::{Lang, t, tf},
+};
+
+pub struct Welcome {
+    owner: Entity<Twc>,
+    lang: Lang,
+    dir: PathBuf,
+    /// No account yet: the form registers instead of signing in.
+    registering: bool,
+    login: Entity<InputState>,
+    password: Entity<InputState>,
+    repeat: Entity<InputState>,
+    error: Option<String>,
+    forgot: bool,
+    fails: u32,
+    locked_until: Option<Instant>,
+}
+
+impl Welcome {
+    pub fn new(
+        owner: Entity<Twc>,
+        lang: Lang,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let registering = !account::exists(&dir);
+        let saved = account::login(&dir).unwrap_or_default();
+        let input = |window: &mut Window,
+                     cx: &mut Context<Self>,
+                     text: String,
+                     masked: bool,
+                     hint: String| {
+            let state = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .masked(masked)
+                    .placeholder(hint)
+                    .default_value(text)
+            });
+            cx.subscribe_in(
+                &state,
+                window,
+                |this: &mut Self, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.submit(window, cx);
+                    }
+                },
+            )
+            .detach();
+            state
+        };
+        let login = input(window, cx, saved.clone(), false, String::new());
+        let password = input(window, cx, String::new(), true, String::new());
+        let repeat = input(window, cx, String::new(), true, String::new());
+        // The cursor is where the person types next.
+        let first = if saved.is_empty() { &login } else { &password };
+        first.update(cx, |state, cx| state.focus(window, cx));
+        Self {
+            owner,
+            lang,
+            dir,
+            registering,
+            login,
+            password,
+            repeat,
+            error: None,
+            forgot: false,
+            fails: 0,
+            locked_until: None,
+        }
+    }
+
+    fn text(&self, input: &Entity<InputState>, cx: &gpui::App) -> String {
+        input.read(cx).value().to_string()
+    }
+
+    fn fail(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.error = Some(t(self.lang, key));
+        cx.notify();
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let login = self.text(&self.login, cx);
+        let password = self.text(&self.password, cx);
+        if let Some(until) = self.locked_until
+            && Instant::now() < until
+        {
+            let left = (until - Instant::now()).as_secs() + 1;
+            self.error = Some(tf(self.lang, "waitSeconds", &[("n", left.to_string())]));
+            cx.notify();
+            return;
+        }
+        let result = if self.registering {
+            let repeat = self.text(&self.repeat, cx);
+            account::register(&self.dir, &login, &password, &repeat)
+        } else {
+            account::verify(&self.dir, &login, &password).map_err(str::to_owned)
+        };
+        match result {
+            Ok(()) => {
+                self.owner.update(cx, |twc, cx| twc.enter(window, cx));
+            }
+            Err(key) => {
+                if !self.registering {
+                    // 1, 2, 4 … 30 seconds after each wrong answer from the third on.
+                    self.fails += 1;
+                    if self.fails >= 3 {
+                        let wait = (1u64 << (self.fails - 3).min(5)).min(30);
+                        self.locked_until = Some(Instant::now() + Duration::from_secs(wait));
+                    }
+                    self.password
+                        .update(cx, |s, cx| s.set_value("", window, cx));
+                }
+                self.fail(&key, cx);
+            }
+        }
+    }
+
+    fn field(&self, cx: &gpui::App, label: &str, input: &Entity<InputState>) -> gpui::Div {
+        v_flex()
+            .gap_1p5()
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label.to_owned()),
+            )
+            .child(Input::new(input))
+    }
+}
+
+/// A soft round light: rings that grow fainter towards the edge.
+fn glow(size: f32, color: u32, alpha: f32) -> gpui::Div {
+    let rings = 14;
+    let mut orb = div().relative().size(px(size));
+    for i in 0..rings {
+        let s = size * (1.0 - i as f32 / rings as f32);
+        let mut c: Hsla = rgb(color).into();
+        c.a = alpha / rings as f32 * 1.6;
+        orb = orb.child(
+            div()
+                .absolute()
+                .top(px((size - s) / 2.))
+                .left(px((size - s) / 2.))
+                .size(px(s))
+                .rounded_full()
+                .bg(c),
+        );
+    }
+    orb
+}
+
+/// Three sliders on a gradient tile: the same picture as the application icon.
+fn logo(size: f32) -> gpui::Div {
+    let bar = |knob: f32| {
+        let w = size * 0.56;
+        div()
+            .relative()
+            .w(px(w))
+            .h(px(size * 0.16))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(size * 0.06))
+                    .w(px(w))
+                    .h(px(size * 0.04))
+                    .rounded_full()
+                    .bg(rgba(0xffffff66)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px((w - size * 0.16) * knob))
+                    .size(px(size * 0.16))
+                    .rounded_full()
+                    .bg(rgb(0xffffff)),
+            )
+    };
+    div()
+        .size(px(size))
+        .rounded(px(size * 0.24))
+        .bg(linear_gradient(
+            135.,
+            linear_color_stop(rgb(0x6366f1), 0.),
+            linear_color_stop(rgb(0x06b6d4), 1.),
+        ))
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(size * 0.1))
+        .child(bar(0.7))
+        .child(bar(0.25))
+        .child(bar(0.55))
+}
+
+impl Render for Welcome {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.lang;
+        let registering = self.registering;
+        let accent = rgb(0x818cf8);
+
+        let feature = |key: &str| {
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(div().size(px(8.)).rounded_full().bg(accent).shadow_sm())
+                .child(div().text_color(rgba(0xe5e7ebdd)).child(t(lang, key)))
+        };
+
+        // The picture.
+        let art = div()
+            .relative()
+            .flex_1()
+            .h_full()
+            .overflow_hidden()
+            .bg(linear_gradient(
+                150.,
+                linear_color_stop(rgb(0x0b1026), 0.),
+                linear_color_stop(rgb(0x241a5e), 1.),
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .left(relative(0.55))
+                    .top(px(-120.))
+                    .child(glow(520., 0x6366f1, 0.55)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(-140.))
+                    .bottom(px(-180.))
+                    .child(glow(560., 0x06b6d4, 0.40)),
+            )
+            .child(
+                v_flex()
+                    .size_full()
+                    .px_12()
+                    .gap_5()
+                    .justify_center()
+                    .child(logo(76.))
+                    .child(
+                        div()
+                            .text_size(px(34.))
+                            .font_bold()
+                            .text_color(rgb(0xffffff))
+                            .child(t(lang, "welcomeTitle")),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(360.))
+                            .text_color(rgba(0xc7d2feee))
+                            .child(t(lang, "welcomeTag")),
+                    )
+                    .child(
+                        v_flex()
+                            .gap_3()
+                            .mt_4()
+                            .child(feature("featOne"))
+                            .child(feature("featTwo"))
+                            .child(feature("featThree")),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_12()
+                    .bottom_6()
+                    .text_xs()
+                    .text_color(rgba(0xa5b4fc99))
+                    .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+            );
+
+        // The form.
+        let (title, sub, button) = if registering {
+            ("register", "registerSub", "registerButton")
+        } else {
+            ("signIn", "signInSub", "signInButton")
+        };
+        let mut form = v_flex()
+            .gap_4()
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(div().text_size(px(24.)).font_bold().child(t(lang, title)))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(lang, sub)),
+                    ),
+            )
+            .child(self.field(cx, &t(lang, "login"), &self.login))
+            .child(self.field(cx, &t(lang, "passwordLabel"), &self.password));
+        if registering {
+            form = form.child(self.field(cx, &t(lang, "repeatPassword"), &self.repeat));
+        }
+        if let Some(error) = &self.error {
+            form = form.child(crate::ui::banner(cx, error.clone(), true));
+        }
+        form = form.child(
+            Button::new("welcome-go")
+                .primary()
+                .large()
+                .w_full()
+                .label(t(lang, button))
+                .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+        );
+        if !registering {
+            form = form.child(
+                Button::new("welcome-forgot")
+                    .ghost()
+                    .small()
+                    .self_center()
+                    .label(t(lang, "forgot"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.forgot = !this.forgot;
+                        cx.notify();
+                    })),
+            );
+            if self.forgot {
+                let path = account::file(&self.dir).display().to_string();
+                form = form.child(crate::ui::muted(
+                    cx,
+                    tf(lang, "forgotText", &[("path", path)]),
+                ));
+            }
+        }
+        form = form.child(crate::ui::muted(cx, t(lang, "accountNote")));
+
+        let panel = v_flex()
+            .id("welcome-form")
+            .w(px(440.))
+            .h_full()
+            .flex_none()
+            .px_10()
+            .py_8()
+            .justify_center()
+            .overflow_y_scroll()
+            .bg(cx.theme().background)
+            .border_l_1()
+            .border_color(cx.theme().border)
+            .child(form.with_animation(
+                "welcome-form-in",
+                Animation::new(Duration::from_millis(550)).with_easing(ease_out_quint()),
+                |form, delta| form.opacity(delta).mt(px(18. * (1. - delta))),
+            ));
+
+        h_flex()
+            .size_full()
+            .text_color(cx.theme().foreground)
+            .child(art)
+            .child(panel)
+    }
+}

@@ -158,11 +158,17 @@ impl Render for Panel {
             buttons = buttons.child(ok);
         }
         v_flex()
-            .gap_3()
+            .gap_4()
             .max_h(px(560.))
             .child(v_flex().gap_3().children(blocks))
             .children(words)
-            .child(buttons)
+            .child(
+                div()
+                    .pt_4()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(buttons),
+            )
     }
 }
 
@@ -254,7 +260,7 @@ impl ServerForm {
             t(lang, "add").replace("+ ", "")
         };
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog.title(title.clone()).w(px(560.)).child(form.clone())
+            dialog.title(title.clone()).w(px(540.)).child(form.clone())
         });
     }
 
@@ -283,8 +289,8 @@ impl ServerForm {
 
     fn field(&self, cx: &gpui::App, key: &str, input: &Entity<InputState>) -> gpui::Div {
         v_flex()
-            .gap_1()
-            .child(ui::muted(cx, t(self.lang, key)))
+            .gap_1p5()
+            .child(ui::label_case(cx, t(self.lang, key)))
             .child(Input::new(input))
     }
 }
@@ -315,8 +321,8 @@ impl Render for ServerForm {
             .child(self.field(cx, "user", &self.user))
             .child(
                 v_flex()
-                    .gap_1()
-                    .child(ui::muted(cx, t(lang, "auth")))
+                    .gap_1p5()
+                    .child(ui::label_case(cx, t(lang, "auth")))
                     .child(
                         ui::row()
                             .child(auth_button("password", "byPassword", cx))
@@ -351,6 +357,9 @@ impl Render for ServerForm {
             h_flex()
                 .gap_2()
                 .justify_end()
+                .pt_4()
+                .border_t_1()
+                .border_color(cx.theme().border)
                 .child(
                     Button::new("form-cancel")
                         .label(t(lang, "cancel"))

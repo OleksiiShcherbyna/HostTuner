@@ -42,6 +42,15 @@ pub fn label(cx: &App, value: impl Into<SharedString>) -> Div {
         .child(value.to_uppercase())
 }
 
+/// A field label: small, bold, as written.
+pub fn label_case(cx: &App, value: impl Into<SharedString>) -> Div {
+    div()
+        .text_xs()
+        .font_semibold()
+        .text_color(cx.theme().muted_foreground)
+        .child(value.into())
+}
+
 pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
     let mut body = v_flex()
         .w_full()

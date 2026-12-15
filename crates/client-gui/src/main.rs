@@ -4,6 +4,7 @@ mod dialogs;
 mod tabs;
 mod ui;
 mod updater;
+mod welcome;
 
 use dialogs::{Block, Command, Done, Palette, Panel, ServerForm};
 use gpui::{
@@ -83,6 +84,9 @@ pub struct Twc {
     update_seen: String,
     focus: gpui::FocusHandle,
     host_asked: HashSet<String>,
+    /// Signed in: the window shows the program; before, it shows the welcome screen.
+    signed_in: bool,
+    welcome: Option<Entity<welcome::Welcome>>,
 }
 
 /// The colours and sizes of Zed's One Dark: dense, quiet panels with thin borders.
@@ -282,6 +286,8 @@ impl Twc {
             update: updater::start(),
             update_seen: String::new(),
             focus: cx.focus_handle(),
+            signed_in: false,
+            welcome: None,
         };
         window.focus(&this.focus, cx);
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
@@ -301,6 +307,14 @@ impl Twc {
         })
         .detach();
         this
+    }
+
+    /// The person has registered or signed in: the program opens.
+    pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.signed_in = true;
+        self.welcome = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     pub fn lang(&self) -> Lang {
@@ -1322,6 +1336,21 @@ fn summary_line(server: &Value, lang: Lang) -> Option<String> {
 
 impl Render for Twc {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.signed_in {
+            let owner = cx.entity();
+            let lang = self.m.lang;
+            let welcome = self
+                .welcome
+                .get_or_insert_with(|| {
+                    cx.new(|cx| welcome::Welcome::new(owner, lang, state::config_dir(), window, cx))
+                })
+                .clone();
+            return v_flex()
+                .size_full()
+                .bg(cx.theme().background)
+                .child(welcome)
+                .into_any_element();
+        }
         let header = self.header(cx);
         let sidebar = self.sidebar(cx);
         let main = self.main_view(window, cx);
@@ -1364,7 +1393,15 @@ impl Render for Twc {
                 ),
             )
             .child(status)
+            .with_animation(
+                "main-in",
+                gpui::Animation::new(Duration::from_millis(450))
+                    .with_easing(gpui::ease_out_quint()),
+                |view, delta| view.opacity(delta),
+            )
+            .into_any_element()
     }
 }
 
+use gpui::AnimationExt as _;
 use gpui::prelude::FluentBuilder as _;
