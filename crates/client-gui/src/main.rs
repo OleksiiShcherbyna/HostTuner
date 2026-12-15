@@ -465,6 +465,36 @@ impl Twc {
         );
     }
 
+    /// The thin strip at the bottom, as in Zed: how many servers, what is running now.
+    fn status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let jobs = self.m.data["jobs"].as_array().cloned().unwrap_or_default();
+        let running = jobs
+            .iter()
+            .filter(|j| matches!(j["state"].as_str(), Some("queued" | "running")))
+            .count();
+        let servers = self.m.servers().len();
+        let left = if running > 0 {
+            format!("⟳ {running}")
+        } else {
+            "●".to_owned()
+        };
+        h_flex()
+            .gap_3()
+            .px_3()
+            .py_0p5()
+            .items_center()
+            .text_xs()
+            .bg(cx.theme().title_bar)
+            .border_t_1()
+            .border_color(cx.theme().title_bar_border)
+            .text_color(cx.theme().muted_foreground)
+            .child(left)
+            .child(format!("{} {servers}", self.tr("servers")))
+            .child(div().flex_1())
+            .child(format!("Tunewright {}", env!("CARGO_PKG_VERSION")))
+            .into_any_element()
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.lang();
         let chip = |code: &'static str, cx: &mut Context<Self>| {
@@ -930,7 +960,7 @@ impl Twc {
                 )
                 .into_any_element();
         }
-        let mut body = v_flex().gap_4().p_4();
+        let mut body = v_flex().gap_3().p_3().w_full().min_w_0();
         for banner in self.pending_banners(cx) {
             body = body.child(banner);
         }
@@ -1084,6 +1114,7 @@ impl Render for Twc {
         let header = self.header(cx);
         let sidebar = self.sidebar(cx);
         let main = self.main_view(window, cx);
+        let status = self.status_bar(cx);
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -1096,10 +1127,12 @@ impl Render for Twc {
                         .flex_1()
                         .h_full()
                         .min_w_0()
+                        .overflow_x_hidden()
                         .overflow_y_scroll()
                         .child(main),
                 ),
             )
+            .child(status)
     }
 }
 

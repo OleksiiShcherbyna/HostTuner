@@ -395,14 +395,9 @@ impl Twc {
                         }))
                         .into_any_element()
                 });
-                ui::finding(
-                    cx,
-                    &s(a, "severity"),
-                    &s(a, "text"),
-                    Some(s(a, "area")),
-                    action,
-                )
-                .into_any_element()
+                let (title, why) = tw_client::i18n::audit_text(self.lang(), a)
+                    .unwrap_or_else(|| (s(a, "text"), s(a, "area")));
+                ui::finding(cx, &s(a, "severity"), &title, Some(why), action).into_any_element()
             })
             .collect();
         let scan = &o["scan"];
@@ -2813,8 +2808,15 @@ impl Twc {
                     .filter(|a| a["severity"] == "problem" || a["severity"] == "warn")
                 {
                     out.push(
-                        ui::finding(cx, &s(a, "severity"), &s(a, "text"), None, None)
-                            .into_any_element(),
+                        ui::finding(
+                            cx,
+                            &s(a, "severity"),
+                            &tw_client::i18n::audit_text(self.lang(), a)
+                                .map_or_else(|| s(a, "text"), |t| t.0),
+                            None,
+                            None,
+                        )
+                        .into_any_element(),
                     );
                 }
             }

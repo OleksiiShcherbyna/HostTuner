@@ -15,7 +15,7 @@ pub fn muted(cx: &App, value: impl Into<SharedString>) -> Div {
 
 pub fn heading(cx: &App, value: impl Into<SharedString>) -> Div {
     div()
-        .text_lg()
+        .text_base()
         .font_semibold()
         .text_color(cx.theme().foreground)
         .child(value.into())
@@ -23,6 +23,9 @@ pub fn heading(cx: &App, value: impl Into<SharedString>) -> Div {
 
 pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
     let mut body = v_flex()
+        .w_full()
+        .min_w_0()
+        .overflow_x_hidden()
         .gap_2()
         .p_3()
         .rounded_md()
@@ -136,7 +139,10 @@ pub fn finding(
         "ok" => ("✓", cx.theme().success),
         _ => ("i", cx.theme().info),
     };
-    let mut text = v_flex().flex_1().child(text(cx, title.to_owned()));
+    let mut text = v_flex()
+        .flex_1()
+        .min_w_0()
+        .child(text(cx, title.to_owned()));
     if let Some(detail) = detail {
         text = text.child(muted(cx, detail));
     }
@@ -147,7 +153,7 @@ pub fn finding(
         .child(div().w(px(18.)).text_color(color).font_bold().child(mark))
         .child(text);
     if let Some(action) = action {
-        row = row.child(action);
+        row = row.child(div().flex_none().child(action));
     }
     row
 }
@@ -173,6 +179,8 @@ pub fn pairs(cx: &App, rows: Vec<(String, String)>) -> Div {
                 div()
                     .flex_1()
                     .text_sm()
+                    .flex_1()
+                    .min_w_0()
                     .text_color(cx.theme().foreground)
                     .child(if v.is_empty() { "—".to_owned() } else { v }),
             )

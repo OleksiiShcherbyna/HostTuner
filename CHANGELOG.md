@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Mac window: audit findings are shown in the language of the window, with the explanation under them; action buttons and long values no longer run off the right edge; a status bar at the bottom.
+
 ## 0.1.2
 
 - Faster: commands to one server share a single SSH login for two minutes (except "confirm from a new session"); the security list no longer reads the whole sshd log; the window is redrawn only when something changed; long tables show the first 120 rows.

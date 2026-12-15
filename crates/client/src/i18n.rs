@@ -88,3 +88,36 @@ mod tests {
         assert_eq!(t(Lang::En, "no such key"), "no such key");
     }
 }
+
+/// The title and the explanation of an audit finding in the language of the window. The server
+/// sends English sentences; the texts here are the same ones the engine keeps by finding ID.
+/// `None` for an ID this client does not know: show the server's own sentence then.
+pub fn audit_text(lang: Lang, item: &serde_json::Value) -> Option<(String, String)> {
+    static ABOUT: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../profiles/about.json"))
+            .map(|v: serde_json::Value| v["audit"].clone())
+            .unwrap_or_default()
+    });
+    let entry = &ABOUT[item["id"].as_str()?][lang.code()];
+    let mut title = entry["title"].as_str()?.to_owned();
+    let values: Vec<&str> = item["values"]
+        .as_array()
+        .map(|v| v.iter().filter_map(|x| x.as_str()).collect())
+        .unwrap_or_default();
+    if !values.is_empty() {
+        title = format!("{title}: {}", values.join(", "));
+    }
+    Some((title, entry["why"].as_str().unwrap_or_default().to_owned()))
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    #[test]
+    fn a_known_finding_is_translated_and_an_unknown_one_is_not() {
+        let item = serde_json::json!({"id":"ssh-root-password","values":[]});
+        let (title, why) = audit_text(Lang::Ru, &item).unwrap();
+        assert!(title.contains("Root") && !why.is_empty());
+        assert!(audit_text(Lang::Ru, &serde_json::json!({"id":"nope"})).is_none());
+    }
+}
