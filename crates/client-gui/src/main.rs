@@ -87,8 +87,12 @@ pub struct Twc {
 
 /// The colours and sizes of Zed's One Dark: dense, quiet panels with thin borders.
 fn zed_colors(cx: &mut App) {
+    // Through `update`, so that the colours reach the tokens the buttons and inputs paint with.
+    gpui_component::Theme::update(cx, apply_palette);
+}
+
+fn apply_palette(t: &mut gpui_component::Theme) {
     let c = |hex: u32| gpui::rgb(hex).into();
-    let t = gpui_component::Theme::global_mut(cx);
     t.font_size = px(13.);
     t.mono_font_size = px(12.);
     t.radius = px(4.);
