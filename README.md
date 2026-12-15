@@ -29,7 +29,16 @@ The binary is static: no Rust, no libraries. A SHA256 sum proves the file was no
 
 ## Client for your own computer
 
-`twc` is a window of its own for macOS, built on GPUI (the toolkit of the Zed editor). It drives one or several servers over SSH, without installing anything on them. See [docs/client.md](docs/client.md) (in Russian).
+`twc` is a native window for macOS (Apple Silicon), built on GPUI, the toolkit of the Zed editor. It manages one or several servers over your own SSH, and installs nothing on them.
+
+- **Overview** of a server in one look: problems, warnings, waiting updates, services to restart, the system.
+- **Updates**: pick packages, see the exact list first, confirm by typing a word; progress and a short summary of the result.
+- **Programs**: a catalogue of common tools to install, and a clean **uninstall** with the dependencies nothing else needs.
+- **Security**: fixes one at a time, with what changes, the risk and an automatic undo unless you confirm from a new session.
+- **Tuning** with a before/after measurement, services, containers, history with rollback, a report.
+- A server tree with groups, a command palette (⌘K), shortcuts (⌘1…⌘0, ⌘R), and **self-update**: a button appears in the header when a newer release exists.
+
+Download `Tunewright-*-macos-arm64.dmg` from Releases. The build is not signed by Apple; if macOS refuses to open it, run `xattr -dr com.apple.quarantine /Applications/Tunewright.app` once. More in [docs/client.md](docs/client.md) (in Russian).
 
 ## First commands (nothing changes yet)
 
