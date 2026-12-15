@@ -51,6 +51,29 @@ pub fn label_case(cx: &App, value: impl Into<SharedString>) -> Div {
         .child(value.into())
 }
 
+/// An icon from the bundled set, by file name without `.svg`.
+pub fn icon(name: &str, size: f32, color: gpui::Hsla) -> gpui_component::Icon {
+    gpui_component::Icon::empty()
+        .path(format!("icons/{name}.svg"))
+        .size(px(size))
+        .text_color(color)
+}
+
+/// An icon on a soft square of its own colour.
+pub fn icon_tile(name: &str, color: gpui::Hsla, size: f32) -> Div {
+    let mut soft = color;
+    soft.a = 0.16;
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded(px(size * 0.28))
+        .bg(soft)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(name, size * 0.52, color))
+}
+
 pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
     let mut body = v_flex()
         .w_full()

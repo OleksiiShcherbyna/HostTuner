@@ -5,6 +5,9 @@ use crate::{
     outcome, ui,
 };
 use gpui::{
+    Animation, AnimationExt as _, InteractiveElement as _, StatefulInteractiveElement as _,
+};
+use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, SharedString,
     Styled, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -19,6 +22,7 @@ use gpui_component::{
     v_flex,
 };
 use serde_json::{Value, json};
+use std::time::Duration;
 use std::{collections::BTreeSet, sync::Arc};
 use tw_client::i18n::{error_text, t};
 
@@ -361,6 +365,7 @@ impl Twc {
             }))
     }
 
+    /// The templates as small buttons, where a card would take too much room.
     fn profile_picker(&self, cx: &mut Context<Self>, id: u64, locked: bool) -> AnyElement {
         let current = self
             .m
@@ -381,6 +386,117 @@ impl Twc {
                         cx.notify();
                     }))
             }))
+            .into_any_element()
+    }
+
+    /// The templates as cards: what the server is for, what Tunewright will and will not do.
+    fn profile_cards(&self, cx: &mut Context<Self>, id: u64, locked: bool) -> AnyElement {
+        let current = self
+            .m
+            .forms
+            .get(&id)
+            .map_or("common", |f| f.profile.as_str())
+            .to_owned();
+        // (profile, icon, colour)
+        let look = |p: &str| -> (&'static str, u32) {
+            match p {
+                "web" => ("globe", 0x22d3ee),
+                "database" => ("database", 0xfbbf24),
+                "blockchain" => ("blocks", 0xa78bfa),
+                "low-latency" => ("zap", 0xfacc15),
+                "files" => ("hard-drive", 0x34d399),
+                _ => ("stethoscope", 0x60a5fa),
+            }
+        };
+        let cards = PROFILES.iter().enumerate().map(|(n, p)| {
+            let (icon, color) = look(p);
+            let color: gpui::Hsla = gpui::rgb(color).into();
+            let selected = current == *p;
+            let key = (*p).to_owned();
+            let tips = (1..=3).map(|i| {
+                h_flex()
+                    .gap_2()
+                    .items_start()
+                    .child(div().mt(px(3.)).child(ui::icon(
+                        "check",
+                        12.,
+                        if selected {
+                            color
+                        } else {
+                            cx.theme().muted_foreground
+                        },
+                    )))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.tr(&format!("pt_{p}_{i}"))),
+                    )
+            });
+            let mut border = if selected { color } else { cx.theme().border };
+            if selected {
+                border.a = 0.9;
+            }
+            let mut wash = color;
+            wash.a = if selected { 0.08 } else { 0.0 };
+            let body = v_flex()
+                .id(SharedString::from(format!("tpl-{id}-{p}")))
+                .w_full()
+                .h_full()
+                .gap_3()
+                .p_4()
+                .rounded_xl()
+                .border_1()
+                .border_color(border)
+                .bg(cx.theme().sidebar)
+                .child(div().absolute().inset_0().rounded_xl().bg(wash))
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(ui::icon_tile(icon, color, 40.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(self.tr(&format!("p_{p}"))),
+                        )
+                        .when(selected, |d| d.child(ui::icon("circle-check", 18., color))),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(self.tr(&format!("pd_{p}"))),
+                )
+                .child(v_flex().gap_1p5().children(tips))
+                .when(!locked, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.border_color(color))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.m.form(id).profile = key.clone();
+                            cx.notify();
+                        }))
+                })
+                .when(locked && !selected, |d| d.opacity(0.5));
+            div()
+                .relative()
+                .w(px(290.))
+                .flex_1()
+                .child(body)
+                .with_animation(
+                    SharedString::from(format!("tpl-in-{id}-{p}")),
+                    Animation::new(Duration::from_millis(320 + 70 * n as u64))
+                        .with_easing(gpui::ease_out_quint()),
+                    |card, delta| card.opacity(delta).mt(px(14. * (1. - delta))),
+                )
+        });
+        h_flex()
+            .gap_3()
+            .flex_wrap()
+            .items_stretch()
+            .children(cards)
             .into_any_element()
     }
 
@@ -1648,6 +1764,21 @@ impl Twc {
                                     this.remove_programs(id, vec![n.clone()], window, cx)
                                 }))
                         });
+                        // One program at once: the same list as the bar below, with one name.
+                        let install_one = (!installed && !bulk).then(|| {
+                            let n = name.clone();
+                            ui::button(SharedString::from(format!("in-{prefix}{name}")))
+                                .xsmall()
+                                .primary()
+                                .label(self.tr("install"))
+                                .disabled(
+                                    self.m.is_busy(id, "install")
+                                        || self.m.is_busy(id, "preview-programs"),
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.install_programs(vec![id], vec![n.clone()], window, cx)
+                                }))
+                        });
                         h_flex()
                             .gap_3()
                             .py_1()
@@ -1679,6 +1810,7 @@ impl Twc {
                                     self.trf("fromMaker", &[("name", s(e, "source"))]),
                                 ))
                             })
+                            .children(install_one)
                             .children(remove)
                             .into_any_element()
                     })
@@ -2144,29 +2276,31 @@ impl Twc {
             stage,
         );
         let mut out = vec![steps.into_any_element()];
-        let picker = self.profile_picker(cx, id, applied.is_some());
+        let cards = self.profile_cards(cx, id, applied.is_some());
         let show_plan = self.action_button(
             cx,
             id,
             "plan",
-            &self.tr("showPlan"),
+            &self.trf("showPlanFor", &[("name", self.tr(&format!("p_{profile}")))]),
             json!({"profile": profile}),
             true,
         );
-        out.push(
-            ui::card(
-                cx,
-                None,
-                vec![
-                    ui::row()
-                        .child(ui::text(cx, self.tr("profile")))
-                        .child(picker)
-                        .into_any_element(),
-                    show_plan.into_any_element(),
-                ],
-            )
-            .into_any_element(),
+        out.insert(
+            1,
+            div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .max_w(px(760.))
+                .child(self.tr("tuneIntro"))
+                .into_any_element(),
         );
+        out.push(ui::label(cx, self.tr("pickTemplate")).into_any_element());
+        out.push(cards);
+        out.push(if applied.is_some() {
+            ui::muted(cx, self.tr("templateLocked")).into_any_element()
+        } else {
+            show_plan.into_any_element()
+        });
         out.extend(self.status_for(cx, id, &["plan", "measure", "apply", "compare"]));
         if let Some(plan) = &plan {
             let body: Vec<AnyElement> = if items.is_empty() {
