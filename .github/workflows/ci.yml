@@ -46,24 +46,6 @@ jobs:
       - run: cargo clippy --locked -- -D warnings
         working-directory: crates/client-gui
 
-  macos-app:
-    # Builds Tunewright.app on an Apple Silicon runner, so that it can be downloaded
-    # from the run page (Actions -> the run -> Artifacts). Publishes nothing else.
-    if: github.event_name != 'pull_request'
-    runs-on: macos-14
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@beta
-      - run: packaging/macos/build-app.sh
-      - name: Zip the app (keeps its signature and permissions)
-        run: ditto -c -k --keepParent dist/Tunewright.app Tunewright-macos.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Tunewright-macos
-          path: Tunewright-macos.zip
-          retention-days: 30
-
   static-release:
     needs: test
     runs-on: ubuntu-24.04

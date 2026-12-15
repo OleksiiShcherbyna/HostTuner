@@ -1,0 +1,31 @@
+name: macOS app
+# Builds Tunewright.app on an Apple Silicon runner and keeps it as a downloadable artifact
+# (Actions -> the run -> Artifacts). Publishes nothing else.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label
+        default: macos-15
+  push:
+    paths:
+      - crates/client/**
+      - crates/client-gui/**
+      - packaging/macos/**
+      - .github/workflows/macos.yml
+
+jobs:
+  macos-app:
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@beta
+      - run: packaging/macos/build-app.sh
+      - name: Zip the app (keeps its signature and permissions)
+        run: ditto -c -k --keepParent dist/Tunewright.app Tunewright-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tunewright-macos
+          path: Tunewright-macos.zip
+          retention-days: 30
