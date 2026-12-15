@@ -373,6 +373,7 @@ pub enum Command {
     Server(u64),
     Tab(usize),
     Check,
+    CheckAll,
     AddServer,
     Language(&'static str),
 }
@@ -404,6 +405,10 @@ impl Palette {
             entries.push((t(twc.m.lang, &format!("t_{key}")), Command::Tab(i)));
         }
         entries.push((t(twc.m.lang, "check"), Command::Check));
+        entries.push((
+            format!("{} ({})", t(twc.m.lang, "check"), t(twc.m.lang, "all")),
+            Command::CheckAll,
+        ));
         entries.push((t(twc.m.lang, "add").replace("+ ", ""), Command::AddServer));
         entries.push(("Русский".into(), Command::Language("ru")));
         entries.push(("English".into(), Command::Language("en")));

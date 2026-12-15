@@ -199,6 +199,17 @@ impl Twc {
                     self.act(id, "overview", json!({}), window, cx);
                 }
             }
+            Command::CheckAll => {
+                let ids: Vec<u64> = self
+                    .m
+                    .servers()
+                    .iter()
+                    .filter_map(|s| s["id"].as_u64())
+                    .collect();
+                for id in ids {
+                    self.act(id, "overview", json!({}), window, cx);
+                }
+            }
             Command::AddServer => ServerForm::open(self, None, window, cx),
             Command::Language(code) => self.m.lang = Lang::from_code(code),
         }
@@ -521,6 +532,18 @@ impl Twc {
             .text_color(cx.theme().muted_foreground)
             .child(left)
             .child(format!("{} {servers}", self.tr("servers")))
+            .when_some(
+                self.selected.and_then(|id| self.m.server(id)).map(|s| {
+                    let at = s["checked"].as_u64().unwrap_or(0);
+                    let name = s["name"].as_str().unwrap_or_default();
+                    if at == 0 {
+                        name.to_owned()
+                    } else {
+                        format!("{name} · {}", tabs::stamp(at))
+                    }
+                }),
+                |d, text| d.child(text),
+            )
             .child(div().flex_1())
             .child(format!("Tunewright {}", env!("CARGO_PKG_VERSION")))
             .into_any_element()
@@ -1183,6 +1206,24 @@ impl Render for Twc {
             .size_full()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.palette(window, cx)))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let k = &event.keystroke;
+                if !(k.modifiers.platform || k.modifiers.control) {
+                    return;
+                }
+                // ⌘1 … ⌘9, ⌘0: the tabs; ⌘R: check the server.
+                match k.key.as_str() {
+                    "r" => this.command(Command::Check, window, cx),
+                    key => {
+                        if let Some(n) = key.chars().next().and_then(|c| c.to_digit(10)) {
+                            let i = (n as usize + 9) % 10;
+                            if i < TABS.len() {
+                                this.command(Command::Tab(i), window, cx);
+                            }
+                        }
+                    }
+                }
+            }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(header)

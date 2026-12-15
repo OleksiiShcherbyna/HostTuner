@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- Mac window: ⌘1…⌘0 switch tabs, ⌘R checks the server, "Check all" in the palette, the status bar shows the selected server and when it was checked.
+
 ## 0.1.5
 
 - Mac window: the Updates tab says that the list comes from the last check; docs describe the tree, the palette and the shared connection.
