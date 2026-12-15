@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (not published yet)
+## 0.1.0
 
 First release candidate.
 
