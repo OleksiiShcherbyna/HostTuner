@@ -42,7 +42,7 @@ Usage: twc [--bin-dir DIR]\n\n\
   --bin-dir DIR   directory with the Linux binaries tw-*-{x86_64,aarch64}-linux-musl\n";
 
 /// The tabs of one server, in order.
-pub const TABS: [&str; 11] = [
+pub const TABS: [&str; 12] = [
     "overview",
     "diagnose",
     "updates",
@@ -52,6 +52,7 @@ pub const TABS: [&str; 11] = [
     "services",
     "containers",
     "monitor",
+    "logs",
     "history",
     "report",
 ];
@@ -94,6 +95,10 @@ pub struct Twc {
     pub monitor_window: usize,
     /// The container whose log is open, per server.
     pub logs_for: HashMap<u64, String>,
+    /// The inputs of the journal tab: the service and the words to find, per server.
+    pub log_inputs: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
+    /// The summary of all servers is shown while this server is the selected one.
+    pub fleet: Option<Option<u64>>,
     /// Signed in: the window shows the program; before, it shows the welcome screen.
     signed_in: bool,
     welcome: Option<Entity<welcome::Welcome>>,
@@ -198,7 +203,7 @@ fn main() {
     }
     let app = Arc::new(Client::new(state::config_dir(), bin_dir));
     gpui_platform::application()
-        .with_assets(gpui_kit_assets::Assets)
+        .with_assets(gpui_kit_assets::AllAssets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             // Light or dark, as the Mac is set.
@@ -244,7 +249,10 @@ impl Twc {
                 self.selected = Some(id);
                 self.checked.clear();
             }
-            Command::Tab(i) => self.tab = i,
+            Command::Tab(i) => {
+                self.tab = i;
+                self.fleet = None;
+            }
             Command::Check => {
                 if let Some(id) = self.selected {
                     self.act(id, "overview", json!({}), window, cx);
@@ -262,6 +270,10 @@ impl Twc {
                 }
             }
             Command::AddServer => ServerForm::open(self, None, window, cx),
+            Command::Fleet => {
+                self.checked.clear();
+                self.fleet = Some(self.selected);
+            }
             Command::Language(code) => self.m.lang = Lang::from_code(code),
         }
         cx.notify();
@@ -303,6 +315,8 @@ impl Twc {
             monitor_paused: false,
             monitor_window: 100,
             logs_for: HashMap::new(),
+            log_inputs: HashMap::new(),
+            fleet: None,
         };
         window.focus(&this.focus, cx);
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
@@ -757,6 +771,15 @@ impl Twc {
             .child(div().flex_1())
             .when_some(self.update_button(cx), |d, b| d.child(b))
             .child(
+                Button::new("fleet")
+                    .ghost()
+                    .small()
+                    .label(format!("▦ {}", self.tr("fleet")))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.command(Command::Fleet, window, cx)),
+                    ),
+            )
+            .child(
                 Button::new("palette")
                     .ghost()
                     .small()
@@ -839,6 +862,7 @@ impl Twc {
             .hover(|d| d.bg(cx.theme().list_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = Some(id);
+                this.fleet = None;
                 this.checked.clear();
                 cx.notify();
             }))
@@ -1224,6 +1248,9 @@ impl Twc {
         if self.checked.len() > 1 {
             return body.children(self.bulk_view(window, cx)).into_any_element();
         }
+        if self.fleet == Some(self.selected) && self.checked.len() <= 1 {
+            return body.children(self.fleet_view(cx)).into_any_element();
+        }
         if self.checked.len() == 1 {
             self.selected = self.checked.iter().next().copied();
         }
@@ -1283,6 +1310,7 @@ impl Twc {
         let lang = self.m.lang;
         body = body.child(
             TabBar::new("tabs")
+                .menu(true)
                 .selected_index(self.tab)
                 .on_click(cx.listener(|this, ix: &usize, _, cx| {
                     this.tab = *ix;
@@ -1301,6 +1329,7 @@ impl Twc {
             "history" => Some("history"),
             "services" => Some("services"),
             "programs" => Some("programs"),
+            "logs" => Some("logs"),
             _ => None,
         };
         if let Some(action) = auto
@@ -1310,7 +1339,12 @@ impl Twc {
             && self.m.failed(id, action).is_none()
             && self.auto.insert((id, action))
         {
-            self.act(id, action, json!({}), window, cx);
+            let params = if action == "logs" {
+                json!({"priority": "err", "since": "1d", "lines": 300})
+            } else {
+                json!({})
+            };
+            self.act(id, action, params, window, cx);
         }
         body.children(self.tab_content(&server, window, cx))
             .into_any_element()

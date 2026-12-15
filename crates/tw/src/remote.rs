@@ -176,6 +176,14 @@ fn change_container(verb: &str, word: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn logs_command(priority: &str, since: &str, lines: u32, unit: Option<&str>) -> Result<()> {
+    let list = tw_engine::journal::read(priority, since, lines, unit)?;
+    print_json(&json!({
+        "priority": priority, "since": since, "unit": unit.unwrap_or_default(), "lines": list,
+    }));
+    Ok(())
+}
+
 pub fn metrics_command() {
     print_json(&serde_json::to_value(tw_engine::metrics::read()).unwrap_or(Value::Null));
 }
@@ -233,6 +241,7 @@ pub fn overview() -> Result<()> {
     let score = audit::score(&items);
     partial(&json!({ "audit": items, "score": score }));
     step("services");
+    let certs = tw_engine::certs::scan(root);
     let history = ops::history(root);
     // `null` when needrestart is not installed.
     let services = ops::services_to_restart().ok();
@@ -245,6 +254,7 @@ pub fn overview() -> Result<()> {
         "reboot_required": reboot,
         "history": history,
         "services": services,
+        "certs": certs,
     }));
     Ok(())
 }

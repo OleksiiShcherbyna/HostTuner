@@ -262,6 +262,40 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             list(&["metrics", "--json"])
         }
         "docker" => list(&["docker", "list", "--json"]),
+        "logs" => {
+            let priority = choice(params, "priority", &["err", "warning", "info"])?;
+            let since = choice(params, "since", &["15m", "1h", "1d", "7d"])?;
+            let lines = params["lines"]
+                .as_u64()
+                .unwrap_or(300)
+                .clamp(20, 1000)
+                .to_string();
+            let mut args = list(&[
+                "logs",
+                "--json",
+                "--priority",
+                priority,
+                "--since",
+                since,
+                "--lines",
+                &lines,
+            ]);
+            let unit = text(params, "unit").trim();
+            if !unit.is_empty() {
+                // The same rule as on the server: a service name, never an option.
+                let ok = unit.len() <= 200
+                    && !unit.starts_with('-')
+                    && unit
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "@._:-\\".contains(c));
+                if !ok {
+                    return Err("Unexpected service name".into());
+                }
+                args.push("--unit".into());
+                args.push(unit.to_owned());
+            }
+            args
+        }
         "docker-logs" => {
             output = Output::Text;
             let name = container(params)?;
@@ -529,6 +563,22 @@ mod tests {
         assert!(build("metrics", &json!({}), &[]).is_ok());
         let logs = build("docker-logs", &json!({"name":"web","tail":99999}), &[]).unwrap();
         assert_eq!(logs.args.last().map(String::as_str), Some("2000"));
+    }
+
+    #[test]
+    fn the_journal_is_read_with_checked_words_only() {
+        let ok = json!({"priority":"err","since":"1h","lines":50,"unit":"nginx.service"});
+        let step = build("logs", &ok, &[]).unwrap();
+        assert_eq!(step.args[..2], ["logs", "--json"]);
+        assert_eq!(step.args.last().map(String::as_str), Some("nginx.service"));
+        for bad in [
+            json!({"priority":"debug","since":"1h"}),
+            json!({"priority":"err","since":"forever"}),
+            json!({"priority":"err","since":"1h","unit":"--all"}),
+            json!({"priority":"err","since":"1h","unit":"a b"}),
+        ] {
+            assert!(build("logs", &bad, &[]).is_err(), "{bad}");
+        }
     }
 
     #[test]

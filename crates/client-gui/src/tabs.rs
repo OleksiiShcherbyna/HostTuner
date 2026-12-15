@@ -1,4 +1,5 @@
 //! What each tab of a server shows and does. A port of the first (web) interface, tab by tab.
+use crate::dialogs::Command;
 use crate::{
     Cont, TABS, Twc,
     dialogs::{Block, Done},
@@ -150,7 +151,8 @@ impl Twc {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let id = server["id"].as_u64().unwrap_or_default();
-        match TABS[self.tab] {
+        let tab = TABS[self.tab];
+        let mut body = match tab {
             "overview" => self.overview_tab(id, server, cx),
             "diagnose" => self.diagnose_tab(id, window, cx),
             "updates" => self.updates_tab(id, cx),
@@ -159,10 +161,49 @@ impl Twc {
             "tune" => self.tune_tab(id, cx),
             "services" => self.services_tab(id, cx),
             "containers" => self.containers_tab(id, window, cx),
-            "history" => self.history_tab(id, cx),
             "monitor" => self.monitor_tab(id, cx),
+            "logs" => self.logs_tab(id, window, cx),
+            "history" => self.history_tab(id, cx),
             _ => self.report_tab(id, server, cx),
-        }
+        };
+        body.insert(0, self.page_header(tab, cx));
+        body
+    }
+
+    /// The same head on every tab: an icon on its colour, the name, and one line of what it is for.
+    fn page_header(&self, tab: &str, cx: &mut Context<Self>) -> AnyElement {
+        let (icon, color) = match tab {
+            "overview" => ("layout-dashboard", 0x60a5fa),
+            "diagnose" => ("stethoscope", 0x34d399),
+            "updates" => ("download", 0xfbbf24),
+            "programs" => ("package", 0xa78bfa),
+            "security" => ("shield-check", 0xf87171),
+            "tune" => ("sliders-horizontal", 0x22d3ee),
+            "services" => ("server", 0xfb923c),
+            "containers" => ("container", 0x38bdf8),
+            "monitor" => ("chart-no-axes-combined", 0x4ade80),
+            "logs" => ("scroll-text", 0xf472b6),
+            "history" => ("clock", 0x94a3b8),
+            _ => ("file-text", 0xc4b5fd),
+        };
+        h_flex()
+            .w_full()
+            .gap_3()
+            .items_center()
+            .pb_1()
+            .child(ui::icon_tile(icon, gpui::rgb(color).into(), 40.))
+            .child(
+                v_flex()
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(self.tr(&format!("t_{tab}"))),
+                    )
+                    .child(ui::muted(cx, self.tr(&format!("td_{tab}")))),
+            )
+            .into_any_element()
     }
 
     // ------------------------------------------------------------ helpers
@@ -429,6 +470,8 @@ impl Twc {
                     )))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(self.tr(&format!("pt_{p}_{i}"))),
@@ -444,6 +487,8 @@ impl Twc {
                 .id(SharedString::from(format!("tpl-{id}-{p}")))
                 .w_full()
                 .h_full()
+                .min_w_0()
+                .overflow_hidden()
                 .gap_3()
                 .p_4()
                 .rounded_xl()
@@ -467,6 +512,7 @@ impl Twc {
                 )
                 .child(
                     div()
+                        .min_w_0()
                         .text_sm()
                         .text_color(cx.theme().foreground)
                         .child(self.tr(&format!("pd_{p}"))),
@@ -484,6 +530,7 @@ impl Twc {
             div()
                 .relative()
                 .w(px(290.))
+                .min_w_0()
                 .flex_1()
                 .child(body)
                 .with_animation(
@@ -657,6 +704,7 @@ impl Twc {
                     .gap_2()
                     .child(
                         div()
+                            .min_w_0()
                             .text_xl()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
@@ -720,6 +768,7 @@ impl Twc {
                         .child(ui::icon_tile(icon, color, 34.))
                         .child(
                             div()
+                                .min_w_0()
                                 .text_sm()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(label),
@@ -798,6 +847,89 @@ impl Twc {
                 cx,
             ));
         out.push(doors.into_any_element());
+        let mut seen = std::collections::BTreeSet::new();
+        let mut ports: Vec<(u64, String, bool)> = Vec::new();
+        for l in list(&o["scan"]["listener_queues"]) {
+            let port = l["port"].as_u64().unwrap_or(0);
+            let who = l["process"].as_str().unwrap_or_default().to_owned();
+            let address = s(&l, "address");
+            let local = address.starts_with("127.") || address == "::1";
+            if seen.insert((port, who.clone(), local)) {
+                ports.push((port, who, local));
+            }
+        }
+        ports.sort();
+        if !ports.is_empty() {
+            let mut rows: Vec<AnyElement> = ports
+                .iter()
+                .map(|(port, who, local)| {
+                    let color = if *local { good } else { warn };
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .flex_none()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(port.to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(if who.is_empty() {
+                                    self.tr("portsUnknown")
+                                } else {
+                                    who.clone()
+                                }),
+                        )
+                        .child(ui::chip(
+                            color,
+                            self.tr(if *local { "portsLocal" } else { "portsAll" }),
+                        ))
+                        .into_any_element()
+                })
+                .collect();
+            rows.push(ui::muted(cx, self.tr("portsNote")).into_any_element());
+            out.push(ui::card(cx, Some(self.tr("portsTitle")), rows).into_any_element());
+        }
+        let certs = list(&o["certs"]);
+        if !certs.is_empty() {
+            let rows: Vec<AnyElement> = certs
+                .iter()
+                .map(|c| {
+                    let days = c["days_left"].as_i64().unwrap_or(0);
+                    let color = if days <= 7 {
+                        bad
+                    } else if days <= 21 {
+                        warn
+                    } else {
+                        good
+                    };
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(ui::icon("lock", 14., color))
+                        .child(div().flex_1().text_sm().child(s(c, "name")))
+                        .child(ui::chip(
+                            color,
+                            if days < 0 {
+                                self.tr("expiredCert")
+                            } else {
+                                format!("{days} {}", self.tr("days"))
+                            },
+                        ))
+                        .into_any_element()
+                })
+                .collect();
+            out.push(ui::card(cx, Some(self.tr("certsTitle")), rows).into_any_element());
+        }
 
         let rank = |a: &Value| match a["severity"].as_str() {
             Some("problem") => 0,
@@ -1616,9 +1748,17 @@ impl Twc {
                                     .text_color(cx.theme().foreground)
                                     .child(new),
                             )
-                            .when(security, |d| {
-                                d.child(ui::badge("serious", this.tr("security")))
-                            })
+                            .child(
+                                // A slot of its own, so the badges stand in one column.
+                                div()
+                                    .w(px(86.))
+                                    .flex_none()
+                                    .flex()
+                                    .justify_end()
+                                    .when(security, |d| {
+                                        d.child(ui::badge("serious", this.tr("security")))
+                                    }),
+                            )
                     })
                     .collect()
             }),
@@ -2782,6 +2922,7 @@ impl Twc {
                         ui::row()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
                                     .child(name),
@@ -2958,6 +3099,7 @@ impl Twc {
                     )
                     .child(
                         div()
+                            .min_w_0()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_sm()
                             .text_color(cx.theme().foreground)
@@ -3656,6 +3798,7 @@ impl Twc {
                             .flex_1()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .text_sm()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(title),
@@ -4092,6 +4235,7 @@ impl Twc {
                             .min_w_0()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
                                     .child(name.clone()),
@@ -4137,6 +4281,330 @@ impl Twc {
                 self.action_button(cx, id, "containers", &self.tr("advice"), json!({}), false)
                     .into_any_element(),
             ),
+        }
+        out
+    }
+}
+
+impl Twc {
+    fn log_inputs(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<InputState>, Entity<InputState>) {
+        if let Some(pair) = self.log_inputs.get(&id) {
+            return pair.clone();
+        }
+        let hint_unit = self.tr("logUnit");
+        let hint_find = self.tr("logFind");
+        let unit = cx.new(|cx| InputState::new(window, cx).placeholder(hint_unit));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(hint_find));
+        // Typing in the search box filters what is already on the screen.
+        cx.subscribe_in(
+            &find,
+            window,
+            |_, _, event: &gpui_component::input::InputEvent, _, cx| {
+                if matches!(event, gpui_component::input::InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        self.log_inputs.insert(id, (unit.clone(), find.clone()));
+        (unit, find)
+    }
+
+    fn logs_tab(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (unit, find) = self.log_inputs(id, window, cx);
+        let result = self.m.result(id, "logs").cloned();
+        let level = result
+            .as_ref()
+            .map_or("err".to_owned(), |r| s(r, "priority"));
+        let period = result.as_ref().map_or("1d".to_owned(), |r| s(r, "since"));
+        let busy = self.m.is_busy(id, "logs");
+        let run = {
+            let unit = unit.clone();
+            move |this: &mut Twc,
+                  level: &str,
+                  period: &str,
+                  window: &mut Window,
+                  cx: &mut Context<Twc>| {
+                let unit = unit.read(cx).value().trim().to_owned();
+                this.act(
+                    id,
+                    "logs",
+                    json!({"priority": level, "since": period, "lines": 500, "unit": unit}),
+                    window,
+                    cx,
+                );
+            }
+        };
+        let chips = |items: [(&'static str, &'static str); 3],
+                     current: &str,
+                     is_level: bool,
+                     this: &Self,
+                     cx: &mut Context<Self>| {
+            let run = run.clone();
+            let (level, period) = (level.clone(), period.clone());
+            ui::row().gap_1().children(items.map(|(value, key)| {
+                let run = run.clone();
+                let (level, period) = (level.clone(), period.clone());
+                ui::button(SharedString::from(format!("log-{is_level}-{value}")))
+                    .xsmall()
+                    .label(this.tr(key))
+                    .when(current == value, |b| b.primary())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if is_level {
+                            run(this, value, &period, window, cx)
+                        } else {
+                            run(this, &level, value, window, cx)
+                        }
+                    }))
+            }))
+        };
+        let periods = [("1h", "p1h"), ("1d", "p1d"), ("7d", "p7d")];
+        let levels = [("err", "lvErr"), ("warning", "lvWarn"), ("info", "lvAll")];
+        let level_chips = chips(levels, &level, true, self, cx);
+        let period_chips = chips(periods, &period, false, self, cx);
+        let controls = ui::card(
+            cx,
+            None,
+            vec![
+                ui::row()
+                    .child(level_chips)
+                    .child(div().w(px(12.)))
+                    .child(period_chips)
+                    .into_any_element(),
+                ui::row()
+                    .items_end()
+                    .child(div().flex_1().min_w(px(220.)).child(Input::new(&unit)))
+                    .child(
+                        ui::button(SharedString::from(format!("log-show-{id}")))
+                            .primary()
+                            .loading(busy)
+                            .disabled(busy)
+                            .label(self.tr("showLogs"))
+                            .on_click({
+                                let (level, period) = (level.clone(), period.clone());
+                                let run = run.clone();
+                                cx.listener(move |this, _, window, cx| {
+                                    run(this, &level, &period, window, cx)
+                                })
+                            }),
+                    )
+                    .into_any_element(),
+                div().child(Input::new(&find)).into_any_element(),
+            ],
+        );
+        let mut out = vec![controls.into_any_element()];
+        out.extend(self.status_for(cx, id, &["logs"]));
+        let Some(result) = result else {
+            return out;
+        };
+        let needle = find.read(cx).value().trim().to_lowercase();
+        let lines: Vec<String> = strings(&result["lines"])
+            .into_iter()
+            .filter(|l| needle.is_empty() || l.to_lowercase().contains(&needle))
+            .collect();
+        let body: Vec<AnyElement> = if lines.is_empty() {
+            vec![ui::callout(cx, cx.theme().success, self.tr("logEmpty")).into_any_element()]
+        } else {
+            vec![
+                ui::muted(cx, self.trf("logShown", &[("n", lines.len().to_string())]))
+                    .into_any_element(),
+                ui::pre(
+                    cx,
+                    lines
+                        .iter()
+                        .take(500)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+                .into_any_element(),
+            ]
+        };
+        out.push(ui::card(cx, None, body).into_any_element());
+        out.push(ui::muted(cx, self.tr("logNewest")).into_any_element());
+        out
+    }
+
+    /// Every server in one table: what its last check found.
+    pub fn fleet_view(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let servers: Vec<Value> = self.m.servers().to_vec();
+        let (bad, warn, good) = (cx.theme().danger, cx.theme().warning, cx.theme().success);
+        let mut out = vec![
+            h_flex()
+                .w_full()
+                .gap_3()
+                .items_center()
+                .child(ui::icon_tile(
+                    "layout-dashboard",
+                    gpui::rgb(0x60a5fa).into(),
+                    40.,
+                ))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .child(
+                            div()
+                                .text_size(px(20.))
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(self.tr("fleetTitle")),
+                        )
+                        .child(ui::muted(cx, self.tr("fleetNote"))),
+                )
+                .child(
+                    ui::button("fleet-check-all")
+                        .primary()
+                        .label(self.tr("checkAllBtn"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.command(Command::CheckAll, window, cx)
+                        })),
+                )
+                .into_any_element(),
+        ];
+        for server in servers {
+            let id = server["id"].as_u64().unwrap_or_default();
+            let o = self.m.overview.get(&id).map(|o| o.1.clone());
+            let busy = self.m.is_busy(id, "overview");
+            let (score, problems, warnings, updates, security, reboot, services) = match &o {
+                Some(o) => {
+                    let audit = list(&o["audit"]);
+                    let n = |level: &str| audit.iter().filter(|a| a["severity"] == level).count();
+                    (
+                        o["score"].as_i64(),
+                        Some(n("problem")),
+                        Some(n("warn")),
+                        o["updates"].as_array().map(Vec::len),
+                        o["security_count"].as_u64(),
+                        o["reboot_required"].as_bool(),
+                        o["services"].as_array().map(Vec::len),
+                    )
+                }
+                None => (None, None, None, None, None, None, None),
+            };
+            let score_color = score.map_or(cx.theme().muted_foreground, |n| {
+                if n >= 85 {
+                    good
+                } else if n >= 60 {
+                    warn
+                } else {
+                    bad
+                }
+            });
+            let state = s(&server, "state");
+            let dot = match state.as_str() {
+                "ok" | "ready" | "connected" => good,
+                "error" | "hostkey" => bad,
+                _ => cx.theme().muted_foreground,
+            };
+            let chip = |color: gpui::Hsla, text: String| ui::chip(color, text).into_any_element();
+            let mut chips: Vec<AnyElement> = Vec::new();
+            if let Some(p) = problems.filter(|p| *p > 0) {
+                chips.push(chip(
+                    bad,
+                    format!("{p} {}", self.tr("problems").to_lowercase()),
+                ));
+            }
+            if let Some(w) = warnings.filter(|w| *w > 0) {
+                chips.push(chip(
+                    warn,
+                    format!("{w} {}", self.tr("warnings").to_lowercase()),
+                ));
+            }
+            if let Some(u) = updates.filter(|u| *u > 0) {
+                chips.push(chip(
+                    warn,
+                    format!(
+                        "{} {u} · {}",
+                        self.tr("waitingUpdates"),
+                        security.unwrap_or(0)
+                    ),
+                ));
+            }
+            if reboot == Some(true) {
+                chips.push(chip(warn, self.tr("rebootNeeded")));
+            }
+            if let Some(n) = services.filter(|n| *n > 0) {
+                chips.push(chip(warn, format!("{} {n}", self.tr("restartSvc"))));
+            }
+            if o.is_some() && chips.is_empty() {
+                chips.push(chip(good, self.tr("allGood")));
+            }
+            let checked = server["checked"].as_u64().unwrap_or(0);
+            let row = h_flex()
+                .id(SharedString::from(format!("fleet-{id}")))
+                .w_full()
+                .gap_4()
+                .p_4()
+                .items_center()
+                .rounded_xl()
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().sidebar)
+                .cursor_pointer()
+                .hover(|d| d.border_color(cx.theme().primary))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.selected = Some(id);
+                    this.checked.clear();
+                    this.fleet = None;
+                    this.tab = 0;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w(px(64.))
+                        .flex_none()
+                        .text_size(px(30.))
+                        .font_bold()
+                        .text_color(score_color)
+                        .child(score.map_or("—".to_owned(), |n| n.to_string())),
+                )
+                .child(
+                    v_flex()
+                        .w(px(230.))
+                        .flex_none()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(div().size(px(8.)).rounded_full().bg(dot))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(s(&server, "name")),
+                                ),
+                        )
+                        .child(ui::muted(
+                            cx,
+                            format!("{}@{}", s(&server, "user"), s(&server, "host")),
+                        )),
+                )
+                .child(ui::row().gap_1().flex_1().children(chips))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(if busy {
+                            self.tr("checking")
+                        } else if checked == 0 {
+                            self.tr("neverChecked")
+                        } else {
+                            stamp(checked)
+                        }),
+                );
+            out.push(row.into_any_element());
         }
         out
     }

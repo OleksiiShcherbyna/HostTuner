@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Journal tab (errors, warnings, everything; by period and service; search), certificates (days left) and listening ports with their programs on the Overview, a summary of all servers, and one head (icon, name, purpose) on every tab.
+- Fix: icons that were not in the default set (stethoscope, database, blocks, zap and others) were blank; the window now carries the whole icon set.
+- Fix: update list badges stand in one column; text no longer runs out of the optimization cards.
+- Fix: `build-app.sh` rebuilt the Linux `tw` only when none existed, so a second build put an old `tw` into the app ("unrecognized subcommand docker/metrics"). It is rebuilt every time now.
 
 - The window opens with a registration (once) and a sign-in (every start): a login and a password kept only as a salted Argon2id hash in `account.json` on this computer, then the program fades in. Three wrong answers in a row slow the next tries down.
 - Security score (0-100) in the overview, with the change since the last check; `tw audit` prints it too.

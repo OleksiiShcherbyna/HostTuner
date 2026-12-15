@@ -57,6 +57,19 @@ enum Command {
         #[command(subcommand)]
         action: remote::DockerAction,
     },
+    /// The end of the system journal as JSON.
+    Logs {
+        #[arg(long, required = true)]
+        json: bool,
+        #[arg(long, default_value = "err")]
+        priority: String,
+        #[arg(long, default_value = "1d")]
+        since: String,
+        #[arg(long, default_value_t = 300)]
+        lines: u32,
+        #[arg(long)]
+        unit: Option<String>,
+    },
     /// One reading of the server's counters (CPU, memory, disk, network) as JSON.
     Metrics {
         #[arg(long, required = true)]
@@ -335,6 +348,13 @@ fn main() -> anyhow::Result<()> {
         Command::Services { action } => remote::services_command(action)?,
         Command::Docker { action } => remote::docker_command(action)?,
         Command::Metrics { .. } => remote::metrics_command(),
+        Command::Logs {
+            priority,
+            since,
+            lines,
+            unit,
+            ..
+        } => remote::logs_command(&priority, &since, lines, unit.as_deref())?,
         Command::Scan { json: true } => {
             println!("{}", serde_json::to_string_pretty(&scan_host())?);
         }

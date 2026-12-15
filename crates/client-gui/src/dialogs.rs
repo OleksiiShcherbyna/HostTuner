@@ -384,6 +384,7 @@ pub enum Command {
     Check,
     CheckAll,
     AddServer,
+    Fleet,
     Language(&'static str),
 }
 
@@ -418,6 +419,7 @@ impl Palette {
             format!("{} ({})", t(twc.m.lang, "check"), t(twc.m.lang, "all")),
             Command::CheckAll,
         ));
+        entries.push((t(twc.m.lang, "fleetTitle"), Command::Fleet));
         entries.push((t(twc.m.lang, "add").replace("+ ", ""), Command::AddServer));
         entries.push(("Русский".into(), Command::Language("ru")));
         entries.push(("English".into(), Command::Language("en")));

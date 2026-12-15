@@ -14,11 +14,15 @@ pub fn button(id: impl Into<ElementId>) -> Button {
 }
 
 pub fn text(cx: &App, value: impl Into<SharedString>) -> Div {
-    div().text_color(cx.theme().foreground).child(value.into())
+    div()
+        .min_w_0()
+        .text_color(cx.theme().foreground)
+        .child(value.into())
 }
 
 pub fn muted(cx: &App, value: impl Into<SharedString>) -> Div {
     div()
+        .min_w_0()
         .text_sm()
         .text_color(cx.theme().muted_foreground)
         .child(value.into())

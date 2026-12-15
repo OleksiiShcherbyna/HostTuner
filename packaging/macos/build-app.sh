@@ -19,12 +19,17 @@ chmod go-w "$dist"
 
 for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   arch=${target%%-*}
-  if ! ls "$dist"/tw-*-"$arch"-linux-musl >/dev/null 2>&1; then
-    echo "Building tw for Linux $arch"
-    rustup target add "$target"
-    RUSTFLAGS="${RUSTFLAGS:-} -C linker=rust-lld" cargo build --release --locked -p tw --target "$target"
-    cp "${CARGO_TARGET_DIR:-target}/$target/release/tw" "$dist/tw-$version-$arch-linux-musl"
+  # Ready files of your own (DIST=...) are used as they are. Otherwise tw is built again every
+  # time: the version number does not change between builds, so an old file in dist/ would be
+  # taken for the new one and the servers would get a tw without the latest commands.
+  if [ -n "${DIST:-}" ] && ls "$dist"/tw-*-"$arch"-linux-musl >/dev/null 2>&1; then
+    continue
   fi
+  echo "Building tw for Linux $arch"
+  rustup target add "$target"
+  RUSTFLAGS="${RUSTFLAGS:-} -C linker=rust-lld" cargo build --release --locked -p tw --target "$target"
+  rm -f "$dist"/tw-*-"$arch"-linux-musl
+  cp "${CARGO_TARGET_DIR:-target}/$target/release/tw" "$dist/tw-$version-$arch-linux-musl"
 done
 
 # The window is its own Cargo workspace: GPUI needs a newer Rust than the server tools.
