@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Access tab: who can log in (accounts, sudo, passwords, SSH keys by fingerprint), the effective SSH settings with risky values marked, failed logins by address, fail2ban, recent logins, and the firewall with allow/deny/remove of one port after typing FIREWALL (the SSH port is never closed). `tw access`, `tw firewall`.
+- Disk tab: file systems, what can be cleaned and how much it frees (apt cache, journal, dangling Docker images, build cache; each after typing CLEAN), old kernels, big folders on request (lowest priority, skips Docker), SMART health, timers and cron, backup tools. `tw disk`, `tw clean`.
+- Kernel tab: the read-only checks, the state of a candidate kernel and the templates. Building and booting stay in the console on purpose.
 - Diagnosis: network tools run from the server (ping, dig with a record type, whois, route, port check, the certificate of a site, HTTP timing by stage, iperf3); a missing program can be installed from the same place. `tw nettool`.
 - Containers: "Delete…" shows what belongs to the container (its volumes, its image, bind folders) and removes it with its own volumes and its image on request; whatever another container uses stays. `tw docker plan|remove`.
 - The report can be read in the program (rendered Markdown that scrolls and folds), not only saved. Real scrollbars on the page, the server list and the logs.

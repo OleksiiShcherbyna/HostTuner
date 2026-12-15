@@ -243,6 +243,42 @@ pub fn nettool_command(
     Ok(())
 }
 
+pub fn access_command() {
+    print_json(&serde_json::to_value(tw_engine::access::read()).unwrap_or(Value::Null));
+}
+
+pub fn firewall_command(action: &str, port: u16, proto: &str) -> Result<()> {
+    crate::require_root()?;
+    let args = tw_engine::access::firewall_args(action, port, proto, tw_engine::access::ssh_port())
+        .map_err(anyhow::Error::msg)?;
+    ask(
+        &mut std::io::stdout(),
+        &format!("ufw {}? Type FIREWALL:", args.join(" ")),
+        "FIREWALL",
+    )?;
+    println!("{}", tw_engine::access::firewall_rule(&args)?);
+    Ok(())
+}
+
+pub fn disk_command(folders: bool) {
+    print_json(&serde_json::to_value(tw_engine::diskspace::read(folders)).unwrap_or(Value::Null));
+}
+
+pub fn clean_command(what: &str) -> Result<()> {
+    anyhow::ensure!(
+        tw_engine::diskspace::CLEANUPS.contains(&what),
+        "Unknown cleanup"
+    );
+    crate::require_root()?;
+    ask(
+        &mut std::io::stdout(),
+        &format!("Clean {what}? Type CLEAN:"),
+        "CLEAN",
+    )?;
+    println!("{}", tw_engine::diskspace::clean(what)?);
+    Ok(())
+}
+
 pub fn metrics_command() {
     print_json(&serde_json::to_value(tw_engine::metrics::read()).unwrap_or(Value::Null));
 }

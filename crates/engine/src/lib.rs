@@ -1,4 +1,5 @@
 pub mod about;
+pub mod access;
 pub mod apply;
 pub mod audit;
 pub mod bench;
@@ -7,6 +8,7 @@ pub mod chart_view;
 pub mod conflicts;
 pub mod containers;
 pub mod diagnose;
+pub mod diskspace;
 pub mod docker;
 pub mod fixes;
 pub mod fullreport;

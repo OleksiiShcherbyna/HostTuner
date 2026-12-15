@@ -43,17 +43,20 @@ Usage: twc [--bin-dir DIR]\n\n\
   --bin-dir DIR   directory with the Linux binaries tw-*-{x86_64,aarch64}-linux-musl\n";
 
 /// The tabs of one server, in order.
-pub const TABS: [&str; 12] = [
+pub const TABS: [&str; 15] = [
     "overview",
     "diagnose",
     "updates",
     "programs",
     "security",
+    "access",
     "tune",
     "services",
     "containers",
+    "disk",
     "monitor",
     "logs",
+    "kernel",
     "history",
     "report",
 ];
@@ -109,6 +112,9 @@ pub struct Twc {
     pub tool_inputs: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
     /// A container being removed, per server: its name, with its volumes, with its image.
     pub removing: HashMap<u64, (String, bool, bool)>,
+    /// The firewall form of the access tab: the port box and the protocol.
+    pub access_form: HashMap<u64, (Entity<InputState>, &'static str)>,
+    pub kernel_profile: HashMap<u64, &'static str>,
     /// Signed in: the window shows the program; before, it shows the welcome screen.
     signed_in: bool,
     welcome: Option<Entity<welcome::Welcome>>,
@@ -332,6 +338,8 @@ impl Twc {
             tool_pick: HashMap::new(),
             tool_inputs: HashMap::new(),
             removing: HashMap::new(),
+            access_form: HashMap::new(),
+            kernel_profile: HashMap::new(),
         };
         window.focus(&this.focus, cx);
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
@@ -1345,6 +1353,9 @@ impl Twc {
             "services" => Some("services"),
             "programs" => Some("programs"),
             "logs" => Some("logs"),
+            "access" => Some("access"),
+            "disk" => Some("disk"),
+            "kernel" => Some("kernel-check"),
             _ => None,
         };
         if let Some(action) = auto

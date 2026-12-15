@@ -85,6 +85,31 @@ enum Command {
         #[arg(long)]
         reverse: bool,
     },
+    /// Who can log in and how: accounts, SSH keys, SSH settings, failures, the firewall.
+    Access {
+        #[arg(long, required = true)]
+        json: bool,
+    },
+    /// Change one firewall rule (ufw) after the word FIREWALL; the SSH port is never closed.
+    Firewall {
+        /// allow, deny or delete
+        action: String,
+        port: u16,
+        #[arg(long, default_value = "tcp")]
+        proto: String,
+    },
+    /// Where the disk space went and what can be cleaned.
+    Disk {
+        #[arg(long, required = true)]
+        json: bool,
+        /// Also walk through the big folders (slow on a busy disk).
+        #[arg(long)]
+        folders: bool,
+    },
+    /// One named cleanup (apt-cache, journal, docker-images, docker-cache) after the word CLEAN.
+    Clean {
+        what: String,
+    },
     /// One reading of the server's counters (CPU, memory, disk, network) as JSON.
     Metrics {
         #[arg(long, required = true)]
@@ -363,6 +388,14 @@ fn main() -> anyhow::Result<()> {
         Command::Services { action } => remote::services_command(action)?,
         Command::Docker { action } => remote::docker_command(action)?,
         Command::Metrics { .. } => remote::metrics_command(),
+        Command::Access { .. } => remote::access_command(),
+        Command::Firewall {
+            action,
+            port,
+            proto,
+        } => remote::firewall_command(&action, port, &proto)?,
+        Command::Disk { folders, .. } => remote::disk_command(folders),
+        Command::Clean { what } => remote::clean_command(&what)?,
         Command::Nettool {
             tool,
             target,

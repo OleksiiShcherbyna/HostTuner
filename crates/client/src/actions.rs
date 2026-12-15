@@ -197,6 +197,8 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "restart" | "docker-restart" => vec!["RESTART"],
         "docker-start" => vec!["START"],
         "docker-remove" => vec!["REMOVE"],
+        "clean" => vec!["CLEAN"],
+        "firewall" => vec!["FIREWALL"],
         "docker-stop" => vec!["STOP"],
         "fix-apply" if text(params, "fix") == "ssh-password-off" => vec!["APPLY", "KEY LOGIN OK"],
         "fix-apply" => vec!["APPLY"],
@@ -311,6 +313,48 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
                 args.push("--reverse".into());
             }
             args
+        }
+        "access" => list(&["access", "--json"]),
+        "disk" => {
+            minutes = 4;
+            let mut args = list(&["disk", "--json"]);
+            if params["folders"] == true {
+                args.push("--folders".into());
+            }
+            args
+        }
+        "clean" => {
+            minutes = 5;
+            let what = choice(
+                params,
+                "what",
+                &["apt-cache", "journal", "docker-images", "docker-cache"],
+            )?;
+            vec!["clean".into(), what.into()]
+        }
+        "firewall" => {
+            let action = choice(params, "action", &["allow", "deny", "delete"])?;
+            let port = params["port"]
+                .as_u64()
+                .filter(|p| (1..=65535).contains(p))
+                .ok_or("A port from 1 to 65535")?;
+            let proto = choice(params, "proto", &["tcp", "udp"])?;
+            vec![
+                "firewall".into(),
+                action.into(),
+                port.to_string(),
+                "--proto".into(),
+                proto.into(),
+            ]
+        }
+        "kernel-check" | "kernel-status" => {
+            output = Output::Text;
+            vec!["kernel".into(), action.trim_start_matches("kernel-").into()]
+        }
+        "kernel-template" => {
+            output = Output::Text;
+            let profile = choice(params, "profile", &PROFILES)?;
+            vec!["kernel".into(), "template".into(), profile.into()]
         }
         "docker-plan" => vec![
             "docker".into(),
@@ -523,7 +567,8 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
     // `tw apply` takes its words as arguments; the others ask on standard input.
     let words = match action {
         "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure"
-        | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" => words,
+        | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" | "clean"
+        | "firewall" => words,
         _ => Vec::new(),
     };
     Ok(Step {
@@ -658,6 +703,34 @@ mod tests {
                 &consent(&["REMOVE"])
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn firewall_and_cleanup_take_only_checked_arguments_and_their_word() {
+        let rule = json!({"action":"allow","port":8080,"proto":"tcp"});
+        assert!(build("firewall", &rule, &[]).is_err());
+        let step = build("firewall", &rule, &consent(&["FIREWALL"])).unwrap();
+        assert_eq!(step.args, ["firewall", "allow", "8080", "--proto", "tcp"]);
+        for bad in [
+            json!({"action":"flush","port":80,"proto":"tcp"}),
+            json!({"action":"allow","port":0,"proto":"tcp"}),
+            json!({"action":"allow","port":70000,"proto":"tcp"}),
+            json!({"action":"allow","port":80,"proto":"icmp"}),
+        ] {
+            assert!(
+                build("firewall", &bad, &consent(&["FIREWALL"])).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(build("clean", &json!({"what":"journal"}), &[]).is_err());
+        assert!(build("clean", &json!({"what":"journal"}), &consent(&["CLEAN"])).is_ok());
+        assert!(build("clean", &json!({"what":"/"}), &consent(&["CLEAN"])).is_err());
+        assert!(
+            build("disk", &json!({"folders":true}), &[])
+                .unwrap()
+                .args
+                .contains(&"--folders".to_owned())
         );
     }
 

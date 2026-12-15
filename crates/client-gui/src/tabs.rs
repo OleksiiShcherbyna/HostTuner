@@ -141,6 +141,9 @@ impl Twc {
             "updates" => self.updates_tab(id, cx),
             "programs" => self.programs_tab(id, cx),
             "security" => self.security_tab(id, server, cx),
+            "access" => self.access_tab(id, window, cx),
+            "disk" => self.disk_tab(id, cx),
+            "kernel" => self.kernel_tab(id, cx),
             "tune" => self.tune_tab(id, cx),
             "services" => self.services_tab(id, cx),
             "containers" => self.containers_tab(id, window, cx),
@@ -166,6 +169,9 @@ impl Twc {
             "containers" => ("container", 0x38bdf8),
             "monitor" => ("chart-no-axes-combined", 0x4ade80),
             "logs" => ("scroll-text", 0xf472b6),
+            "access" => ("key-round", 0xfb7185),
+            "disk" => ("hard-drive", 0x2dd4bf),
+            "kernel" => ("cpu", 0xa3e635),
             "history" => ("clock", 0x94a3b8),
             _ => ("file-text", 0xc4b5fd),
         };
@@ -5184,5 +5190,638 @@ impl Twc {
             );
         });
         self.consent(&["REMOVE"], blocks, &[id], true, done, window, cx);
+    }
+}
+
+/// 1536 → "1.5 KB"; for the sizes the disk tab shows.
+fn human(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+impl Twc {
+    /// One consent window, then one action with its typed word.
+    #[allow(clippy::too_many_arguments)]
+    fn confirmed(
+        &mut self,
+        id: u64,
+        action: &'static str,
+        word: &'static str,
+        params: Value,
+        summary: String,
+        then_reload: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let blocks = vec![Block::Pre(summary)];
+        let done: Done = Box::new(move |twc, words, window, cx| {
+            let then: Cont = Box::new(move |twc, jobs, window, cx| {
+                if let Some(job) = jobs.first().filter(|j| j["state"] == "done") {
+                    twc.toast(NotificationType::Success, outcome(job), window, cx);
+                }
+                twc.act(id, then_reload, json!({}), window, cx);
+            });
+            twc.run(action, &[id], params, &words, window, cx, Some(then));
+        });
+        self.consent(&[word], blocks, &[id], true, done, window, cx);
+    }
+
+    fn access_tab(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut out = vec![
+            self.action_button(cx, id, "access", &self.tr("load"), json!({}), true)
+                .into_any_element(),
+        ];
+        out.extend(self.status_for(cx, id, &["access", "firewall"]));
+        let Some(a) = self.m.result(id, "access").cloned() else {
+            return out;
+        };
+        let theme = cx.theme().clone();
+        // Accounts and their keys.
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for u in list(&a["users"]) {
+            let keys = list(&u["keys"]);
+            let mut head = ui::row()
+                .child(
+                    div()
+                        .min_w(px(110.))
+                        .font_semibold()
+                        .text_color(theme.foreground)
+                        .child(s(&u, "name")),
+                )
+                .when(u["sudo"] == true, |r| {
+                    r.child(ui::chip(theme.warning, self.tr("accSudo")))
+                })
+                .child(if u["password"] == true {
+                    ui::chip(theme.warning, self.tr("accPass"))
+                } else {
+                    ui::chip(theme.success, self.tr("accNoPass"))
+                })
+                .child(ui::chip(
+                    theme.primary,
+                    self.trf("accKeys", &[("n", keys.len().to_string())]),
+                ));
+            head = head.child(ui::muted(cx, s(&u, "shell")));
+            let mut col = v_flex().gap_1().py_1().child(head);
+            for k in keys {
+                col = col.child(
+                    div()
+                        .pl_4()
+                        .truncate()
+                        .text_xs()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_color(theme.muted_foreground)
+                        .child(format!(
+                            "{} {} {}{}",
+                            s(&k, "kind"),
+                            s(&k, "fingerprint"),
+                            s(&k, "comment"),
+                            if k["restricted"] == true {
+                                format!("  ({})", self.tr("accRestricted"))
+                            } else {
+                                String::new()
+                            }
+                        )),
+                );
+            }
+            rows.push(col.into_any_element());
+        }
+        out.push(ui::card(cx, Some(self.tr("accUsers")), rows).into_any_element());
+        // SSH settings, the risky values marked.
+        let ssh: Vec<(String, String)> = list(&a["ssh"])
+            .iter()
+            .filter_map(|p| Some((p[0].as_str()?.to_owned(), p[1].as_str()?.to_owned())))
+            .collect();
+        if !ssh.is_empty() {
+            let mut body = vec![ui::pairs(cx, ssh.clone()).into_any_element()];
+            for (k, v) in &ssh {
+                if k == "permitrootlogin" && v == "yes" {
+                    body.push(
+                        ui::callout(cx, theme.danger, self.tr("accSshWarnRoot")).into_any_element(),
+                    );
+                }
+                if k == "passwordauthentication" && v == "yes" {
+                    body.push(
+                        ui::callout(cx, theme.warning, self.tr("accSshWarnPass"))
+                            .into_any_element(),
+                    );
+                }
+            }
+            out.push(ui::card(cx, Some(self.tr("accSsh")), body).into_any_element());
+        }
+        // Failures and fail2ban.
+        let failed = a["failed_total"].as_u64().unwrap_or(0);
+        let mut body = vec![if failed == 0 {
+            ui::callout(cx, theme.success, self.tr("accNoFailed")).into_any_element()
+        } else {
+            ui::callout(
+                cx,
+                theme.warning,
+                self.trf("accFailed", &[("n", failed.to_string())]),
+            )
+            .into_any_element()
+        }];
+        let top = list(&a["failed_top"]);
+        if !top.is_empty() {
+            body.push(
+                ui::row()
+                    .child(ui::muted(cx, self.tr("accTop")))
+                    .children(top.iter().map(|p| {
+                        ui::chip(
+                            theme.warning,
+                            format!("{} · {}", p[0].as_str().unwrap_or_default(), p[1]),
+                        )
+                    }))
+                    .into_any_element(),
+            );
+        }
+        body.push(match a["fail2ban"].as_str() {
+            Some(text) => {
+                ui::muted(cx, format!("{}: {text}", self.tr("accF2b"))).into_any_element()
+            }
+            None => ui::muted(cx, self.tr("accNoF2b")).into_any_element(),
+        });
+        out.push(ui::card(cx, Some(self.tr("accLoginsTitle")), body).into_any_element());
+        let logins = strings(&a["logins"]);
+        if !logins.is_empty() {
+            out.push(
+                ui::card(
+                    cx,
+                    Some(self.tr("accLogins")),
+                    vec![ui::pre(cx, logins.join("\n")).into_any_element()],
+                )
+                .into_any_element(),
+            );
+        }
+        out.push(self.firewall_card(id, &a["firewall"], window, cx));
+        out
+    }
+
+    fn firewall_card(
+        &mut self,
+        id: u64,
+        fw: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let tool = s(fw, "tool");
+        let active = fw["active"] == true;
+        let (port, proto) = match self.access_form.get(&id) {
+            Some((i, p)) => (i.clone(), *p),
+            None => {
+                let hint = self.tr("fwPort");
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+                self.access_form.insert(id, (input.clone(), "tcp"));
+                (input, "tcp")
+            }
+        };
+        let mut body = vec![
+            ui::row()
+                .child(ui::chip(
+                    if active { theme.success } else { theme.warning },
+                    format!(
+                        "{tool} · {}",
+                        self.tr(if tool == "none" {
+                            "fwNone"
+                        } else if active {
+                            "fwOn"
+                        } else {
+                            "fwOff"
+                        })
+                    ),
+                ))
+                .into_any_element(),
+        ];
+        for r in list(&fw["rules"]) {
+            let text = s(&r, "text");
+            // Only a rule written as `port/protocol ALLOW IN` can be taken away from here.
+            let spec = text
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let simple = spec
+                .split_once('/')
+                .is_some_and(|(p, pr)| p.parse::<u16>().is_ok() && ["tcp", "udp"].contains(&pr))
+                && text.contains("ALLOW IN");
+            let n = s(&r, "number");
+            let remove = simple.then(|| {
+                let (p, pr) = spec
+                    .split_once('/')
+                    .map(|(a, b)| (a.to_owned(), b.to_owned()))
+                    .unwrap_or_default();
+                ui::button(SharedString::from(format!("fw-del-{id}-{n}")))
+                    .xsmall()
+                    .ghost()
+                    .danger()
+                    .label(self.tr("fwRuleDel"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let number: u64 = p.parse().unwrap_or(0);
+                        this.firewall_change(id, "delete", number, &pr, window, cx)
+                    }))
+            });
+            body.push(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .font_family(theme.mono_font_family.clone())
+                            .child(text),
+                    )
+                    .children(remove)
+                    .into_any_element(),
+            );
+        }
+        if tool == "ufw" && active {
+            let go = |action: &'static str, label: &str, danger: bool, cx: &mut Context<Self>| {
+                let port = port.clone();
+                let b = ui::button(SharedString::from(format!("fw-{action}-{id}")))
+                    .small()
+                    .label(label.to_owned());
+                let b = if danger { b.danger() } else { b.primary() };
+                b.on_click(cx.listener(move |this, _, window, cx| {
+                    let number: u64 = port.read(cx).value().trim().parse().unwrap_or(0);
+                    let proto = this.access_form.get(&id).map_or("tcp", |f| f.1);
+                    this.firewall_change(id, action, number, proto, window, cx)
+                }))
+            };
+            body.push(
+                ui::row()
+                    .items_center()
+                    .child(div().w(px(110.)).child(Input::new(&port)))
+                    .children(["tcp", "udp"].map(|p| {
+                        ui::button(SharedString::from(format!("fw-proto-{id}-{p}")))
+                            .xsmall()
+                            .label(p)
+                            .when(proto == p, |b| b.primary())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(f) = this.access_form.get_mut(&id) {
+                                    f.1 = p;
+                                }
+                                cx.notify();
+                            }))
+                    }))
+                    .child(go("allow", &self.tr("fwAllow"), false, cx))
+                    .child(go("deny", &self.tr("fwDeny"), true, cx))
+                    .child(go("delete", &self.tr("fwRemove"), true, cx))
+                    .into_any_element(),
+            );
+            body.push(ui::muted(cx, self.tr("fwNote")).into_any_element());
+        } else {
+            body.push(ui::muted(cx, self.tr("fwNoUfw")).into_any_element());
+        }
+        ui::card(cx, Some(self.tr("fwTitle")), body).into_any_element()
+    }
+
+    fn firewall_change(
+        &mut self,
+        id: u64,
+        action: &'static str,
+        port: u64,
+        proto: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let what = format!("{action} {port}/{proto}");
+        let summary = self.trf("fwConfirm", &[("what", what)]);
+        self.confirmed(
+            id,
+            "firewall",
+            "FIREWALL",
+            json!({"action": action, "port": port, "proto": proto}),
+            summary,
+            "access",
+            window,
+            cx,
+        );
+    }
+
+    fn disk_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![
+            ui::row()
+                .child(self.action_button(cx, id, "disk", &self.tr("load"), json!({}), true))
+                .into_any_element(),
+        ];
+        out.extend(self.status_for(cx, id, &["disk", "clean"]));
+        let Some(d) = self.m.result(id, "disk").cloned() else {
+            return out;
+        };
+        let theme = cx.theme().clone();
+        // File systems.
+        let fs: Vec<AnyElement> = list(&d["filesystems"])
+            .iter()
+            .map(|f| {
+                let pct = f["percent"].as_u64().unwrap_or(0);
+                let color = if pct >= 90 {
+                    theme.danger
+                } else if pct >= 75 {
+                    theme.warning
+                } else {
+                    theme.success
+                };
+                v_flex()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_semibold()
+                                    .child(s(f, "mount")),
+                            )
+                            .child(ui::muted(
+                                cx,
+                                format!(
+                                    "{} / {} · {}",
+                                    human(f["used"].as_u64().unwrap_or(0)),
+                                    human(f["size"].as_u64().unwrap_or(0)),
+                                    s(f, "kind")
+                                ),
+                            ))
+                            .child(ui::chip(color, format!("{pct}%"))),
+                    )
+                    .child(ui::meter(cx, pct as f32 / 100.0, color))
+                    .into_any_element()
+            })
+            .collect();
+        out.push(ui::card(cx, Some(self.tr("dkFs")), fs).into_any_element());
+        // Cleanups.
+        let cleanable = list(&d["cleanable"]);
+        let total: u64 = cleanable
+            .iter()
+            .map(|c| c["bytes"].as_u64().unwrap_or(0))
+            .sum();
+        let mut body: Vec<AnyElement> = Vec::new();
+        if cleanable.is_empty() {
+            body.push(ui::callout(cx, theme.success, self.tr("dkNothing")).into_any_element());
+        } else {
+            body.push(
+                ui::chip(theme.success, self.trf("dkFree", &[("size", human(total))]))
+                    .into_any_element(),
+            );
+        }
+        for c in cleanable {
+            let what = s(&c, "id");
+            let label = self.tr(&format!("cl_{what}"));
+            let summary = self.trf("dkCleanConfirm", &[("what", label.clone())]);
+            let w = what.clone();
+            body.push(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().text_sm().child(label))
+                    .child(ui::chip(
+                        theme.primary,
+                        human(c["bytes"].as_u64().unwrap_or(0)),
+                    ))
+                    .child(
+                        ui::button(SharedString::from(format!("clean-{id}-{what}")))
+                            .xsmall()
+                            .label(self.tr("dkCleanBtn"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.confirmed(
+                                    id,
+                                    "clean",
+                                    "CLEAN",
+                                    json!({"what": w}),
+                                    summary.clone(),
+                                    "disk",
+                                    window,
+                                    cx,
+                                )
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let kernels = list(&d["old_kernels"]);
+        if !kernels.is_empty() {
+            body.push(ui::label(cx, self.tr("dkKernels")).into_any_element());
+            for k in kernels {
+                body.push(
+                    ui::muted(
+                        cx,
+                        format!(
+                            "{} · {}",
+                            k[0].as_str().unwrap_or_default(),
+                            human(k[1].as_u64().unwrap_or(0))
+                        ),
+                    )
+                    .into_any_element(),
+                );
+            }
+            body.push(ui::muted(cx, self.tr("dkKernelsNote")).into_any_element());
+        }
+        out.push(ui::card(cx, Some(self.tr("dkClean")), body).into_any_element());
+        // Big folders, on request.
+        let dirs = list(&d["big_dirs"]);
+        let mut body = vec![ui::muted(cx, self.tr("dkFoldersNote")).into_any_element()];
+        let top = dirs
+            .first()
+            .and_then(|x| x["bytes"].as_u64())
+            .unwrap_or(1)
+            .max(1);
+        for dir in &dirs {
+            let bytes = dir["bytes"].as_u64().unwrap_or(0);
+            body.push(
+                v_flex()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .child(s(dir, "path")),
+                            )
+                            .child(ui::muted(cx, human(bytes))),
+                    )
+                    .child(ui::meter(cx, bytes as f32 / top as f32, theme.primary))
+                    .into_any_element(),
+            );
+        }
+        body.push(
+            self.action_button(
+                cx,
+                id,
+                "disk",
+                &self.tr("dkFoldersBtn"),
+                json!({"folders": true}),
+                false,
+            )
+            .into_any_element(),
+        );
+        out.push(ui::card(cx, Some(self.tr("dkFolders")), body).into_any_element());
+        // Disk health.
+        let smart = list(&d["smart"]);
+        let body: Vec<AnyElement> = if smart.is_empty() {
+            vec![ui::muted(cx, self.tr("dkNoSmart")).into_any_element()]
+        } else {
+            smart
+                .iter()
+                .map(|p| {
+                    let verdict = p[1].as_str().unwrap_or_default();
+                    ui::row()
+                        .child(
+                            div()
+                                .min_w(px(80.))
+                                .font_semibold()
+                                .child(p[0].as_str().unwrap_or_default().to_owned()),
+                        )
+                        .child(ui::chip(
+                            if verdict.eq_ignore_ascii_case("passed") || verdict == "OK" {
+                                theme.success
+                            } else {
+                                theme.danger
+                            },
+                            verdict.to_owned(),
+                        ))
+                        .into_any_element()
+                })
+                .collect()
+        };
+        out.push(ui::card(cx, Some(self.tr("dkSmart")), body).into_any_element());
+        // Schedules and backups.
+        let tools = strings(&d["backup_tools"]);
+        let schedules = strings(&d["schedules"]);
+        let key = format!("sched-{id}");
+        let open = self.open.contains(&key);
+        let mut body = vec![if tools.is_empty() {
+            ui::callout(cx, theme.warning, self.tr("dkNoBackup")).into_any_element()
+        } else {
+            ui::callout(
+                cx,
+                theme.success,
+                self.trf("dkBackupTools", &[("list", tools.join(", "))]),
+            )
+            .into_any_element()
+        }];
+        body.push(
+            ui::row()
+                .child(ui::muted(
+                    cx,
+                    self.trf("dkSchedCount", &[("n", schedules.len().to_string())]),
+                ))
+                .child(
+                    ui::button(SharedString::from(format!("sched-toggle-{id}")))
+                        .xsmall()
+                        .ghost()
+                        .label(self.tr(if open { "collapse" } else { "whatChanges" }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.open.remove(&key) {
+                                this.open.insert(key.clone());
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        );
+        if open {
+            body.push(ui::pre(cx, schedules.join("\n")).into_any_element());
+        }
+        out.push(ui::card(cx, Some(self.tr("dkSched")), body).into_any_element());
+        out
+    }
+
+    fn kernel_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let profile = self
+            .kernel_profile
+            .get(&id)
+            .copied()
+            .unwrap_or("low-latency");
+        let mut out = vec![
+            ui::callout(cx, cx.theme().warning, self.tr("krWhy")).into_any_element(),
+            ui::row()
+                .child(self.action_button(
+                    cx,
+                    id,
+                    "kernel-check",
+                    &self.tr("krCheck"),
+                    json!({}),
+                    true,
+                ))
+                .child(self.action_button(
+                    cx,
+                    id,
+                    "kernel-status",
+                    &self.tr("krStatus"),
+                    json!({}),
+                    false,
+                ))
+                .into_any_element(),
+        ];
+        out.extend(self.status_for(
+            cx,
+            id,
+            &["kernel-check", "kernel-status", "kernel-template"],
+        ));
+        for (action, title) in [("kernel-check", "krCheck"), ("kernel-status", "krStatus")] {
+            if let Some(r) = self.m.result(id, action) {
+                out.push(
+                    ui::card(
+                        cx,
+                        Some(self.tr(title)),
+                        vec![ui::pre(cx, s(r, "text")).into_any_element()],
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        let picker = ui::row()
+            .gap_1()
+            .children(tw_client::actions::PROFILES.map(|p| {
+                ui::button(SharedString::from(format!("kr-prof-{id}-{p}")))
+                    .xsmall()
+                    .label(self.tr(&format!("p_{p}")))
+                    .when(profile == p, |b| b.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.kernel_profile.insert(id, p);
+                        cx.notify();
+                    }))
+            }));
+        let mut body = vec![
+            picker.into_any_element(),
+            self.action_button(
+                cx,
+                id,
+                "kernel-template",
+                &self.tr("krTemplate"),
+                json!({"profile": profile}),
+                false,
+            )
+            .into_any_element(),
+        ];
+        if let Some(r) = self.m.result(id, "kernel-template") {
+            body.push(ui::pre(cx, s(r, "text")).into_any_element());
+        }
+        out.push(ui::card(cx, None, body).into_any_element());
+        out.push(ui::muted(cx, self.tr("krCli")).into_any_element());
+        out
     }
 }
