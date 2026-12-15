@@ -70,6 +70,25 @@ pub enum ProgramsAction {
         #[arg(long)]
         json: bool,
     },
+    /// What removing these programs, with the dependencies nothing else needs, would do.
+    /// Changes nothing.
+    PreviewRemove {
+        #[arg(required = true)]
+        names: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove installed programs from the catalogue and their settings after the word REMOVE.
+    Remove {
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// First read the previewed packages as `[["name","old",""],...]` and refuse unless
+        /// that is still what would be removed.
+        #[arg(long)]
+        expect_stdin: bool,
+        #[arg(long)]
+        progress: bool,
+    },
     /// Install programs from the catalogue after the word INSTALL. Nothing is removed.
     Install {
         #[arg(required = true)]
@@ -246,8 +265,9 @@ fn follow(action: &updates::Action, progress: bool) -> Result<()> {
         if let Some(status) = status {
             anyhow::ensure!(
                 status.success(),
-                "apt failed; the full log is {}",
-                running.log.display()
+                "apt failed; the full log is {}\n{}",
+                running.log.display(),
+                updates::tail(&running.log, 14)
             );
             return Ok(());
         }
@@ -399,6 +419,23 @@ fn preview_programs(names: &[String]) -> Result<Preview> {
     })
 }
 
+/// What a removal would take with it. Only installed programs of the catalogue are asked for.
+fn preview_removal(names: &[String]) -> Result<(Vec<String>, Vec<updates::Package>)> {
+    let chosen = choose(&software::catalog()?, names);
+    anyhow::ensure!(
+        !chosen.installed.is_empty(),
+        "None of these programs is installed"
+    );
+    let plan = updates::simulate(&updates::Action::Remove(chosen.installed.clone()))?;
+    let protected = updates::protected_in(&plan);
+    anyhow::ensure!(
+        protected.is_empty(),
+        "Refused: removing this would also remove {}, which the system or your way in needs",
+        protected.join(", ")
+    );
+    Ok((chosen.installed, plan))
+}
+
 fn describe(preview: &Preview) {
     for p in &preview.plan {
         if p.old.is_empty() {
@@ -470,6 +507,37 @@ pub fn programs_command(action: ProgramsAction) -> Result<()> {
             } else {
                 describe(&preview);
             }
+        }
+        ProgramsAction::PreviewRemove { names, json } => {
+            let (asked, plan) = preview_removal(&names)?;
+            if json {
+                print_json(&json!({ "names": asked, "plan": plan }));
+            } else {
+                for p in &plan {
+                    println!("{} {}", p.name, p.old);
+                }
+            }
+        }
+        ProgramsAction::Remove {
+            names,
+            expect_stdin,
+            progress,
+        } => {
+            crate::require_root()?;
+            let expected = expect_stdin.then(read_expected).transpose()?;
+            let (asked, plan) = preview_removal(&names)?;
+            if let Some(expected) = expected {
+                anyhow::ensure!(
+                    same_plan(&plan, expected),
+                    "The plan changed since the preview; nothing was removed. Preview it again."
+                );
+            }
+            for p in &plan {
+                println!("{} {}", p.name, p.old);
+            }
+            ask(&mut std::io::stdout(), "Type REMOVE:", "REMOVE")?;
+            follow(&updates::Action::Remove(asked), progress)?;
+            println!("Removed.");
         }
         ProgramsAction::Install {
             names,

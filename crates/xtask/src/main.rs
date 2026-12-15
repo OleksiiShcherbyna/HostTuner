@@ -1,5 +1,6 @@
 //! `cargo xtask vm <distro> [mode]` - end-to-end tests in disposable QEMU guests.
 //! Modes: smoke (default), release, fix, kernel, run, profiles, node, tui, bench, show.
+mod icon;
 mod pty;
 mod scenarios;
 mod vm;
@@ -20,8 +21,9 @@ fn main() -> Result<()> {
             | "tui" | "bench" | "show" => scenarios::run(distro, mode),
             other => bail!("unknown mode `{other}`"),
         },
+        ["icon"] => icon::draw(),
         _ => bail!(
-            "usage: cargo xtask vm <ubuntu-24.04|debian-13> [smoke|release|fix|kernel|run|profiles|bench|node|tui|show]"
+            "usage: cargo xtask icon | cargo xtask vm <ubuntu-24.04|debian-13> [smoke|release|fix|kernel|run|profiles|bench|node|tui|show]"
         ),
     }
 }

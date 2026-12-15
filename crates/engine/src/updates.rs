@@ -27,6 +27,65 @@ pub enum Action {
     Only(Vec<String>),
     /// New packages (and whatever they depend on).
     Install(Vec<String>),
+    /// Programs and the dependencies nothing else needs, with their settings (`purge`).
+    Remove(Vec<String>),
+}
+
+/// Packages the system or the way in to it depends on. A removal plan that touches one of
+/// them is refused, however it came about.
+pub const PROTECTED: [&str; 17] = [
+    "sudo",
+    "openssh-server",
+    "openssh-client",
+    "systemd",
+    "systemd-sysv",
+    "apt",
+    "dpkg",
+    "libc6",
+    "bash",
+    "coreutils",
+    "netplan.io",
+    "ubuntu-minimal",
+    "ubuntu-server",
+    "ubuntu-standard",
+    "cloud-init",
+    "grub-pc",
+    "grub-efi-amd64",
+];
+
+/// The part of a removal plan that must not be done: protected packages, kernels.
+pub fn protected_in(plan: &[Package]) -> Vec<String> {
+    plan.iter()
+        .map(|p| p.name.clone())
+        .filter(|n| {
+            PROTECTED.contains(&n.as_str())
+                || n.starts_with("linux-image-")
+                || n.starts_with("linux-base")
+        })
+        .collect()
+}
+
+/// `Remv name [version]` and `Purg name [version]` lines of `apt-get -s purge`.
+pub fn parse_removals(text: &str) -> Vec<Package> {
+    let mut seen = std::collections::BTreeSet::new();
+    text.lines()
+        .filter_map(|line| {
+            let rest = line
+                .strip_prefix("Remv ")
+                .or_else(|| line.strip_prefix("Purg "))?;
+            let (name, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+            let old = rest
+                .strip_prefix('[')
+                .and_then(|r| r.split_once(']'))
+                .map_or("", |(old, _)| old);
+            seen.insert(name.to_owned()).then(|| Package {
+                name: name.to_owned(),
+                old: old.to_owned(),
+                new: String::new(),
+                security: false,
+            })
+        })
+        .collect()
 }
 
 /// `Inst name [old] (new origin [arch])` lines of `apt-get -s`.
@@ -77,10 +136,11 @@ pub fn arguments(action: &Action) -> Result<Vec<String>> {
         Action::All => &["upgrade", "--no-remove", "-y"],
         Action::Only(_) => &["install", "--only-upgrade", "--no-remove", "-y"],
         Action::Install(_) => &["install", "--no-remove", "-y"],
+        Action::Remove(_) => &["purge", "--auto-remove", "-y"],
     };
     args.extend(STATUS.iter().map(|s| (*s).to_owned()));
     args.extend(words.iter().map(|s| (*s).to_owned()));
-    if let Action::Only(names) | Action::Install(names) = action {
+    if let Action::Only(names) | Action::Install(names) | Action::Remove(names) = action {
         anyhow::ensure!(!names.is_empty(), "No package is selected");
         for name in names {
             anyhow::ensure!(valid_name(name), "Unexpected package name `{name}`");
@@ -127,7 +187,12 @@ pub fn simulate(action: &Action) -> Result<Vec<Package>> {
         "apt-get could not work out the update: {}",
         String::from_utf8_lossy(&out.stderr).trim()
     );
-    Ok(parse_simulation(&String::from_utf8_lossy(&out.stdout)))
+    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(if matches!(action, Action::Remove(_)) {
+        parse_removals(&text)
+    } else {
+        parse_simulation(&text)
+    })
 }
 
 /// `name/suite[,suite] new arch [upgradable from: old]` lines of `apt list --upgradable`.
@@ -180,7 +245,7 @@ pub fn start(action: &Action) -> Result<Running> {
         .as_secs();
     let log = dir.join(format!("upgrade-{stamp}-{}.log", std::process::id()));
     let mut out = fs::File::create(&log)?;
-    if matches!(action, Action::All | Action::Only(_)) {
+    if matches!(action, Action::All | Action::Only(_) | Action::Remove(_)) {
         // No backup, no upgrade.
         let saved = crate::ops::backup_before_upgrade()
             .context("the backup failed, so nothing was upgraded")?;
@@ -192,6 +257,29 @@ pub fn start(action: &Action) -> Result<Running> {
     }
     let mut program = "apt-get";
     let mut args = arguments(action)?;
+    if let Action::Remove(names) = action {
+        let (snaps, packages): (Vec<String>, Vec<String>) = names
+            .iter()
+            .cloned()
+            .partition(|n| crate::software::is_snap(n));
+        if !snaps.is_empty() {
+            let mut remove = vec!["remove".to_owned(), "--purge".to_owned()];
+            remove.extend(snaps);
+            if packages.is_empty() {
+                (program, args) = ("snap", remove);
+            } else {
+                let status = Command::new("snap")
+                    .args(&remove)
+                    .stdin(Stdio::null())
+                    .stdout(out.try_clone()?)
+                    .stderr(out.try_clone()?)
+                    .status()
+                    .context("could not start snap")?;
+                anyhow::ensure!(status.success(), "snap could not remove; see the log");
+                args = arguments(&Action::Remove(packages))?;
+            }
+        }
+    }
     if let Action::Install(names) = action {
         let (snaps, packages): (Vec<String>, Vec<String>) = names
             .iter()
@@ -289,6 +377,23 @@ pub fn reboot_required() -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn removal_plans_list_every_package_once_and_refuse_the_system() {
+        let text = "Remv nginx [1.24] [ubuntu]\nPurg nginx [1.24]\nRemv nginx-common [1.24]\nRemv sudo [1.9]\n";
+        let plan = parse_removals(text);
+        assert_eq!(
+            plan.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["nginx", "nginx-common", "sudo"]
+        );
+        assert_eq!(protected_in(&plan), ["sudo"]);
+        let kernel = parse_removals("Remv linux-image-6.8.0-1-generic [6.8]\n");
+        assert_eq!(protected_in(&kernel).len(), 1);
+        let args = arguments(&Action::Remove(vec!["nginx".into()])).unwrap();
+        assert!(args.contains(&"purge".to_owned()) && args.contains(&"--auto-remove".to_owned()));
+        assert!(!args.contains(&"--no-remove".to_owned()));
+        assert!(arguments(&Action::Remove(vec!["--force".into()])).is_err());
+    }
+
     use super::*;
 
     #[test]

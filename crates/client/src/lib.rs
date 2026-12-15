@@ -1,6 +1,7 @@
 //! The part of the Tunewright client that does not draw anything: the server list, the job queue,
 //! and everything that goes through the system `ssh`. The window is in `crates/client-gui`.
 pub mod actions;
+pub mod digest;
 pub mod i18n;
 pub mod model;
 pub mod report;

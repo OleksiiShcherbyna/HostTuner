@@ -122,6 +122,24 @@ fn previewed(params: &Value, unknown: bool) -> Result<String, String> {
     Ok(serde_json::json!(lines).to_string())
 }
 
+/// The packages a removal preview listed, as `tw` expects them back: name and version, and
+/// nothing for the new version.
+fn removal_list(params: &Value) -> Result<String, String> {
+    let list = params["plan"]
+        .as_array()
+        .filter(|list| !list.is_empty())
+        .ok_or("Preview the removal first")?;
+    let mut lines = Vec::with_capacity(list.len());
+    for package in list {
+        let (name, old) = (text(package, "name"), text(package, "old"));
+        if !valid_package(name) || !valid_version(old) {
+            return Err("Unexpected package list".into());
+        }
+        lines.push([name, old, ""]);
+    }
+    Ok(serde_json::json!(lines).to_string())
+}
+
 pub fn valid_service(name: &str) -> bool {
     name.len() <= 200
         && name.ends_with(".service")
@@ -164,6 +182,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
     match action {
         "upgrade" => vec!["UPGRADE"],
         "install" => vec!["INSTALL"],
+        "remove" => vec!["REMOVE"],
         "restart" => vec!["RESTART"],
         "fix-apply" if text(params, "fix") == "ssh-password-off" => vec!["APPLY", "KEY LOGIN OK"],
         "fix-apply" => vec!["APPLY"],
@@ -250,6 +269,21 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         "preview-programs" => {
             let mut args = list(&["programs", "preview", "--json"]);
             args.extend(programs(params)?);
+            args
+        }
+        "preview-remove" => {
+            let mut args = list(&["programs", "preview-remove", "--json"]);
+            args.extend(programs(params)?);
+            args
+        }
+        "remove" => {
+            output = Output::Text;
+            progress = true;
+            minutes = 60;
+            let mut args = list(&["programs", "remove", "--expect-stdin", "--progress"]);
+            args.extend(programs(params)?);
+            // Only what was shown may be removed.
+            expect = Some(removal_list(params)?);
             args
         }
         "install" => {
@@ -354,7 +388,9 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
     };
     // `tw apply` takes its words as arguments; the others ask on standard input.
     let words = match action {
-        "upgrade" | "install" | "restart" | "fix-apply" | "fix-confirm" | "measure" => words,
+        "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure" => {
+            words
+        }
         _ => Vec::new(),
     };
     Ok(Step {
@@ -411,6 +447,24 @@ mod tests {
         assert_eq!(step.words, ["APPLY", "KEY LOGIN OK"]);
         let reboot = json!({"profile":"web","pins":["a 1 -> 2"],"reboot":true});
         assert!(build("apply", &reboot, &consent(&["APPLY"])).is_err());
+    }
+
+    #[test]
+    fn programs_are_removed_only_as_previewed_and_after_the_word() {
+        let params = json!({
+            "names": ["nginx"],
+            "plan": [{"name":"nginx","old":"1.24.0-2","new":""},{"name":"nginx-common","old":"1.24.0-2","new":""}],
+        });
+        assert!(build("remove", &params, &[]).is_err());
+        let step = build("remove", &params, &consent(&["REMOVE"])).unwrap();
+        assert_eq!(step.args[..3], ["programs", "remove", "--expect-stdin"]);
+        assert_eq!(step.words, ["REMOVE"]);
+        assert_eq!(
+            step.expect.as_deref(),
+            Some(r#"[["nginx","1.24.0-2",""],["nginx-common","1.24.0-2",""]]"#)
+        );
+        let none = json!({"names": ["nginx"]});
+        assert!(build("remove", &none, &consent(&["REMOVE"])).is_err());
     }
 
     #[test]

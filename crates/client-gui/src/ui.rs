@@ -1,6 +1,17 @@
 //! Small pieces the tabs are made of, in the colours of the current theme.
-use gpui::{AnyElement, App, Div, ParentElement, SharedString, Styled, div, px, relative};
-use gpui_component::{ActiveTheme, StyledExt, h_flex, tag::Tag, v_flex};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, Div, ElementId, InteractiveElement as _, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled, div, px, relative,
+};
+use gpui_component::{ActiveTheme, StyledExt, button::Button, h_flex, tag::Tag, v_flex};
+use tw_client::digest::{Kind, classify};
+
+/// A button that is as wide as its label, wherever it stands. In a column a plain button
+/// would stretch across the whole window.
+pub fn button(id: impl Into<ElementId>) -> Button {
+    Button::new(id).self_start()
+}
 
 pub fn text(cx: &App, value: impl Into<SharedString>) -> Div {
     div().text_color(cx.theme().foreground).child(value.into())
@@ -21,20 +32,31 @@ pub fn heading(cx: &App, value: impl Into<SharedString>) -> Div {
         .child(value.into())
 }
 
+/// A small caps label above a group of things.
+pub fn label(cx: &App, value: impl Into<SharedString>) -> Div {
+    let value: SharedString = value.into();
+    div()
+        .text_xs()
+        .font_semibold()
+        .text_color(cx.theme().muted_foreground)
+        .child(value.to_uppercase())
+}
+
 pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
     let mut body = v_flex()
         .w_full()
         .min_w_0()
         .overflow_x_hidden()
-        .gap_2()
-        .p_3()
-        .rounded_md()
+        .gap_3()
+        .p_4()
+        .rounded_lg()
         .border_1()
         .border_color(cx.theme().border)
         .bg(cx.theme().sidebar);
     if let Some(title) = title {
         body = body.child(
             div()
+                .text_sm()
                 .font_semibold()
                 .text_color(cx.theme().foreground)
                 .child(title),
@@ -54,31 +76,78 @@ pub fn badge(kind: &str, value: impl Into<SharedString>) -> Tag {
     tag.child(value.into())
 }
 
+/// A message with a coloured bar at its left edge.
 pub fn banner(cx: &App, value: impl Into<SharedString>, error: bool) -> Div {
     let color = if error {
         cx.theme().danger
     } else {
         cx.theme().warning
     };
+    callout(cx, color, value)
+}
+
+pub fn callout(cx: &App, color: gpui::Hsla, value: impl Into<SharedString>) -> Div {
     div()
-        .p_3()
+        .w_full()
+        .min_w_0()
+        .px_3()
+        .py_2()
         .rounded_md()
-        .border_1()
+        .border_l_4()
         .border_color(color)
+        .bg(color.opacity(0.10))
         .text_sm()
         .text_color(cx.theme().foreground)
         .child(value.into())
 }
 
-pub fn pre(cx: &App, value: impl Into<SharedString>) -> Div {
-    div()
-        .p_2()
+fn color_of(cx: &App, kind: Option<Kind>) -> gpui::Hsla {
+    match kind {
+        Some(Kind::Error) => cx.theme().danger,
+        Some(Kind::Warn) => cx.theme().warning,
+        Some(Kind::Good) => cx.theme().success,
+        Some(Kind::Note) => cx.theme().primary,
+        None => cx.theme().muted_foreground,
+    }
+}
+
+/// A log or a preview: monospace, one line each, the lines that matter in colour. It scrolls
+/// inside its own box so that a long log does not push the rest of the page away.
+pub fn pre(cx: &App, value: impl Into<SharedString>) -> Stateful<Div> {
+    let value: SharedString = value.into();
+    let mut hash = 0u64;
+    for b in value.bytes().take(256) {
+        hash = hash.wrapping_mul(31).wrapping_add(u64::from(b));
+    }
+    let lines = value.lines().count();
+    v_flex()
+        .id(("log", hash ^ value.len() as u64))
+        .w_full()
+        .min_w_0()
+        .max_h(px(320.))
+        .overflow_y_scroll()
+        .px_3()
+        .py_2()
         .rounded_md()
-        .bg(cx.theme().muted)
+        .bg(cx.theme().background)
+        .border_1()
+        .border_color(cx.theme().border)
         .text_xs()
         .font_family(cx.theme().mono_font_family.clone())
-        .text_color(cx.theme().foreground)
-        .child(value.into())
+        .children(value.lines().take(2000).map(|line| {
+            let kind = classify(line);
+            div()
+                .min_h(px(16.))
+                .text_color(match kind {
+                    Some(_) => color_of(cx, kind),
+                    None => cx.theme().foreground.opacity(0.78),
+                })
+                .when_some(kind.filter(|k| *k != Kind::Note), |d, _| d.font_semibold())
+                .child(line.to_owned())
+        }))
+        .when(lines > 2000, |d| {
+            d.child(muted(cx, format!("… +{}", lines - 2000)))
+        })
 }
 
 /// A bar `fraction` (0 to 1) of the way across.
@@ -97,35 +166,66 @@ pub fn meter(cx: &App, fraction: f32, color: gpui::Hsla) -> Div {
         )
 }
 
+/// A figure with its caption; the figure takes the colour of its meaning.
+pub fn stat(
+    cx: &App,
+    value: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    color: Option<gpui::Hsla>,
+) -> Div {
+    v_flex()
+        .gap_1()
+        .px_4()
+        .py_3()
+        .min_w(px(130.))
+        .flex_1()
+        .rounded_lg()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().sidebar)
+        .child(
+            div()
+                .text_2xl()
+                .font_semibold()
+                .text_color(color.unwrap_or(cx.theme().foreground))
+                .child(value.into()),
+        )
+        .child(muted(cx, label).text_xs())
+}
+
+/// A figure with its caption, in a card of its own. `accent` tints the top edge.
 pub fn tile(
     cx: &App,
     value: impl Into<SharedString>,
     label: impl Into<SharedString>,
     fraction: Option<(f32, gpui::Hsla)>,
 ) -> Div {
+    let accent = fraction.map(|f| f.1);
     let mut t = v_flex()
         .gap_1()
-        .p_3()
-        .min_w(px(150.))
+        .px_4()
+        .py_3()
+        .min_w(px(140.))
         .flex_1()
         .rounded_lg()
         .border_1()
         .border_color(cx.theme().border)
+        .bg(cx.theme().sidebar)
         .child(
             div()
                 .text_2xl()
                 .font_semibold()
-                .text_color(cx.theme().foreground)
+                .text_color(accent.unwrap_or(cx.theme().foreground))
                 .child(value.into()),
         )
-        .child(muted(cx, label));
+        .child(muted(cx, label).text_xs());
     if let Some((f, color)) = fraction {
         t = t.child(meter(cx, f, color));
     }
     t
 }
 
-/// A row of a finding: a mark for its level, the text and a second line.
+/// A row of a finding: a coloured mark for its level, the text and a second line.
 pub fn finding(
     cx: &App,
     level: &str,
@@ -134,23 +234,28 @@ pub fn finding(
     action: Option<AnyElement>,
 ) -> Div {
     let (mark, color) = match level {
-        "problem" | "critical" => ("!", cx.theme().danger),
-        "warn" | "warning" | "serious" => ("▲", cx.theme().warning),
-        "ok" => ("✓", cx.theme().success),
-        _ => ("i", cx.theme().info),
+        "problem" | "critical" => ("●", cx.theme().danger),
+        "warn" | "warning" | "serious" => ("●", cx.theme().warning),
+        "ok" => ("●", cx.theme().success),
+        _ => ("●", cx.theme().info),
     };
     let mut text = v_flex()
         .flex_1()
         .min_w_0()
-        .child(text(cx, title.to_owned()));
-    if let Some(detail) = detail {
-        text = text.child(muted(cx, detail));
+        .gap_0p5()
+        .child(text(cx, title.to_owned()).text_sm());
+    if let Some(detail) = detail.filter(|d| !d.is_empty()) {
+        text = text.child(muted(cx, detail).text_xs());
     }
     let mut row = h_flex()
+        .w_full()
         .gap_3()
         .items_start()
-        .py_1()
-        .child(div().w(px(18.)).text_color(color).font_bold().child(mark))
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .hover(|d| d.bg(cx.theme().list_hover))
+        .child(div().pt(px(3.)).text_xs().text_color(color).child(mark))
         .child(text);
     if let Some(action) = action {
         row = row.child(div().flex_none().child(action));
@@ -162,7 +267,80 @@ pub fn row() -> Div {
     h_flex().gap_2().items_center().flex_wrap()
 }
 
-/// Key and value lines, as in a table without borders.
+/// Numbered steps in a line: the finished ones ticked, the current one lit.
+pub fn stepper(cx: &App, labels: Vec<String>, current: usize) -> Div {
+    let last = labels.len().saturating_sub(1);
+    h_flex()
+        .w_full()
+        .items_center()
+        .children(labels.into_iter().enumerate().map(|(i, label)| {
+            let done = i < current;
+            let now = i == current;
+            let color = if done {
+                cx.theme().success
+            } else if now {
+                cx.theme().primary
+            } else {
+                cx.theme().muted_foreground
+            };
+            h_flex()
+                .gap_2()
+                .items_center()
+                .when(i < last, |d| d.flex_1())
+                .child(
+                    div()
+                        .size(px(20.))
+                        .flex_none()
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .font_semibold()
+                        .border_1()
+                        .border_color(color)
+                        .bg(if now { color } else { color.opacity(0.0) })
+                        .text_color(if now {
+                            cx.theme().primary_foreground
+                        } else {
+                            color
+                        })
+                        .child(if done {
+                            "✓".to_owned()
+                        } else {
+                            (i + 1).to_string()
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .flex_none()
+                        .text_color(if now {
+                            cx.theme().foreground
+                        } else {
+                            cx.theme().muted_foreground
+                        })
+                        .child(label),
+                )
+                .when(i < last, |d| {
+                    d.child(div().flex_1().h(px(1.)).mx_2().bg(cx.theme().border))
+                })
+        }))
+}
+
+/// A small coloured fact: a figure and its name.
+pub fn chip(color: gpui::Hsla, value: impl Into<SharedString>) -> Div {
+    div()
+        .px_2()
+        .py_0p5()
+        .rounded_md()
+        .bg(color.opacity(0.16))
+        .text_xs()
+        .font_semibold()
+        .text_color(color)
+        .child(value.into())
+}
+
 pub fn pairs(cx: &App, rows: Vec<(String, String)>) -> Div {
     v_flex().gap_1().children(rows.into_iter().map(|(k, v)| {
         h_flex()

@@ -62,6 +62,39 @@ fn gib(kib: u64) -> String {
 }
 
 /// `2026-12-15 09:50 UTC` from seconds since 1970.
+/// Interfaces a person knows (not the dozens of veth and bridge ones that containers make),
+/// and how many were left out.
+fn real_interfaces(all: &[String]) -> (Vec<String>, usize) {
+    let virtual_name = |n: &str| {
+        [
+            "veth", "br-", "docker", "virbr", "cali", "flannel", "cni", "lo",
+        ]
+        .iter()
+        .any(|p| n == *p || n.starts_with(p) && *p != "lo")
+    };
+    let real: Vec<String> = all.iter().filter(|n| !virtual_name(n)).cloned().collect();
+    let hidden = all.len() - real.len();
+    (real, hidden)
+}
+
+/// `631/tcp` and `631/udp`-like entries, each once, the small numbers first.
+fn unique_ports(all: &[String]) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out: Vec<(u32, String)> = Vec::new();
+    for p in all {
+        if seen.insert(p.clone()) {
+            let number = p
+                .split('/')
+                .next()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(u32::MAX);
+            out.push((number, p.clone()));
+        }
+    }
+    out.sort();
+    out.into_iter().map(|(_, p)| p).collect()
+}
+
 pub fn stamp(seconds: u64) -> String {
     if seconds == 0 {
         return "—".into();
@@ -139,7 +172,7 @@ impl Twc {
         primary: bool,
     ) -> Button {
         let busy = self.m.is_busy(id, action);
-        let b = Button::new(SharedString::from(format!("{id}-{action}-{label}")))
+        let b = ui::button(SharedString::from(format!("{id}-{action}-{label}")))
             .label(label.to_owned())
             .loading(busy)
             .disabled(busy)
@@ -151,6 +184,78 @@ impl Twc {
         )
     }
 
+    /// The outcome of an apt run: the figures, what to look at, and the full log folded away.
+    pub fn result_card(
+        &self,
+        cx: &mut Context<Self>,
+        key: &str,
+        title: String,
+        text: &str,
+        hint: Option<String>,
+    ) -> AnyElement {
+        use tw_client::digest::{Kind, digest};
+        let d = digest(text);
+        let theme = cx.theme().clone();
+        let mut chips = ui::row();
+        for (n, label, color) in [
+            (d.upgraded, "dg_upgraded", theme.success),
+            (d.installed, "dg_installed", theme.success),
+            (d.removed, "dg_removed", theme.warning),
+            (d.configured, "dg_configured", theme.muted_foreground),
+            (d.errors, "dg_errors", theme.danger),
+            (d.warnings, "dg_warnings", theme.warning),
+        ] {
+            if n > 0 {
+                chips = chips.child(ui::chip(color, format!("{} {n}", self.tr(label))));
+            }
+        }
+        let mut body: Vec<AnyElement> = vec![chips.into_any_element()];
+        let points: Vec<AnyElement> = d
+            .key
+            .iter()
+            .filter(|(kind, _)| *kind != Kind::Good)
+            .map(|(kind, line)| {
+                let color = match kind {
+                    Kind::Error => theme.danger,
+                    Kind::Warn => theme.warning,
+                    _ => theme.primary,
+                };
+                ui::callout(cx, color, line.clone()).into_any_element()
+            })
+            .collect();
+        if !points.is_empty() {
+            body.push(ui::label(cx, self.tr("keyPoints")).into_any_element());
+            body.extend(points);
+        }
+        if let Some(hint) = hint {
+            body.push(ui::muted(cx, hint).into_any_element());
+        }
+        let lines = text.lines().count();
+        let open = self.open.contains(key);
+        let toggle_key = key.to_owned();
+        body.push(
+            ui::button(SharedString::from(format!("log-{key}")))
+                .xsmall()
+                .ghost()
+                .label(if open {
+                    self.tr("hideLog")
+                } else {
+                    self.trf("showLog", &[("n", lines.to_string())])
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.open.remove(&toggle_key) {
+                        this.open.insert(toggle_key.clone());
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        if open {
+            body.push(ui::pre(cx, text.to_owned()).into_any_element());
+        }
+        ui::card(cx, Some(title), body).into_any_element()
+    }
+
     /// The error of the last run of an action, with a way to trust a new host key.
     fn failure(&self, cx: &mut Context<Self>, id: u64, action: &str) -> Option<AnyElement> {
         let job = self.m.failed(id, action)?;
@@ -158,7 +263,16 @@ impl Twc {
         if job["kind"] == "hostkey-changed" {
             text = format!("{}\n{}", self.tr("hostChanged"), text);
         }
-        Some(ui::banner(cx, text, true).into_any_element())
+        // An error may carry the end of a log below its first line: show that as a log.
+        Some(match text.split_once('\n') {
+            Some((head, rest)) if !rest.trim().is_empty() => v_flex()
+                .w_full()
+                .gap_2()
+                .child(ui::banner(cx, head.to_owned(), true))
+                .child(ui::pre(cx, rest.trim().to_owned()))
+                .into_any_element(),
+            _ => ui::banner(cx, text, true).into_any_element(),
+        })
     }
 
     /// What a waiting or running job is doing, for how long, and a way out while it waits.
@@ -195,7 +309,7 @@ impl Twc {
             && let Some(job_id) = job_id
         {
             row = row.child(
-                Button::new(SharedString::from(format!("cancel-{job_id}")))
+                ui::button(SharedString::from(format!("cancel-{job_id}")))
                     .xsmall()
                     .label(self.tr("cancelJob"))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -218,7 +332,7 @@ impl Twc {
         if !tail.is_empty() {
             col = col.child(ui::pre(cx, tail));
         }
-        Some(col.into_any_element())
+        Some(ui::card(cx, None, vec![col.into_any_element()]).into_any_element())
     }
 
     fn status_for(&self, cx: &mut Context<Self>, id: u64, actions: &[&str]) -> Vec<AnyElement> {
@@ -257,7 +371,7 @@ impl Twc {
         ui::row()
             .children(PROFILES.iter().map(|p| {
                 let key = (*p).to_owned();
-                Button::new(SharedString::from(format!("profile-{id}-{p}")))
+                ui::button(SharedString::from(format!("profile-{id}-{p}")))
                     .xsmall()
                     .label(self.tr(&format!("p_{p}")))
                     .disabled(locked)
@@ -330,20 +444,27 @@ impl Twc {
         let unknown = if partial { "…" } else { "?" };
         let audited = !audit.is_empty() || !partial;
         let pick = |v: Option<String>| v.unwrap_or_else(|| unknown.to_owned());
+        let (bad, warn, good) = (cx.theme().danger, cx.theme().warning, cx.theme().success);
+        let tint = |n: Option<u64>, color: gpui::Hsla| match n {
+            Some(0) => Some(good),
+            Some(_) => Some(color),
+            None => None,
+        };
         let tiles = ui::row()
-            .child(ui::tile(
+            .items_stretch()
+            .child(ui::stat(
                 cx,
                 pick(audited.then(|| count("problem").to_string())),
                 self.tr("problems"),
-                None,
+                tint(audited.then(|| count("problem") as u64), bad),
             ))
-            .child(ui::tile(
+            .child(ui::stat(
                 cx,
                 pick(audited.then(|| count("warn").to_string())),
                 self.tr("warnings"),
-                None,
+                tint(audited.then(|| count("warn") as u64), warn),
             ))
-            .child(ui::tile(
+            .child(ui::stat(
                 cx,
                 pick(waiting.map(|n| n.to_string())),
                 format!(
@@ -356,9 +477,9 @@ impl Twc {
                     },
                     self.tr("securityUpdates")
                 ),
-                None,
+                tint(waiting, warn),
             ))
-            .child(ui::tile(
+            .child(ui::stat(
                 cx,
                 match o["reboot_required"].as_bool() {
                     Some(true) => self.tr("yes"),
@@ -366,13 +487,15 @@ impl Twc {
                     None => unknown.into(),
                 },
                 self.tr("reboot"),
-                None,
+                o["reboot_required"]
+                    .as_bool()
+                    .map(|r| if r { warn } else { good }),
             ))
-            .child(ui::tile(
+            .child(ui::stat(
                 cx,
                 pick(o["services"].as_array().map(|a| a.len().to_string())),
                 self.tr("toRestart"),
-                None,
+                tint(o["services"].as_array().map(|a| a.len() as u64), warn),
             ));
         out.push(tiles.into_any_element());
 
@@ -388,7 +511,7 @@ impl Twc {
             .iter()
             .map(|a| {
                 let action = (a["fix"].as_str().is_some() || a["fix"] == true).then(|| {
-                    Button::new(SharedString::from(format!("fix-{id}-{}", s(a, "text"))))
+                    ui::button(SharedString::from(format!("fix-{id}-{}", s(a, "text"))))
                         .xsmall()
                         .label(self.tr("fix"))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -430,31 +553,73 @@ impl Twc {
                 },
             ),
             (self.tr("disks"), real_disks(&strings(&scan["disks"]))),
-            (self.tr("network"), strings(&scan["interfaces"]).join(", ")),
             (self.tr("firewall"), s(scan, "firewall")),
-            (
-                self.tr("ports"),
-                strings(&scan["listening_ports"]).join(", "),
-            ),
         ];
+        let (interfaces, virtual_count) = real_interfaces(&strings(&scan["interfaces"]));
+        let ports = unique_ports(&strings(&scan["listening_ports"]));
+        let ports_open = self.open.contains(&format!("ports-{id}"));
+        let shown = if ports_open {
+            ports.len()
+        } else {
+            ports.len().min(12)
+        };
+        let muted_color = cx.theme().muted_foreground;
+        let mut network = ui::row().gap_1();
+        for name in &interfaces {
+            network = network.child(ui::chip(cx.theme().primary, name.clone()));
+        }
+        if virtual_count > 0 {
+            network = network.child(ui::chip(
+                muted_color,
+                self.trf("virtualN", &[("n", virtual_count.to_string())]),
+            ));
+        }
+        let mut port_chips = ui::row().gap_1();
+        for port in &ports[..shown] {
+            port_chips = port_chips.child(ui::chip(muted_color, port.clone()));
+        }
+        let mut system = vec![
+            ui::pairs(cx, rows).into_any_element(),
+            ui::label(cx, self.tr("network")).into_any_element(),
+            network.into_any_element(),
+            ui::label(cx, self.tr("ports")).into_any_element(),
+            port_chips.into_any_element(),
+        ];
+        if ports.len() > 12 {
+            system.push(
+                ui::button(SharedString::from(format!("ports-toggle-{id}")))
+                    .xsmall()
+                    .ghost()
+                    .label(if ports_open {
+                        self.tr("collapse")
+                    } else {
+                        self.trf("moreItems", &[("n", (ports.len() - 12).to_string())])
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let key = format!("ports-{id}");
+                        if !this.open.remove(&key) {
+                            this.open.insert(key);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let audit_card = ui::card(cx, Some(self.tr("audit")), {
+            let mut c = findings;
+            c.push(ui::muted(cx, self.tr("serverText")).into_any_element());
+            c
+        });
         out.push(
             h_flex()
-                .gap_4()
+                .w_full()
+                .gap_3()
                 .items_start()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(ui::card(cx, Some(self.tr("audit")), {
-                            let mut c = findings;
-                            c.push(ui::muted(cx, self.tr("serverText")).into_any_element());
-                            c
-                        })),
-                )
-                .child(div().flex_1().min_w_0().child(ui::card(
+                .child(div().flex_1().min_w_0().child(audit_card))
+                .child(div().w(px(340.)).flex_none().child(ui::card(
                     cx,
                     Some(self.tr("system")),
-                    vec![ui::pairs(cx, rows).into_any_element()],
+                    system,
                 )))
                 .into_any_element(),
         );
@@ -488,7 +653,7 @@ impl Twc {
         let busy = self.m.is_busy(id, "diagnose");
         let run = {
             let (seconds, peer) = (seconds.clone(), peer.clone());
-            Button::new(SharedString::from(format!("run-diagnose-{id}")))
+            ui::button(SharedString::from(format!("run-diagnose-{id}")))
                 .primary()
                 .loading(busy)
                 .disabled(busy)
@@ -901,7 +1066,7 @@ impl Twc {
         let controls = ui::row()
             .child(self.action_button(cx, id, "updates", &t(lang, "loadUpdates"), json!({}), true))
             .child(
-                Button::new(SharedString::from(format!("refresh-{id}")))
+                ui::button(SharedString::from(format!("refresh-{id}")))
                     .label(self.tr("refreshIndexes"))
                     .loading(refresh_busy)
                     .disabled(refresh_busy)
@@ -918,15 +1083,15 @@ impl Twc {
             id,
             &["updates", "refresh", "preview-upgrade", "upgrade"],
         ));
-        if let Some(done) = self.m.result(id, "upgrade") {
-            out.push(
-                ui::card(
-                    cx,
-                    Some(self.tr("results")),
-                    vec![ui::pre(cx, s(done, "text")).into_any_element()],
-                )
-                .into_any_element(),
-            );
+        if let Some(done) = self.m.result(id, "upgrade").cloned() {
+            let hint = (done["reboot_required"] == true).then(|| self.tr("reboot"));
+            out.push(self.result_card(
+                cx,
+                &format!("upgrade-{id}"),
+                self.tr("upgradeDone"),
+                &s(&done, "text"),
+                hint,
+            ));
         }
         // The list of the last overview is shown at once; "Load" replaces it with a fresh one.
         let cached = || {
@@ -984,7 +1149,7 @@ impl Twc {
                       plans: Option<Value>,
                       primary: bool,
                       cx: &mut Context<Self>| {
-            Button::new(SharedString::from(format!("up-{id}-{key}")))
+            ui::button(SharedString::from(format!("up-{id}-{key}")))
                 .label(label)
                 .disabled(busy || plans.is_none())
                 .when(primary, |b| b.primary())
@@ -1032,7 +1197,7 @@ impl Twc {
             .child(div().flex_1())
             .child({
                 let sec = security.clone();
-                Button::new(SharedString::from(format!("tick-sec-{id}")))
+                ui::button(SharedString::from(format!("tick-sec-{id}")))
                     .xsmall()
                     .label(self.tr("selectSecurity"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1041,7 +1206,7 @@ impl Twc {
                     }))
             })
             .child(
-                Button::new(SharedString::from(format!("clear-{id}")))
+                ui::button(SharedString::from(format!("clear-{id}")))
                     .xsmall()
                     .label(self.tr("clear"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1130,7 +1295,26 @@ impl Twc {
             ui::card(
                 cx,
                 None,
-                vec![toolbar.into_any_element(), view.into_any_element()],
+                vec![
+                    ui::row()
+                        .child(ui::chip(
+                            cx.theme().primary,
+                            format!("{} {}", packages.len(), self.tr("updates")),
+                        ))
+                        .child(ui::chip(
+                            cx.theme().danger,
+                            format!("{} {}", security.len(), self.tr("securityUpdates")),
+                        ))
+                        .when(!picked.is_empty(), |d| {
+                            d.child(ui::chip(
+                                cx.theme().success,
+                                self.trf("ticked", &[("n", picked.len().to_string())]),
+                            ))
+                        })
+                        .into_any_element(),
+                    toolbar.into_any_element(),
+                    view.into_any_element(),
+                ],
             )
             .into_any_element(),
         );
@@ -1292,6 +1476,65 @@ impl Twc {
         self.batches_push(started, then);
     }
 
+    /// Uninstalling: first work out what would go with the program, show it, and only after
+    /// the typed word remove it. The catalogue is read again afterwards.
+    pub fn remove_programs(
+        &mut self,
+        id: u64,
+        names: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.tr("preparingRemove");
+        self.toast(NotificationType::Info, text, window, cx);
+        let then: Cont = Box::new(move |twc, jobs, window, cx| {
+            let Some(r) = jobs
+                .iter()
+                .find(|j| j["state"] == "done")
+                .map(|j| j["result"].clone())
+            else {
+                return;
+            };
+            let plan = list(&r["plan"]);
+            if plan.is_empty() {
+                let text = twc.tr("nothingToRemove");
+                twc.toast(NotificationType::Info, text, window, cx);
+                return;
+            }
+            let lines: Vec<String> = plan
+                .iter()
+                .map(|x| format!("{}  {}", s(x, "name"), s(x, "old")))
+                .collect();
+            let blocks = vec![
+                Block::Heading(format!(
+                    "{} — {}",
+                    twc.m.name(id),
+                    twc.trf("willRemove", &[("n", plan.len().to_string())])
+                )),
+                Block::Pre(lines.join("\n")),
+                Block::Banner(twc.tr("removeNote")),
+            ];
+            let done: Done = Box::new(move |twc, words, window, cx| {
+                let params = json!({"names": r["names"], "plan": r["plan"]});
+                let after: Cont = Box::new(move |twc, _, window, cx| {
+                    twc.act(id, "programs", json!({}), window, cx);
+                    twc.act(id, "overview", json!({}), window, cx);
+                });
+                twc.run("remove", &[id], params, &words, window, cx, Some(after));
+            });
+            twc.consent(&["REMOVE"], blocks, &[id], true, done, window, cx);
+        });
+        self.run(
+            "preview-remove",
+            &[id],
+            json!({"names": names}),
+            &[],
+            window,
+            cx,
+            Some(then),
+        );
+    }
+
     /// The catalogue with tick boxes, grouped as `tw` sends it.
     fn catalogue_list(
         &self,
@@ -1327,7 +1570,7 @@ impl Twc {
                     if text == key { category.clone() } else { text }
                 };
                 let none_missing = missing.is_empty();
-                let tick = Button::new(SharedString::from(format!("{prefix}tickcat-{category}")))
+                let tick = ui::button(SharedString::from(format!("{prefix}tickcat-{category}")))
                     .xsmall()
                     .label(self.tr("tickCategory"))
                     .disabled(none_missing)
@@ -1372,6 +1615,17 @@ impl Twc {
                             )
                             .into_any_element()
                         };
+                        let remove = (installed && !bulk).then(|| {
+                            let n = name.clone();
+                            ui::button(SharedString::from(format!("rm-{prefix}{name}")))
+                                .xsmall()
+                                .ghost()
+                                .danger()
+                                .label(self.tr("uninstall"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.remove_programs(id, vec![n.clone()], window, cx)
+                                }))
+                        });
                         h_flex()
                             .gap_3()
                             .py_1()
@@ -1403,6 +1657,7 @@ impl Twc {
                                     self.trf("fromMaker", &[("name", s(e, "source"))]),
                                 ))
                             })
+                            .children(remove)
                             .into_any_element()
                     })
                     .collect();
@@ -1463,7 +1718,7 @@ impl Twc {
                     ))
                     .child(div().flex_1())
                     .child(
-                        Button::new(SharedString::from(format!("clear-programs-{bulk}-{id}")))
+                        ui::button(SharedString::from(format!("clear-programs-{bulk}-{id}")))
                             .xsmall()
                             .label(self.tr("clear"))
                             .disabled(chosen.is_empty())
@@ -1477,7 +1732,7 @@ impl Twc {
                             })),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("install-programs-{bulk}-{id}")))
+                        ui::button(SharedString::from(format!("install-programs-{bulk}-{id}")))
                             .primary()
                             .label(format!("{} ({count})", self.tr("install")))
                             .disabled(names.is_empty() || busy)
@@ -1503,7 +1758,7 @@ impl Twc {
                 true,
             ))
             .child(
-                Button::new(SharedString::from(format!("refresh-programs-{id}")))
+                ui::button(SharedString::from(format!("refresh-programs-{id}")))
                     .label(self.tr("refreshIndexes"))
                     .loading(refresh_busy)
                     .disabled(refresh_busy)
@@ -1518,20 +1773,32 @@ impl Twc {
         out.extend(self.status_for(
             cx,
             id,
-            &["programs", "refresh", "preview-programs", "install"],
+            &[
+                "programs",
+                "refresh",
+                "preview-programs",
+                "install",
+                "preview-remove",
+                "remove",
+            ],
         ));
-        if let Some(done) = self.m.result(id, "install") {
-            out.push(
-                ui::card(
-                    cx,
-                    Some(self.tr("results")),
-                    vec![
-                        ui::pre(cx, s(done, "text")).into_any_element(),
-                        ui::muted(cx, self.tr("restartHint")).into_any_element(),
-                    ],
-                )
-                .into_any_element(),
-            );
+        if let Some(done) = self.m.result(id, "install").cloned() {
+            out.push(self.result_card(
+                cx,
+                &format!("install-{id}"),
+                self.tr("installDone"),
+                &s(&done, "text"),
+                Some(self.tr("restartHint")),
+            ));
+        }
+        if let Some(done) = self.m.result(id, "remove").cloned() {
+            out.push(self.result_card(
+                cx,
+                &format!("remove-{id}"),
+                self.tr("removeDone"),
+                &s(&done, "text"),
+                None,
+            ));
         }
         let Some(entries) = self.m.result(id, "programs").map(list) else {
             return out;
@@ -1698,56 +1965,110 @@ impl Twc {
             return out;
         };
         let applying = self.m.is_busy(id, "fix-apply");
+        // The server's English text is the fallback for a fix this window has no text for.
+        let say = |fix: &str, part: &str, fallback: String| {
+            let key = format!("fx_{fix}_{part}");
+            let text = self.tr(&key);
+            if text == key { fallback } else { text }
+        };
+        let theme = cx.theme().clone();
         let cards: Vec<AnyElement> = fixes
             .iter()
             .map(|x| {
                 let met = x["met"] == true;
                 let fix_id = s(x, "id");
-                let mut body = vec![
-                    ui::row()
-                        .child(ui::badge("", fix_id.clone()))
-                        .child(if met {
-                            ui::badge("good", format!("✓ {}", self.tr("condMet")))
-                        } else {
-                            ui::badge("warn", format!("▲ {}", self.tr("condNot")))
-                        })
-                        .into_any_element(),
-                ];
+                let open_key = format!("fix-{id}-{fix_id}");
+                let open = self.open.contains(&open_key);
+                let title = say(&fix_id, "title", s(x, "title"));
+                let header = h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(ui::heading(cx, title)))
+                    .child(if met {
+                        ui::chip(theme.success, self.tr("fixReady"))
+                    } else {
+                        ui::chip(theme.warning, self.tr("fixBlocked"))
+                    })
+                    .child({
+                        let fix_id = fix_id.clone();
+                        ui::button(SharedString::from(format!("apply-fix-{id}-{fix_id}")))
+                            .primary()
+                            .small()
+                            .label(self.tr("apply"))
+                            .disabled(!met || applying)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.apply_fix(vec![id], fix_id.clone(), window, cx)
+                            }))
+                    });
+                let mut body = vec![header.into_any_element()];
                 if !met {
-                    body.push(ui::muted(cx, s(x, "reason")).into_any_element());
+                    body.push(ui::callout(cx, theme.warning, s(x, "reason")).into_any_element());
                 }
                 body.push(
-                    ui::text(cx, format!("{}: {}", self.tr("effect"), s(x, "effect")))
-                        .text_sm()
-                        .into_any_element(),
-                );
-                body.push(
-                    ui::text(cx, format!("{}: {}", self.tr("risk"), s(x, "risk")))
-                        .text_sm()
-                        .into_any_element(),
-                );
-                body.push(ui::muted(cx, self.tr("preview")).into_any_element());
-                body.push(ui::pre(cx, s(x, "preview")).into_any_element());
-                body.push(
-                    div()
+                    h_flex()
+                        .gap_2()
+                        .items_start()
                         .child(
-                            Button::new(SharedString::from(format!("apply-fix-{id}-{fix_id}")))
-                                .primary()
-                                .label(self.tr("apply"))
-                                .disabled(!met || applying)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.apply_fix(vec![id], fix_id.clone(), window, cx)
-                                })),
+                            div()
+                                .w(px(80.))
+                                .flex_none()
+                                .text_xs()
+                                .text_color(theme.success)
+                                .child(self.tr("effectLabel")),
+                        )
+                        .child(div().flex_1().min_w_0().text_sm().child(say(
+                            &fix_id,
+                            "effect",
+                            s(x, "effect"),
+                        )))
+                        .into_any_element(),
+                );
+                body.push(
+                    h_flex()
+                        .gap_2()
+                        .items_start()
+                        .child(
+                            div()
+                                .w(px(80.))
+                                .flex_none()
+                                .text_xs()
+                                .text_color(theme.warning)
+                                .child(self.tr("riskLabel")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(say(&fix_id, "risk", s(x, "risk"))),
                         )
                         .into_any_element(),
                 );
-                div()
-                    .w_full()
-                    .child(ui::card(cx, Some(s(x, "title")), body))
-                    .into_any_element()
+                body.push(
+                    ui::button(SharedString::from(format!("fix-preview-{id}-{fix_id}")))
+                        .xsmall()
+                        .ghost()
+                        .label(if open {
+                            self.tr("collapse")
+                        } else {
+                            self.tr("whatChanges")
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.open.remove(&open_key) {
+                                this.open.insert(open_key.clone());
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+                if open {
+                    body.push(ui::pre(cx, s(x, "preview")).into_any_element());
+                }
+                ui::card(cx, None, body).into_any_element()
             })
             .collect();
-        out.push(v_flex().gap_4().children(cards).into_any_element());
+        out.push(v_flex().w_full().gap_3().children(cards).into_any_element());
         out
     }
 
@@ -1788,16 +2109,18 @@ impl Twc {
         } else {
             0
         };
-        let steps = ui::row().children((1..=6).map(|n| {
-            let kind = if n - 1 < stage {
-                "good"
-            } else if n - 1 == stage {
-                "warn"
-            } else {
-                ""
-            };
-            ui::badge(kind, self.tr(&format!("s{n}")))
-        }));
+        let steps = ui::stepper(
+            cx,
+            (1..=6)
+                .map(|n| {
+                    let text = self.tr(&format!("s{n}"));
+                    // The circles carry the numbers.
+                    text.split_once(". ")
+                        .map_or(text.clone(), |(_, rest)| rest.to_owned())
+                })
+                .collect(),
+            stage,
+        );
         let mut out = vec![steps.into_any_element()];
         let picker = self.profile_picker(cx, id, applied.is_some());
         let show_plan = self.action_button(
@@ -1852,8 +2175,28 @@ impl Twc {
                 vec![ui::table(cx, header, rows).into_any_element()]
             };
             let mut body = body;
-            body.push(ui::muted(cx, self.tr("fullPlan")).into_any_element());
-            body.push(ui::pre(cx, s(plan, "text")).into_any_element());
+            let key = format!("plan-text-{id}");
+            let open = self.open.contains(&key);
+            body.push(
+                ui::button(SharedString::from(format!("plan-text-btn-{id}")))
+                    .xsmall()
+                    .ghost()
+                    .label(if open {
+                        self.tr("collapse")
+                    } else {
+                        self.tr("fullPlan")
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.open.remove(&key) {
+                            this.open.insert(key.clone());
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+            if open {
+                body.push(ui::pre(cx, s(plan, "text")).into_any_element());
+            }
             out.push(ui::card(cx, None, body).into_any_element());
         }
         if let Some(plan) = &plan
@@ -1881,7 +2224,7 @@ impl Twc {
                         .into_any_element(),
                         ui::row()
                             .child(
-                                Button::new(SharedString::from(format!("measure-before-{id}")))
+                                ui::button(SharedString::from(format!("measure-before-{id}")))
                                     .label(self.tr("measureBefore"))
                                     .when(!has_baseline, |b| b.primary())
                                     .disabled(measure_busy)
@@ -1890,7 +2233,7 @@ impl Twc {
                                     })),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("apply-plan-{id}")))
+                                ui::button(SharedString::from(format!("apply-plan-{id}")))
                                     .primary()
                                     .label(self.tr("applyPlan"))
                                     .disabled(!has_baseline || apply_busy)
@@ -1920,7 +2263,7 @@ impl Twc {
                         true,
                     ))
                     .child(
-                        Button::new(SharedString::from(format!("to-history-{id}")))
+                        ui::button(SharedString::from(format!("to-history-{id}")))
                             .label(self.tr("t_history"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let f = this.m.form(id);
@@ -1943,7 +2286,7 @@ impl Twc {
                         ui::text(cx, self.trf("applied", &[("id", change)])).into_any_element(),
                         ui::row()
                             .child(
-                                Button::new(SharedString::from(format!("measure-after-{id}")))
+                                ui::button(SharedString::from(format!("measure-after-{id}")))
                                     .primary()
                                     .label(self.tr("measureAfter"))
                                     .disabled(pending || measure_busy)
@@ -1952,7 +2295,7 @@ impl Twc {
                                     })),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("keep-{id}")))
+                                ui::button(SharedString::from(format!("keep-{id}")))
                                     .label(self.tr("keep"))
                                     .disabled(pending)
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1965,7 +2308,7 @@ impl Twc {
                                     })),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("rollback-net-{id}")))
+                                ui::button(SharedString::from(format!("rollback-net-{id}")))
                                     .danger()
                                     .label(self.tr("rollback"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -2278,7 +2621,7 @@ impl Twc {
                     v_flex().gap_1().children(rows).into_any_element(),
                     div()
                         .child(
-                            Button::new(SharedString::from(format!("restart-{id}")))
+                            ui::button(SharedString::from(format!("restart-{id}")))
                                 .primary()
                                 .label(self.tr("restart"))
                                 .disabled(chosen.is_empty())
@@ -2438,7 +2781,7 @@ impl Twc {
                     .child(ui::badge(if undoable { "good" } else { "" }, state))
                     .when(undoable, |d| {
                         d.child(
-                            Button::new(SharedString::from(format!("undo-{id}-{change}")))
+                            ui::button(SharedString::from(format!("undo-{id}-{change}")))
                                 .xsmall()
                                 .danger()
                                 .label(self.tr("undo"))
@@ -2475,7 +2818,7 @@ impl Twc {
                 .when_some(report, |d, r| {
                     let html = s(&r, "html");
                     d.child(
-                        Button::new(SharedString::from(format!("save-report-{id}")))
+                        ui::button(SharedString::from(format!("save-report-{id}")))
                             .label(format!("↓ {}", self.tr("download")))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.save_report(&host, &html, window, cx)
@@ -2558,7 +2901,7 @@ impl Twc {
                    busy: bool,
                    ids: Vec<u64>,
                    cx: &mut Context<Self>| {
-            Button::new(key)
+            ui::button(key)
                 .label(label)
                 .disabled(busy)
                 .when(primary, |b| b.primary())
@@ -2574,7 +2917,7 @@ impl Twc {
                            busy: bool,
                            ids: Vec<u64>,
                            cx: &mut Context<Self>| {
-            Button::new(key)
+            ui::button(key)
                 .label(label)
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -2596,7 +2939,7 @@ impl Twc {
         ] {
             let targets = ids.clone();
             fix_buttons = fix_buttons.child(
-                Button::new(SharedString::from(format!("bulk-fix-{fix}")))
+                ui::button(SharedString::from(format!("bulk-fix-{fix}")))
                     .xsmall()
                     .label(fix)
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -2711,7 +3054,7 @@ impl Twc {
                     .child(div().flex_1())
                     .child({
                         let id = *id;
-                        Button::new(SharedString::from(format!("open-{id}")))
+                        ui::button(SharedString::from(format!("open-{id}")))
                             .xsmall()
                             .label(self.tr("open"))
                             .on_click(cx.listener(move |this, _, _, cx| {

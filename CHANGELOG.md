@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Mac window, redesigned: new application icon (drawn by `cargo xtask icon`, in Rust); buttons in the accent colour and no longer stretched across the window; the overview shows figures in colour, groups the network interfaces and ports instead of listing hundreds of them; security fixes as compact cards with the preview folded; the tuning steps as a stepper; progress and results of installs in cards.
+- Results of apt runs show the figures (upgraded, installed, removed, errors) and the lines that matter in colour, and the full log is folded away until asked for. A failed apt run now includes the end of its log in the error.
+- Programs: "Uninstall" removes a program from the catalogue with its settings and the dependencies nothing else needs (`apt-get purge --auto-remove`). It shows the whole list first, asks for the word REMOVE, refuses to touch sudo, SSH, systemd, apt or kernels, and cannot be rolled back. New: `tw programs preview-remove` and `tw programs remove`.
+- Tabs fill themselves the first time they are opened (reading only); fixes' texts are shown in the language of the window.
+
 ## 0.1.6
 
 - Mac window: ⌘1…⌘0 switch tabs, ⌘R checks the server, "Check all" in the palette, the status bar shows the selected server and when it was checked.

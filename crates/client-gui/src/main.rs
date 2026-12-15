@@ -73,6 +73,10 @@ pub struct Twc {
     pub diag: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
     batches: Vec<Batch>,
     ticks: u32,
+    /// Cards the person has opened or closed: result logs, previews.
+    pub open: HashSet<String>,
+    /// What was loaded on its own when a tab was opened, once per server.
+    auto: HashSet<(u64, &'static str)>,
     focus: gpui::FocusHandle,
     host_asked: HashSet<String>,
 }
@@ -123,6 +127,31 @@ fn zed_colors(cx: &mut App) {
     k.tab_foreground = c(0x878a98);
     k.tab_active = c(0x282c34);
     k.tab_active_foreground = c(0xdce0e5);
+    // Buttons: one accent, quiet secondary ones, no white slabs.
+    k.button_primary = c(0x4b83f0);
+    k.button_primary_hover = c(0x6296f5);
+    k.button_primary_active = c(0x3a6fd8);
+    k.button_primary_foreground = c(0xffffff);
+    k.button = c(0x363c46);
+    k.button_hover = c(0x40464f);
+    k.button_active = c(0x4a515c);
+    k.button_foreground = c(0xdce0e5);
+    k.button_secondary = c(0x363c46);
+    k.button_secondary_hover = c(0x40464f);
+    k.button_secondary_active = c(0x4a515c);
+    k.button_secondary_foreground = c(0xdce0e5);
+    k.button_danger = c(0xc9545c);
+    k.button_danger_hover = c(0xd96a72);
+    k.button_danger_active = c(0xb04850);
+    k.button_danger_foreground = c(0xffffff);
+    k.button_success = c(0x5fa56a);
+    k.button_success_hover = c(0x72b87d);
+    k.button_success_active = c(0x4f8f5a);
+    k.button_success_foreground = c(0xffffff);
+    k.button_warning = c(0xc9a24f);
+    k.button_warning_hover = c(0xdab45f);
+    k.button_warning_active = c(0xb08d3f);
+    k.button_warning_foreground = c(0x1b1e24);
 }
 
 fn main() {
@@ -240,6 +269,8 @@ impl Twc {
             batches: Vec::new(),
             host_asked: HashSet::new(),
             ticks: 0,
+            open: HashSet::new(),
+            auto: HashSet::new(),
             focus: cx.focus_handle(),
         };
         window.focus(&this.focus, cx);
@@ -1124,6 +1155,25 @@ impl Twc {
                         .map(|key| Tab::new().label(t(lang, &format!("t_{key}")))),
                 ),
         );
+        // Reading is safe, so a tab fills itself the first time it is opened.
+        let auto = match TABS[self.tab] {
+            "overview" if server["checked"].as_u64().unwrap_or(0) == 0 => Some("overview"),
+            "security" => Some("fixes"),
+            "containers" => Some("containers"),
+            "history" => Some("history"),
+            "services" => Some("services"),
+            "programs" => Some("programs"),
+            _ => None,
+        };
+        if let Some(action) = auto
+            && !matches!(state, "error" | "hostkey")
+            && self.m.result(id, action).is_none()
+            && !self.m.is_busy(id, action)
+            && self.m.failed(id, action).is_none()
+            && self.auto.insert((id, action))
+        {
+            self.act(id, action, json!({}), window, cx);
+        }
         body.children(self.tab_content(&server, window, cx))
             .into_any_element()
     }
