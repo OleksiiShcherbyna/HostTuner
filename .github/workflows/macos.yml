@@ -7,12 +7,7 @@ on:
       runner:
         description: Runner label
         default: macos-latest
-  push:
-    paths:
-      - crates/client/**
-      - crates/client-gui/**
-      - packaging/macos/**
-      - .github/workflows/macos.yml
+# Not on every push: the macOS runners are few, and a release build waits behind it.
 
 jobs:
   macos-app:
