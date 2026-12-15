@@ -204,24 +204,34 @@ pub fn table(cx: &App, header: Vec<String>, rows: Vec<Vec<String>>) -> Div {
             .border_color(cx.theme().border)
             .children(header.into_iter().map(|h| cell(cx, h, true))),
     );
-    // Hundreds of rows laid out every frame make the window sluggish; the rest is a count.
-    const SHOWN: usize = 120;
-    let hidden = rows.len().saturating_sub(SHOWN);
-    for row in rows.into_iter().take(SHOWN) {
+    // Long tables build only the rows in view; short ones may wrap their text.
+    const LONG: usize = 30;
+    const ROW: f32 = 26.;
+    if rows.len() > LONG {
+        let rows = std::sync::Arc::new(rows);
+        let count = rows.len();
+        let list = gpui::uniform_list("table-rows", count, {
+            let rows = rows.clone();
+            move |range: std::ops::Range<usize>, _: &mut gpui::Window, cx: &mut App| {
+                range
+                    .map(|i| {
+                        h_flex().h(px(ROW)).items_center().children(
+                            rows[i]
+                                .iter()
+                                .map(|c| cell(cx, c.clone(), false).truncate()),
+                        )
+                    })
+                    .collect()
+            }
+        })
+        .h(px(ROW * 14.));
+        return t.child(list);
+    }
+    for row in rows {
         t = t.child(
             h_flex()
                 .items_start()
                 .children(row.into_iter().map(|c| cell(cx, c, false))),
-        );
-    }
-    if hidden > 0 {
-        t = t.child(
-            div()
-                .px_1()
-                .py_1()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(format!("… +{hidden}")),
         );
     }
     t

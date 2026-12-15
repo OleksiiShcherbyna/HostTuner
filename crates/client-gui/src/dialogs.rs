@@ -2,7 +2,8 @@
 //! Each is a small view of its own, opened with `open_dialog`.
 use crate::{Twc, ui};
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Sizable, WindowExt as _,
@@ -363,5 +364,122 @@ impl Render for ServerForm {
                 ),
         )
         .text_color(cx.theme().foreground)
+    }
+}
+
+/// What a line of the command palette does.
+#[derive(Clone)]
+pub enum Command {
+    Server(u64),
+    Tab(usize),
+    Check,
+    AddServer,
+    Language(&'static str),
+}
+
+/// The command palette: type a few letters, press Enter. It finds servers, tabs and actions.
+pub struct Palette {
+    owner: Entity<Twc>,
+    input: Entity<InputState>,
+    entries: Vec<(String, Command)>,
+}
+
+impl Palette {
+    pub fn open(twc: &Twc, window: &mut Window, cx: &mut Context<Twc>) {
+        let owner = cx.entity();
+        let mut entries: Vec<(String, Command)> = Vec::new();
+        for s in twc.m.servers() {
+            if let Some(id) = s["id"].as_u64() {
+                entries.push((
+                    format!(
+                        "{}  {}",
+                        s["name"].as_str().unwrap_or_default(),
+                        s["host"].as_str().unwrap_or_default()
+                    ),
+                    Command::Server(id),
+                ));
+            }
+        }
+        for (i, key) in crate::TABS.iter().enumerate() {
+            entries.push((t(twc.m.lang, &format!("t_{key}")), Command::Tab(i)));
+        }
+        entries.push((t(twc.m.lang, "check"), Command::Check));
+        entries.push((t(twc.m.lang, "add").replace("+ ", ""), Command::AddServer));
+        entries.push(("Русский".into(), Command::Language("ru")));
+        entries.push(("English".into(), Command::Language("en")));
+        let palette = cx.new(|cx| {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("⌘K"));
+            cx.subscribe_in(
+                &input,
+                window,
+                |this: &mut Palette, _, event, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        if let Some(first) = this.matching(cx).into_iter().next() {
+                            this.run(first.1, window, cx);
+                        }
+                    }
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            )
+            .detach();
+            Palette {
+                owner,
+                input,
+                entries,
+            }
+        });
+        let focus = palette.read(cx).input.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title("").w(px(520.)).child(palette.clone())
+        });
+        focus.update(cx, |i, cx| i.focus(window, cx));
+    }
+
+    fn matching(&self, cx: &gpui::App) -> Vec<(String, Command)> {
+        let query = self.input.read(cx).value().to_lowercase();
+        self.entries
+            .iter()
+            .filter(|(label, _)| {
+                let label = label.to_lowercase();
+                // The letters of the query in order, not necessarily next to each other.
+                let mut rest = label.chars();
+                query.chars().all(|q| rest.any(|c| c == q))
+            })
+            .take(9)
+            .cloned()
+            .collect()
+    }
+
+    fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        window.close_dialog(cx);
+        self.owner
+            .update(cx, |twc, tcx| twc.command(command, window, tcx));
+    }
+}
+
+impl Render for Palette {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.matching(cx);
+        v_flex()
+            .gap_2()
+            .child(Input::new(&self.input))
+            .children(rows.into_iter().enumerate().map(|(i, (label, command))| {
+                div()
+                    .id(("palette", i))
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .text_sm()
+                    .cursor_pointer()
+                    .text_color(cx.theme().foreground)
+                    .hover(|d| d.bg(cx.theme().list_hover))
+                    .child(label)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.run(command.clone(), window, cx)
+                        }),
+                    )
+            }))
     }
 }

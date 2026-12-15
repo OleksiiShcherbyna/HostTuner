@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Mac window: servers as a tree with folding groups; editor-style tabs; command palette (⌘K or the button); the list of updates opens at once from the last check and is a virtual list (only visible rows are drawn), as are long tables.
+
 ## 0.1.3
 
 - Mac window: audit findings are shown in the language of the window, with the explanation under them; action buttons and long values no longer run off the right edge; a status bar at the bottom.

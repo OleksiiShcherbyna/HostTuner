@@ -5,9 +5,8 @@ use crate::{
     outcome, ui,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, SharedString,
+    Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Sizable, StyledExt,
@@ -20,7 +19,7 @@ use gpui_component::{
     v_flex,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 use tw_client::i18n::{error_text, t};
 
 const PROFILES: [&str; 6] = [
@@ -31,6 +30,9 @@ const PROFILES: [&str; 6] = [
     "low-latency",
     "files",
 ];
+
+/// Height of a row of a long list: the rows must be equal for a virtual list.
+const ROW: f32 = 28.;
 
 fn s(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().to_owned()
@@ -926,7 +928,20 @@ impl Twc {
                 .into_any_element(),
             );
         }
-        let Some(result) = self.m.result(id, "updates").cloned() else {
+        // The list of the last overview is shown at once; "Load" replaces it with a fresh one.
+        let cached = || {
+            self.m
+                .overview
+                .get(&id)
+                .filter(|o| o.1["updates"].is_array())
+                .map(|o| {
+                    json!({
+                        "packages": o.1["updates"],
+                        "reboot_required": o.1["reboot_required"],
+                    })
+                })
+        };
+        let Some(result) = self.m.result(id, "updates").cloned().or_else(cached) else {
             return out;
         };
         let packages = list(&result["packages"]);
@@ -1027,73 +1042,88 @@ impl Twc {
                         cx.notify();
                     })),
             );
-        let rows: Vec<AnyElement> = packages
-            .iter()
-            .map(|p| {
-                let name = s(p, "name");
-                let n = name.clone();
-                h_flex()
-                    .gap_3()
-                    .py_1()
-                    .items_center()
-                    .child(self.checkbox(
-                        format!("pkg-{id}-{name}"),
-                        chosen.contains(&name),
-                        cx,
-                        move |this, on| {
-                            let f = this.m.form(id);
-                            if on {
-                                f.chosen.insert(n.clone());
-                            } else {
-                                f.chosen.remove(&n);
-                            }
-                        },
-                    ))
-                    .child(
-                        div()
-                            .w(px(220.))
-                            .flex_none()
-                            .truncate()
-                            .text_sm()
-                            .text_color(cx.theme().foreground)
-                            .child(name),
+        let rows: Arc<Vec<(String, String, String, bool)>> = Arc::new(
+            packages
+                .iter()
+                .map(|p| {
+                    (
+                        s(p, "name"),
+                        s(p, "old"),
+                        s(p, "new"),
+                        p["security"] == true,
                     )
-                    .child(
-                        div()
-                            .w(px(200.))
-                            .flex_none()
-                            .truncate()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(s(p, "old")),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_xs()
-                            .text_color(cx.theme().foreground)
-                            .child(s(p, "new")),
-                    )
-                    .when(p["security"] == true, |d| {
-                        d.child(ui::badge("serious", self.tr("security")))
+                })
+                .collect(),
+        );
+        let count = rows.len();
+        // Only the rows in view are built: scrolling stays smooth with thousands of packages.
+        let view = gpui::uniform_list(
+            SharedString::from(format!("packages-{id}")),
+            count,
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                let chosen = this.m.form(id).chosen.clone();
+                range
+                    .map(|i| {
+                        let (name, old, new, security) = rows[i].clone();
+                        let n = name.clone();
+                        h_flex()
+                            .h(px(ROW))
+                            .gap_3()
+                            .px_1()
+                            .items_center()
+                            .child(this.checkbox(
+                                format!("pkg-{id}-{name}"),
+                                chosen.contains(&name),
+                                cx,
+                                move |this, on| {
+                                    let f = this.m.form(id);
+                                    if on {
+                                        f.chosen.insert(n.clone());
+                                    } else {
+                                        f.chosen.remove(&n);
+                                    }
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .w(px(220.))
+                                    .flex_none()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(cx.theme().foreground)
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .w(px(180.))
+                                    .flex_none()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(old),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(cx.theme().foreground)
+                                    .child(new),
+                            )
+                            .when(security, |d| {
+                                d.child(ui::badge("serious", this.tr("security")))
+                            })
                     })
-                    .into_any_element()
-            })
-            .collect();
+                    .collect()
+            }),
+        )
+        .h(px(ROW * count.min(14) as f32));
         out.push(
             ui::card(
                 cx,
                 None,
-                vec![
-                    toolbar.into_any_element(),
-                    div()
-                        .id(SharedString::from(format!("packages-{id}")))
-                        .max_h(px(420.))
-                        .overflow_y_scroll()
-                        .child(v_flex().children(rows))
-                        .into_any_element(),
-                ],
+                vec![toolbar.into_any_element(), view.into_any_element()],
             )
             .into_any_element(),
         );

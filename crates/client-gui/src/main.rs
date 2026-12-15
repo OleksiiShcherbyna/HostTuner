@@ -4,7 +4,7 @@ mod dialogs;
 mod tabs;
 mod ui;
 
-use dialogs::{Block, Done, Panel, ServerForm};
+use dialogs::{Block, Command, Done, Palette, Panel, ServerForm};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement, Render, StatefulInteractiveElement as _, Styled, Window, WindowOptions, div, px,
@@ -64,7 +64,7 @@ pub struct Twc {
     pub selected: Option<u64>,
     pub checked: BTreeSet<u64>,
     pub tab: usize,
-    pub group: Option<String>,
+    pub folded: HashSet<String>,
     /// The action shown on the cards of several servers, and which servers.
     pub bulk: Option<(String, Vec<u64>)>,
     pub bulk_programs: BTreeSet<String>,
@@ -73,6 +73,7 @@ pub struct Twc {
     pub diag: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
     batches: Vec<Batch>,
     ticks: u32,
+    focus: gpui::FocusHandle,
     host_asked: HashSet<String>,
 }
 
@@ -152,6 +153,10 @@ fn main() {
             // Light or dark, as the Mac is set.
             gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
             zed_colors(cx);
+            cx.bind_keys([
+                gpui::KeyBinding::new("cmd-k", OpenPalette, None),
+                gpui::KeyBinding::new("ctrl-k", OpenPalette, None),
+            ]);
             let options = WindowOptions {
                 window_min_size: Some(size(px(900.), px(600.))),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -175,7 +180,31 @@ fn main() {
         });
 }
 
+gpui::actions!(twc, [OpenPalette]);
+
 impl Twc {
+    pub fn palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Palette::open(self, window, cx);
+    }
+
+    pub fn command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::Server(id) => {
+                self.selected = Some(id);
+                self.checked.clear();
+            }
+            Command::Tab(i) => self.tab = i,
+            Command::Check => {
+                if let Some(id) = self.selected {
+                    self.act(id, "overview", json!({}), window, cx);
+                }
+            }
+            Command::AddServer => ServerForm::open(self, None, window, cx),
+            Command::Language(code) => self.m.lang = Lang::from_code(code),
+        }
+        cx.notify();
+    }
+
     fn new(app: Arc<Client>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let lang = std::env::var("LANG")
             .ok()
@@ -192,7 +221,7 @@ impl Twc {
             selected: None,
             checked: BTreeSet::new(),
             tab: 0,
-            group: None,
+            folded: HashSet::new(),
             bulk: None,
             bulk_programs: BTreeSet::new(),
             catalogue: false,
@@ -200,7 +229,9 @@ impl Twc {
             batches: Vec::new(),
             host_asked: HashSet::new(),
             ticks: 0,
+            focus: cx.focus_handle(),
         };
+        window.focus(&this.focus, cx);
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
         // The jobs run on their own threads; the window looks at them twice a second.
         cx.spawn_in(window, async move |view, cx| {
@@ -537,6 +568,13 @@ impl Twc {
                     .child("Tunewright"),
             )
             .child(div().flex_1())
+            .child(
+                Button::new("palette")
+                    .ghost()
+                    .small()
+                    .label("⌘K")
+                    .on_click(cx.listener(|this, _, window, cx| this.palette(window, cx))),
+            )
             .child(chip("ru", cx))
             .child(chip("en", cx))
             .child(
@@ -575,6 +613,77 @@ impl Twc {
         Panel::open(self, title, blocks, &[], None, false, None, window, cx);
     }
 
+    /// One server line of the tree.
+    fn server_row(&self, s: &Value, indent: bool, cx: &mut Context<Self>) -> AnyElement {
+        let id = s["id"].as_u64().unwrap_or_default();
+        let active = self.selected == Some(id) && self.checked.len() < 2;
+        let state = if self.m.any_busy(id) {
+            "busy"
+        } else {
+            s["state"].as_str().unwrap_or("")
+        };
+        let dot = match state {
+            "busy" => cx.theme().warning,
+            "ok" => cx.theme().success,
+            "error" | "hostkey" => cx.theme().danger,
+            _ => cx.theme().muted_foreground,
+        };
+        let summary = summary_line(s, self.m.lang);
+        let address = format!(
+            "{}@{}",
+            s["user"].as_str().unwrap_or_default(),
+            s["host"].as_str().unwrap_or_default()
+        );
+        h_flex()
+            .id(("server", id))
+            .gap_2()
+            .px_2()
+            .py_1()
+            .when(indent, |d| d.pl_5())
+            .rounded_sm()
+            .items_center()
+            .cursor_pointer()
+            .when(active, |d| d.bg(cx.theme().list_active))
+            .hover(|d| d.bg(cx.theme().list_hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selected = Some(id);
+                this.checked.clear();
+                cx.notify();
+            }))
+            .child(
+                Checkbox::new(("check", id))
+                    .checked(self.checked.contains(&id))
+                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                        if *on {
+                            this.checked.insert(id);
+                        } else {
+                            this.checked.remove(&id);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(div().size(px(7.)).rounded_full().bg(dot).flex_none())
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_sm()
+                            .truncate()
+                            .text_color(cx.theme().foreground)
+                            .child(s["name"].as_str().unwrap_or_default().to_owned()),
+                    )
+                    .child(
+                        ui::muted(cx, summary.unwrap_or(address))
+                            .text_xs()
+                            .truncate(),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The servers as a tree: groups that fold, and the servers without a group below them.
     fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let servers: Vec<Value> = self.m.servers().to_vec();
         let mut groups: Vec<String> = servers
@@ -588,150 +697,106 @@ impl Twc {
             .collect();
         groups.sort();
         groups.dedup();
-        if self.group.as_ref().is_some_and(|g| !groups.contains(g)) {
-            self.group = None;
-        }
-        let visible: Vec<&Value> = servers
-            .iter()
-            .filter(|s| self.group.as_deref().is_none_or(|g| s["group"] == g))
-            .collect();
-        let visible_ids: Vec<u64> = visible.iter().filter_map(|s| s["id"].as_u64()).collect();
-        let all_checked =
-            !visible_ids.is_empty() && visible_ids.iter().all(|id| self.checked.contains(id));
+        let all_ids: Vec<u64> = servers.iter().filter_map(|s| s["id"].as_u64()).collect();
+        let all_checked = !all_ids.is_empty() && all_ids.iter().all(|id| self.checked.contains(id));
 
-        let mut list = v_flex().gap_1();
-        for s in &visible {
-            let Some(id) = s["id"].as_u64() else { continue };
-            let active = self.selected == Some(id) && self.checked.len() < 2;
-            let state = if self.m.any_busy(id) {
-                "busy"
-            } else {
-                s["state"].as_str().unwrap_or("")
-            };
-            let dot = match state {
-                "busy" => cx.theme().warning,
-                "ok" => cx.theme().success,
-                "error" | "hostkey" => cx.theme().danger,
-                _ => cx.theme().muted_foreground,
-            };
-            let address = format!(
-                "{}@{}{}",
-                s["user"].as_str().unwrap_or_default(),
-                s["host"].as_str().unwrap_or_default(),
-                s["port"]
-                    .as_u64()
-                    .map(|p| format!(":{p}"))
-                    .unwrap_or_default()
-            );
-            let summary = summary_line(s, self.m.lang);
+        let mut list = v_flex().gap_px();
+        for g in groups {
+            let members: Vec<&Value> = servers
+                .iter()
+                .filter(|s| s["group"] == g.as_str())
+                .collect();
+            let ids: Vec<u64> = members.iter().filter_map(|s| s["id"].as_u64()).collect();
+            let folded = self.folded.contains(&g);
+            let whole = ids.iter().all(|id| self.checked.contains(id));
+            let name = g.clone();
+            let name2 = g.clone();
             list = list.child(
                 h_flex()
-                    .id(("server", id))
+                    .id(gpui::SharedString::from(format!("group-{g}")))
                     .gap_2()
-                    .p_2()
-                    .rounded_md()
-                    .items_start()
+                    .px_2()
+                    .py_1()
+                    .items_center()
                     .cursor_pointer()
-                    .when(active, |d| d.bg(cx.theme().accent))
-                    .hover(|d| d.bg(cx.theme().accent))
+                    .hover(|d| d.bg(cx.theme().list_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected = Some(id);
-                        this.checked.clear();
+                        if !this.folded.remove(&name) {
+                            this.folded.insert(name.clone());
+                        }
                         cx.notify();
                     }))
                     .child(
-                        Checkbox::new(("check", id))
-                            .checked(self.checked.contains(&id))
-                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                                if *on {
-                                    this.checked.insert(id);
-                                } else {
-                                    this.checked.remove(&id);
-                                }
-                                cx.notify();
-                            })),
+                        div()
+                            .w(px(10.))
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(if folded { "▸" } else { "▾" }),
                     )
                     .child(
                         div()
-                            .mt(px(6.))
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(dot)
-                            .flex_none(),
+                            .flex_1()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("{} ({})", g.to_uppercase(), ids.len())),
                     )
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .font_medium()
-                                    .text_color(cx.theme().foreground)
-                                    .child(s["name"].as_str().unwrap_or_default().to_owned()),
-                            )
-                            .child(ui::muted(cx, address).text_xs())
-                            .when_some(summary, |d, line| d.child(ui::muted(cx, line).text_xs())),
+                        Checkbox::new(gpui::SharedString::from(format!("gcheck-{g}")))
+                            .checked(whole)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                for s in this.m.servers() {
+                                    if s["group"] == name2.as_str()
+                                        && let Some(id) = s["id"].as_u64()
+                                    {
+                                        if *on {
+                                            this.checked.insert(id);
+                                        } else {
+                                            this.checked.remove(&id);
+                                        }
+                                    }
+                                }
+                                cx.notify();
+                            })),
                     ),
             );
-        }
-        if visible.is_empty() {
-            list = list.child(ui::muted(cx, self.tr("noServers")));
-        }
-
-        let mut chips = ui::row();
-        if !groups.is_empty() {
-            let all = Button::new("group-all")
-                .label(self.tr("all"))
-                .xsmall()
-                .when(self.group.is_none(), |b| b.primary())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.group = None;
-                    this.checked.clear();
-                    cx.notify();
-                }));
-            chips = chips.child(all);
-            for g in groups {
-                let name = g.clone();
-                chips = chips.child(
-                    Button::new(gpui::SharedString::from(format!("group-{g}")))
-                        .label(g.clone())
-                        .xsmall()
-                        .when(self.group.as_deref() == Some(g.as_str()), |b| b.primary())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.checked = this
-                                .m
-                                .servers()
-                                .iter()
-                                .filter(|s| s["group"] == name.as_str())
-                                .filter_map(|s| s["id"].as_u64())
-                                .collect();
-                            this.group = Some(name.clone());
-                            cx.notify();
-                        })),
-                );
+            if !folded {
+                for s in members {
+                    list = list.child(self.server_row(s, true, cx));
+                }
             }
+        }
+        for s in servers
+            .iter()
+            .filter(|s| s["group"].as_str().is_none_or(str::is_empty))
+        {
+            list = list.child(self.server_row(s, false, cx));
+        }
+        if servers.is_empty() {
+            list = list.child(ui::muted(cx, self.tr("noServers")));
         }
 
         v_flex()
             .id("sidebar")
-            .w(px(240.))
+            .w(px(230.))
             .bg(cx.theme().sidebar)
             .flex_none()
             .h_full()
-            .gap_3()
-            .p_3()
+            .gap_1()
+            .p_2()
             .border_r_1()
             .border_color(cx.theme().border)
             .overflow_y_scroll()
             .child(
                 h_flex()
                     .gap_2()
+                    .px_2()
                     .items_center()
                     .child(
                         Checkbox::new("check-all")
                             .checked(all_checked)
                             .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                                for id in &visible_ids {
+                                for id in &all_ids {
                                     if *on {
                                         this.checked.insert(*id);
                                     } else {
@@ -743,22 +808,22 @@ impl Twc {
                     )
                     .child(
                         div()
+                            .text_xs()
                             .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(self.tr("servers")),
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.tr("servers").to_uppercase()),
                     )
                     .child(div().flex_1())
                     .child(
                         Button::new("add-server")
-                            .primary()
-                            .small()
-                            .label(self.tr("add"))
+                            .ghost()
+                            .xsmall()
+                            .label("＋")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 ServerForm::open(this, None, window, cx)
                             })),
                     ),
             )
-            .child(chips)
             .child(list)
             .into_any_element()
     }
@@ -1026,7 +1091,6 @@ impl Twc {
         let lang = self.m.lang;
         body = body.child(
             TabBar::new("tabs")
-                .underline()
                 .selected_index(self.tab)
                 .on_click(cx.listener(|this, ix: &usize, _, cx| {
                     this.tab = *ix;
@@ -1117,6 +1181,8 @@ impl Render for Twc {
         let status = self.status_bar(cx);
         v_flex()
             .size_full()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.palette(window, cx)))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(header)
