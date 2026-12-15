@@ -1,0 +1,16 @@
+//! The part of the Tunewright client that does not draw anything: the server list, the job queue,
+//! and everything that goes through the system `ssh`. The window is in `crates/client-gui`.
+pub mod actions;
+pub mod i18n;
+pub mod model;
+pub mod report;
+pub mod ssh;
+pub mod state;
+
+/// Random bytes from the operating system as hexadecimal text.
+pub fn random_hex(bytes: usize) -> String {
+    let mut buffer = vec![0u8; bytes];
+    // Without randomness a temporary name would be guessable, so there is nothing to fall back to.
+    getrandom::fill(&mut buffer).expect("the operating system gave no random numbers");
+    buffer.iter().map(|b| format!("{b:02x}")).collect()
+}

@@ -4,9 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[[bin]]
-name = "twc"
-path = "src/main.rs"
+[lib]
+path = "src/lib.rs"
 
 # The client runs on macOS and Windows: no engine crate and no Linux-only code.
 [dependencies]
