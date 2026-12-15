@@ -20,6 +20,7 @@ use gpui_component::{
     h_flex,
     input::InputState,
     notification::NotificationType,
+    scroll::ScrollableElement,
     tab::{Tab, TabBar},
     v_flex,
 };
@@ -102,6 +103,12 @@ pub struct Twc {
     /// The containers tab: the filter (`all`, `running`, `stopped`) and the search box, per server.
     pub cont_filter: HashMap<u64, &'static str>,
     pub cont_search: HashMap<u64, Entity<InputState>>,
+    /// The network tools of the diagnosis tab, per server: the tool, the record type, the
+    /// direction of iperf3, and the two boxes (target, port).
+    pub tool_pick: HashMap<u64, (&'static str, &'static str, bool)>,
+    pub tool_inputs: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
+    /// A container being removed, per server: its name, with its volumes, with its image.
+    pub removing: HashMap<u64, (String, bool, bool)>,
     /// Signed in: the window shows the program; before, it shows the welcome screen.
     signed_in: bool,
     welcome: Option<Entity<welcome::Welcome>>,
@@ -322,6 +329,9 @@ impl Twc {
             fleet: None,
             cont_filter: HashMap::new(),
             cont_search: HashMap::new(),
+            tool_pick: HashMap::new(),
+            tool_inputs: HashMap::new(),
+            removing: HashMap::new(),
         };
         window.focus(&this.focus, cx);
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
@@ -1007,7 +1017,7 @@ impl Twc {
             .p_2()
             .border_r_1()
             .border_color(cx.theme().border)
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(
                 h_flex()
                     .gap_2()
@@ -1477,7 +1487,7 @@ impl Render for Twc {
                         .h_full()
                         .min_w_0()
                         .overflow_x_hidden()
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .child(main),
                 ),
             )

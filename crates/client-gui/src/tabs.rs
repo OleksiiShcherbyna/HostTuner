@@ -19,6 +19,7 @@ use gpui_component::{
     h_flex,
     input::{Input, InputState},
     notification::NotificationType,
+    scroll::ScrollableElement,
     spinner::Spinner,
     v_flex,
 };
@@ -1109,7 +1110,7 @@ impl Twc {
         (seconds, peer)
     }
 
-    fn diagnose_tab(
+    fn diagnose_system_tab(
         &mut self,
         id: u64,
         window: &mut Window,
@@ -3319,6 +3320,49 @@ impl Twc {
         ];
         head.extend(self.status_for(cx, id, &["report"]));
         let mut out = vec![ui::card(cx, Some(self.tr("report")), head).into_any_element()];
+        // The same report, read here: rendered Markdown in a box that scrolls and folds.
+        if let Some(markdown) = self
+            .m
+            .result(id, "report")
+            .map(|r| s(r, "markdown"))
+            .filter(|m| !m.is_empty())
+        {
+            let hidden_key = format!("report-hidden-{id}");
+            let hidden = self.open.contains(&hidden_key);
+            let toggle = ui::row()
+                .child(ui::heading(cx, self.tr("reportView")))
+                .child(div().flex_1())
+                .child(
+                    ui::button(SharedString::from(format!("report-fold-{id}")))
+                        .xsmall()
+                        .ghost()
+                        .label(self.tr(if hidden { "reportShow" } else { "reportHide" }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.open.remove(&hidden_key) {
+                                this.open.insert(hidden_key.clone());
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element();
+            let mut body = vec![toggle];
+            if !hidden {
+                body.push(
+                    div()
+                        .id(SharedString::from(format!("report-scroll-{id}")))
+                        .w_full()
+                        .max_h(px(620.))
+                        .overflow_y_scrollbar()
+                        .px_2()
+                        .child(gpui_component::text::TextView::markdown(
+                            SharedString::from(format!("report-md-{id}")),
+                            markdown,
+                        ))
+                        .into_any_element(),
+                );
+            }
+            out.push(ui::card(cx, None, body).into_any_element());
+        }
         for action in ["latency", "node"] {
             let mut body = vec![
                 self.action_button(
@@ -4167,7 +4211,14 @@ impl Twc {
         out.extend(self.status_for(
             cx,
             id,
-            &["docker", "docker-start", "docker-stop", "docker-restart"],
+            &[
+                "docker",
+                "docker-start",
+                "docker-stop",
+                "docker-restart",
+                "docker-plan",
+                "docker-remove",
+            ],
         ));
         let Some(r) = self.m.result(id, "docker").cloned() else {
             return out;
@@ -4235,6 +4286,9 @@ impl Twc {
                 .child(div().flex_1().min_w(px(200.)).child(Input::new(&search)))
                 .into_any_element(),
         );
+        if let Some(card) = self.removal_card(id, cx) {
+            out.push(card);
+        }
         let mut rows: Vec<AnyElement> = Vec::new();
         for c in &items {
             let name = s(c, "name");
@@ -4291,6 +4345,19 @@ impl Twc {
                             this.container_action(id, n2.clone(), "restart", window, cx)
                         })),
                 )
+                .child({
+                    let n5 = name.clone();
+                    ui::button(SharedString::from(format!("c-del-{id}-{name}")))
+                        .xsmall()
+                        .ghost()
+                        .danger()
+                        .label(self.tr("cDelete"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.removing.insert(id, (n5.clone(), false, false));
+                            this.act(id, "docker-plan", json!({"name": n5}), window, cx);
+                        }))
+                })
                 .child(if running {
                     ui::button(SharedString::from(format!("c-stop-{id}-{name}")))
                         .xsmall()
@@ -4796,5 +4863,326 @@ impl Twc {
             out.push(row.into_any_element());
         }
         out
+    }
+}
+
+const TOOLS: [&str; 8] = [
+    "ping", "dig", "whois", "trace", "port", "tls", "http", "iperf3",
+];
+const RECORDS: [&str; 8] = ["A", "AAAA", "MX", "NS", "TXT", "CNAME", "SOA", "ANY"];
+
+impl Twc {
+    /// The diagnosis tab: the sampling of the server, then the network tools.
+    pub fn diagnose_tab(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut out = self.diagnose_system_tab(id, window, cx);
+        out.extend(self.tools_card(id, window, cx));
+        out
+    }
+
+    fn tools_card(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (tool, record, reverse) = self
+            .tool_pick
+            .get(&id)
+            .copied()
+            .unwrap_or(("ping", "A", false));
+        let (target, port) = match self.tool_inputs.get(&id) {
+            Some(p) => p.clone(),
+            None => {
+                let (a, b) = (self.tr("toolTarget"), self.tr("toolPort"));
+                let pair = (
+                    cx.new(|cx| InputState::new(window, cx).placeholder(a)),
+                    cx.new(|cx| InputState::new(window, cx).placeholder(b)),
+                );
+                self.tool_inputs.insert(id, pair.clone());
+                pair
+            }
+        };
+        let busy = self.m.is_busy(id, "nettool");
+        let chips = ui::row().gap_1().children(TOOLS.map(|name| {
+            ui::button(SharedString::from(format!("tool-{id}-{name}")))
+                .xsmall()
+                .label(self.tr(&format!("tool_{name}")))
+                .when(tool == name, |b| b.primary())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tool_pick.insert(id, (name, record, reverse));
+                    cx.notify();
+                }))
+        }));
+        let needs_port = matches!(tool, "port" | "tls" | "iperf3");
+        let mut inputs = ui::row()
+            .items_end()
+            .child(div().flex_1().min_w(px(220.)).child(Input::new(&target)))
+            .when(needs_port, |r| {
+                r.child(div().w(px(100.)).child(Input::new(&port)))
+            });
+        if tool == "dig" {
+            inputs = inputs.children(RECORDS.map(|rec| {
+                ui::button(SharedString::from(format!("rec-{id}-{rec}")))
+                    .xsmall()
+                    .label(rec)
+                    .when(record == rec, |b| b.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tool_pick.insert(id, (tool, rec, reverse));
+                        cx.notify();
+                    }))
+            }));
+        }
+        if tool == "iperf3" {
+            inputs = inputs.child(self.checkbox(
+                format!("iperf-rev-{id}"),
+                reverse,
+                cx,
+                move |this, on| {
+                    this.tool_pick.insert(id, (tool, record, on));
+                },
+            ));
+            inputs = inputs.child(ui::muted(cx, self.tr("toolReverse")));
+        }
+        let run = {
+            let (target, port) = (target.clone(), port.clone());
+            ui::button(SharedString::from(format!("tool-run-{id}")))
+                .primary()
+                .loading(busy)
+                .disabled(busy)
+                .label(self.tr("toolRun"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let host = target.read(cx).value().trim().to_owned();
+                    let number: Option<u64> = port.read(cx).value().trim().parse().ok();
+                    this.act(
+                        id,
+                        "nettool",
+                        json!({
+                            "tool": tool, "target": host, "port": number,
+                            "record": record, "seconds": 5, "reverse": reverse,
+                        }),
+                        window,
+                        cx,
+                    );
+                }))
+        };
+        let mut body = vec![
+            ui::muted(cx, self.tr("toolsNote")).into_any_element(),
+            chips.into_any_element(),
+            ui::muted(cx, self.tr(&format!("th_{tool}"))).into_any_element(),
+            inputs.child(run).into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["nettool"]));
+        if let Some(r) = self.m.result(id, "nettool").cloned() {
+            if let Some(pkg) = r["missing"].as_str().map(str::to_owned) {
+                let p = pkg.clone();
+                body.push(
+                    ui::row()
+                        .child(ui::callout(
+                            cx,
+                            cx.theme().warning,
+                            self.trf("toolMissing", &[("pkg", pkg.clone())]),
+                        ))
+                        .child(
+                            ui::button(SharedString::from(format!("tool-install-{id}")))
+                                .small()
+                                .primary()
+                                .label(self.trf("toolInstall", &[("pkg", pkg)]))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.install_programs(vec![id], vec![p.clone()], window, cx)
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            } else {
+                body.push(ui::pre(cx, s(&r, "text")).into_any_element());
+            }
+        }
+        vec![ui::card(cx, Some(self.tr("toolsTitle")), body).into_any_element()]
+    }
+
+    /// What removing a container would take, with the choices, once the plan has been read.
+    fn removal_card(&mut self, id: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (name, volumes, image) = self.removing.get(&id).cloned()?;
+        let plan = self
+            .m
+            .result(id, "docker-plan")
+            .filter(|r| s(&r["plan"], "name") == name)
+            .cloned();
+        let theme = cx.theme().clone();
+        let mut body = vec![
+            ui::heading(cx, self.trf("delTitle", &[("name", name.clone())])).into_any_element(),
+            ui::muted(cx, self.tr("delIntro")).into_any_element(),
+        ];
+        let Some(plan) = plan else {
+            match self.m.failed(id, "docker-plan") {
+                Some(job) => body.push(ui::banner(cx, s(job, "error"), true).into_any_element()),
+                None => body.push(ui::muted(cx, self.tr("delLoading")).into_any_element()),
+            }
+            body.push(self.cancel_removal(id, cx));
+            return Some(ui::card(cx, None, body).into_any_element());
+        };
+        if plan["plan"]["running"] == true {
+            body.push(ui::callout(cx, theme.warning, self.tr("delRunning")).into_any_element());
+        }
+        let own = list(&plan["volumes"]);
+        if own.is_empty() {
+            body.push(ui::muted(cx, self.tr("delNoVolumes")).into_any_element());
+        } else {
+            body.push(
+                self.checkbox(format!("del-vol-{id}"), volumes, cx, move |this, on| {
+                    if let Some(e) = this.removing.get_mut(&id) {
+                        e.1 = on;
+                    }
+                })
+                .label(self.trf("delVolumes", &[("n", own.len().to_string())]))
+                .into_any_element(),
+            );
+            body.push(
+                ui::muted(
+                    cx,
+                    own.iter()
+                        .map(|m| format!("{} → {}", s(m, "name"), s(m, "destination")))
+                        .collect::<Vec<_>>()
+                        .join("   "),
+                )
+                .into_any_element(),
+            );
+        }
+        for m in list(&plan["plan"]["mounts"]) {
+            let who = strings(&m["shared_with"]);
+            if s(&m, "kind") == "volume" && !who.is_empty() {
+                body.push(
+                    ui::muted(
+                        cx,
+                        self.trf(
+                            "delShared",
+                            &[("name", s(&m, "name")), ("who", who.join(", "))],
+                        ),
+                    )
+                    .into_any_element(),
+                );
+            } else if s(&m, "kind") == "bind" {
+                body.push(
+                    ui::muted(
+                        cx,
+                        self.trf(
+                            "delBind",
+                            &[("path", s(&m, "source")), ("dest", s(&m, "destination"))],
+                        ),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        let image_name = s(&plan["plan"], "image");
+        if plan["image_removable"] == true {
+            body.push(
+                self.checkbox(format!("del-img-{id}"), image, cx, move |this, on| {
+                    if let Some(e) = this.removing.get_mut(&id) {
+                        e.2 = on;
+                    }
+                })
+                .label(self.trf("delImage", &[("name", image_name.clone())]))
+                .into_any_element(),
+            );
+        } else {
+            body.push(
+                ui::muted(
+                    cx,
+                    self.trf(
+                        "delImageShared",
+                        &[
+                            ("name", image_name),
+                            (
+                                "who",
+                                strings(&plan["plan"]["image_shared_with"]).join(", "),
+                            ),
+                        ],
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+        let n = name.clone();
+        let summary = {
+            let mut lines = vec![format!("container {name}")];
+            if volumes {
+                lines.extend(own.iter().map(|m| format!("volume {}", s(m, "name"))));
+            }
+            if image && plan["image_removable"] == true {
+                lines.push(format!("image {}", s(&plan["plan"], "image")));
+            }
+            lines.join("\n")
+        };
+        body.push(
+            ui::row()
+                .child(
+                    ui::button(SharedString::from(format!("del-go-{id}")))
+                        .danger()
+                        .label(self.tr("delGo"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.finish_removal(
+                                id,
+                                n.clone(),
+                                volumes,
+                                image,
+                                summary.clone(),
+                                window,
+                                cx,
+                            )
+                        })),
+                )
+                .child(self.cancel_removal(id, cx))
+                .into_any_element(),
+        );
+        Some(ui::card(cx, None, body).into_any_element())
+    }
+
+    fn cancel_removal(&self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        ui::button(SharedString::from(format!("del-cancel-{id}")))
+            .label(self.tr("delCancel"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.removing.remove(&id);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_removal(
+        &mut self,
+        id: u64,
+        name: String,
+        volumes: bool,
+        image: bool,
+        summary: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let blocks = vec![Block::Pre(summary), Block::Text(self.tr("delIntro"))];
+        let done: Done = Box::new(move |twc, words, window, cx| {
+            let then: Cont = Box::new(move |twc, jobs, window, cx| {
+                if let Some(job) = jobs.first().filter(|j| j["state"] == "done") {
+                    twc.toast(NotificationType::Success, outcome(job), window, cx);
+                }
+                twc.removing.remove(&id);
+                twc.act(id, "docker", json!({}), window, cx);
+            });
+            twc.run(
+                "docker-remove",
+                &[id],
+                json!({"name": name, "volumes": volumes, "image": image}),
+                &words,
+                window,
+                cx,
+                Some(then),
+            );
+        });
+        self.consent(&["REMOVE"], blocks, &[id], true, done, window, cx);
     }
 }

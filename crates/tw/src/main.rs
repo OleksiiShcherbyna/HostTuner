@@ -70,6 +70,21 @@ enum Command {
         #[arg(long)]
         unit: Option<String>,
     },
+    /// A network tool run from this server (ping, dig, whois, trace, port, tls, http, iperf3).
+    Nettool {
+        #[arg(long, required = true)]
+        json: bool,
+        tool: String,
+        target: String,
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long, default_value = "A")]
+        record: String,
+        #[arg(long, default_value_t = 5)]
+        seconds: u32,
+        #[arg(long)]
+        reverse: bool,
+    },
     /// One reading of the server's counters (CPU, memory, disk, network) as JSON.
     Metrics {
         #[arg(long, required = true)]
@@ -348,6 +363,15 @@ fn main() -> anyhow::Result<()> {
         Command::Services { action } => remote::services_command(action)?,
         Command::Docker { action } => remote::docker_command(action)?,
         Command::Metrics { .. } => remote::metrics_command(),
+        Command::Nettool {
+            tool,
+            target,
+            port,
+            record,
+            seconds,
+            reverse,
+            ..
+        } => remote::nettool_command(&tool, &target, port, &record, seconds, reverse)?,
         Command::Logs {
             priority,
             since,

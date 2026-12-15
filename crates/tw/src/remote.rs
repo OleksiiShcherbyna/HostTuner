@@ -136,6 +136,20 @@ pub enum DockerAction {
     Stop { name: String },
     /// Restart one container after the word RESTART.
     Restart { name: String },
+    /// What removing one container would take with it (reads only).
+    Plan {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove one container, after the word REMOVE; with its own volumes and image on request.
+    Remove {
+        name: String,
+        #[arg(long)]
+        volumes: bool,
+        #[arg(long)]
+        image: bool,
+    },
 }
 
 pub fn docker_command(action: DockerAction) -> Result<()> {
@@ -156,6 +170,38 @@ pub fn docker_command(action: DockerAction) -> Result<()> {
         DockerAction::Start { name } => change_container("start", "START", &name)?,
         DockerAction::Stop { name } => change_container("stop", "STOP", &name)?,
         DockerAction::Restart { name } => change_container("restart", "RESTART", &name)?,
+        DockerAction::Plan { name, json } => {
+            let plan = docker::plan(&name)?;
+            if json {
+                print_json(&json!({
+                    "plan": plan,
+                    "volumes": plan.own_volumes(),
+                    "image_removable": plan.image_removable(),
+                }));
+            } else {
+                println!("{plan:#?}");
+            }
+        }
+        DockerAction::Remove {
+            name,
+            volumes,
+            image,
+        } => {
+            let plan = docker::plan(&name)?;
+            println!("Remove container {name}.");
+            if volumes {
+                for m in plan.own_volumes() {
+                    println!("Delete volume {} (its data is lost)", m.name);
+                }
+            }
+            if image && plan.image_removable() {
+                println!("Delete image {}", plan.image);
+            }
+            ask(&mut std::io::stdout(), "Type REMOVE:", "REMOVE")?;
+            for line in docker::remove(&name, volumes, image)? {
+                println!("{line}");
+            }
+        }
     }
     Ok(())
 }
@@ -181,6 +227,19 @@ pub fn logs_command(priority: &str, since: &str, lines: u32, unit: Option<&str>)
     print_json(&json!({
         "priority": priority, "since": since, "unit": unit.unwrap_or_default(), "lines": list,
     }));
+    Ok(())
+}
+
+pub fn nettool_command(
+    tool: &str,
+    target: &str,
+    port: Option<u16>,
+    record: &str,
+    seconds: u32,
+    reverse: bool,
+) -> Result<()> {
+    let outcome = tw_engine::nettools::run_tool(tool, target, port, record, seconds, reverse)?;
+    print_json(&serde_json::to_value(outcome)?);
     Ok(())
 }
 

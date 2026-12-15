@@ -887,7 +887,7 @@ impl App {
             Output::Json => serde_json::from_str(&stdout)
                 .map_err(|e| format!("the server's answer could not be read: {e}"))?,
             Output::Text => json!({"text": stdout}),
-            Output::Report => json!({"html": report::to_html(&stdout)}),
+            Output::Report => json!({"html": report::to_html(&stdout), "markdown": stdout}),
         })
     }
 }

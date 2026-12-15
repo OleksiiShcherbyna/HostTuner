@@ -423,6 +423,8 @@ pub const CATALOG: &[(&str, &[(&str, &str)])] = &[
             ("mtr-tiny", "mtr: traceroute and ping in one"),
             ("bind9-dnsutils", "dig and nslookup"),
             ("whois", "who owns a domain or an address"),
+            ("iputils-ping", "ping: does a host answer"),
+            ("openssl", "TLS tools and certificate checks"),
             ("traceroute", "the route to a host"),
             ("net-tools", "netstat and ifconfig"),
             ("tcpdump", "captures packets"),

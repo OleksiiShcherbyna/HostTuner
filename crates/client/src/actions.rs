@@ -196,6 +196,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "remove" => vec!["REMOVE"],
         "restart" | "docker-restart" => vec!["RESTART"],
         "docker-start" => vec!["START"],
+        "docker-remove" => vec!["REMOVE"],
         "docker-stop" => vec!["STOP"],
         "fix-apply" if text(params, "fix") == "ssh-password-off" => vec!["APPLY", "KEY LOGIN OK"],
         "fix-apply" => vec!["APPLY"],
@@ -262,6 +263,72 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             list(&["metrics", "--json"])
         }
         "docker" => list(&["docker", "list", "--json"]),
+        "nettool" => {
+            minutes = 2;
+            let tool = choice(
+                params,
+                "tool",
+                &[
+                    "ping", "dig", "whois", "trace", "port", "tls", "http", "iperf3",
+                ],
+            )?;
+            let target = text(params, "target").trim();
+            let ok = if tool == "http" {
+                target.starts_with("http://") || target.starts_with("https://")
+            } else {
+                !target.starts_with('-')
+            };
+            // A host name for most tools; an address with a path only for http.
+            let allowed = if tool == "http" {
+                "-._~:/?#[]@&=%+"
+            } else {
+                "-._:"
+            };
+            let plain = target.len() <= 500
+                && !target.is_empty()
+                && ok
+                && target
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || allowed.contains(c));
+            if !plain {
+                return Err(
+                    "The target must be a host name, an address or an http(s) address".into(),
+                );
+            }
+            let record = choice(
+                params,
+                "record",
+                &["A", "AAAA", "MX", "NS", "TXT", "CNAME", "SOA", "ANY"],
+            )
+            .unwrap_or("A");
+            let mut args = list(&["nettool", "--json", tool, target, "--record", record]);
+            if let Some(port) = params["port"].as_u64().filter(|p| (1..=65535).contains(p)) {
+                args.extend(["--port".to_owned(), port.to_string()]);
+            }
+            let seconds = params["seconds"].as_u64().unwrap_or(5).clamp(1, 30);
+            args.extend(["--seconds".to_owned(), seconds.to_string()]);
+            if params["reverse"] == true {
+                args.push("--reverse".into());
+            }
+            args
+        }
+        "docker-plan" => vec![
+            "docker".into(),
+            "plan".into(),
+            container(params)?,
+            "--json".into(),
+        ],
+        "docker-remove" => {
+            minutes = 3;
+            let mut args = vec!["docker".into(), "remove".into(), container(params)?];
+            if params["volumes"] == true {
+                args.push("--volumes".into());
+            }
+            if params["image"] == true {
+                args.push("--image".into());
+            }
+            args
+        }
         "logs" => {
             let priority = choice(params, "priority", &["err", "warning", "info"])?;
             let since = choice(params, "since", &["15m", "1h", "1d", "7d"])?;
@@ -456,7 +523,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
     // `tw apply` takes its words as arguments; the others ask on standard input.
     let words = match action {
         "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure"
-        | "docker-start" | "docker-stop" | "docker-restart" => words,
+        | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" => words,
         _ => Vec::new(),
     };
     Ok(Step {
@@ -563,6 +630,35 @@ mod tests {
         assert!(build("metrics", &json!({}), &[]).is_ok());
         let logs = build("docker-logs", &json!({"name":"web","tail":99999}), &[]).unwrap();
         assert_eq!(logs.args.last().map(String::as_str), Some("2000"));
+    }
+
+    #[test]
+    fn network_tools_and_removals_take_only_checked_arguments() {
+        let ok = json!({"tool":"dig","target":"example.com","record":"MX"});
+        let step = build("nettool", &ok, &[]).unwrap();
+        assert_eq!(step.args[..3], ["nettool", "--json", "dig"]);
+        for bad in [
+            json!({"tool":"rm","target":"x.com"}),
+            json!({"tool":"ping","target":"-f"}),
+            json!({"tool":"ping","target":"a b"}),
+            json!({"tool":"ping","target":"a;b"}),
+            json!({"tool":"http","target":"example.com"}),
+            json!({"tool":"ping","target":""}),
+        ] {
+            assert!(build("nettool", &bad, &[]).is_err(), "{bad}");
+        }
+        let p = json!({"name":"web","volumes":true,"image":true});
+        assert!(build("docker-remove", &p, &[]).is_err());
+        let step = build("docker-remove", &p, &consent(&["REMOVE"])).unwrap();
+        assert!(step.args.contains(&"--volumes".to_owned()));
+        assert!(
+            build(
+                "docker-remove",
+                &json!({"name":"--all"}),
+                &consent(&["REMOVE"])
+            )
+            .is_err()
+        );
     }
 
     #[test]

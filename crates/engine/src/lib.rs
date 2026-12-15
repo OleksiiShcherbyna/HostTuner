@@ -15,6 +15,7 @@ pub mod kernel;
 pub mod lowlat;
 pub mod metrics;
 pub mod monitor;
+pub mod nettools;
 pub mod network_guard;
 pub mod node;
 pub mod ops;

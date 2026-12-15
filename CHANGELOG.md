@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Diagnosis: network tools run from the server (ping, dig with a record type, whois, route, port check, the certificate of a site, HTTP timing by stage, iperf3); a missing program can be installed from the same place. `tw nettool`.
+- Containers: "Delete…" shows what belongs to the container (its volumes, its image, bind folders) and removes it with its own volumes and its image on request; whatever another container uses stays. `tw docker plan|remove`.
+- The report can be read in the program (rendered Markdown that scrolls and folds), not only saved. Real scrollbars on the page, the server list and the logs.
 - Programs: how a program that is not the apt package of its name got there is found out (another apt package, snap, files by hand in /usr/local) and shown; it can be uninstalled that way after typing REMOVE. Groups are folded (the first is open).
 - Containers: a compact table with a filter (all, running, stopped) and a search; logs open under the row, scroll inside and collapse. Fix: log lines were squeezed instead of scrolling.
 - Overview: segmented score bar and facts about the server in the head, ports with their programs coloured by reach, blocks rebuild at a narrow window. Security: a fix is one line until opened.

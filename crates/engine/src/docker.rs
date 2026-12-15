@@ -1,6 +1,7 @@
 //! Looking at Docker containers and starting, stopping or restarting one by name.
 //! Reading changes nothing. The three actions each touch exactly one container the person named,
-//! after the word typed in the client; nothing is created, removed or rebuilt.
+//! after the word typed in the client. A removal is planned first (`plan`): the container, its
+//! own volumes and its image, each only when nothing else uses it.
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::process::{Command, Stdio};
@@ -122,9 +123,218 @@ pub fn act(action: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Names Docker gives volumes and image ids; nothing that could be read as an option.
+fn plain(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.-:/@".contains(c))
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Mount {
+    /// `volume` or `bind`: a bind mount is a folder of the server and is never deleted.
+    pub kind: String,
+    pub name: String,
+    pub source: String,
+    pub destination: String,
+    /// The other containers that use the same volume. A shared volume is never deleted.
+    pub shared_with: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RemovalPlan {
+    pub name: String,
+    pub image: String,
+    pub image_id: String,
+    pub running: bool,
+    pub mounts: Vec<Mount>,
+    /// The other containers made from the same image.
+    pub image_shared_with: Vec<String>,
+}
+
+impl RemovalPlan {
+    /// The volumes that go with the container: its own, not shared.
+    pub fn own_volumes(&self) -> Vec<&Mount> {
+        self.mounts
+            .iter()
+            .filter(|m| m.kind == "volume" && m.shared_with.is_empty() && plain(&m.name))
+            .collect()
+    }
+    pub fn image_removable(&self) -> bool {
+        self.image_shared_with.is_empty() && plain(&self.image_id)
+    }
+}
+
+/// `inspected` is `docker inspect` of every container on the server.
+pub fn build_plan(name: &str, inspected: &[Value]) -> Result<RemovalPlan> {
+    ensure!(valid_name(name), "Unexpected container name");
+    let clean = |v: &Value| {
+        v["Name"]
+            .as_str()
+            .unwrap_or_default()
+            .trim_start_matches('/')
+            .to_owned()
+    };
+    let me = inspected
+        .iter()
+        .find(|c| clean(c) == name)
+        .context("There is no container of this name")?;
+    let image_id = me["Image"].as_str().unwrap_or_default().to_owned();
+    let others: Vec<&Value> = inspected.iter().filter(|c| clean(c) != name).collect();
+    let mounts = me["Mounts"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|m| {
+                    let kind = m["Type"].as_str().unwrap_or_default().to_owned();
+                    let volume = m["Name"].as_str().unwrap_or_default().to_owned();
+                    let shared_with = if kind == "volume" {
+                        others
+                            .iter()
+                            .filter(|o| {
+                                o["Mounts"].as_array().is_some_and(|ms| {
+                                    ms.iter()
+                                        .any(|x| x["Name"].as_str() == Some(volume.as_str()))
+                                })
+                            })
+                            .map(|o| clean(o))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    Mount {
+                        kind,
+                        name: volume,
+                        source: m["Source"].as_str().unwrap_or_default().to_owned(),
+                        destination: m["Destination"].as_str().unwrap_or_default().to_owned(),
+                        shared_with,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(RemovalPlan {
+        name: name.to_owned(),
+        image: me["Config"]["Image"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        running: me["State"]["Running"].as_bool().unwrap_or(false),
+        mounts,
+        image_shared_with: others
+            .iter()
+            .filter(|o| o["Image"].as_str() == Some(image_id.as_str()))
+            .map(|o| clean(o))
+            .collect(),
+        image_id,
+    })
+}
+
+/// What removing this container would take with it. Reads only.
+pub fn plan(name: &str) -> Result<RemovalPlan> {
+    ensure!(valid_name(name), "Unexpected container name");
+    let ids = docker(&["ps", "-a", "-q", "--no-trunc"])?;
+    ensure!(ids.status.success(), "docker ps failed");
+    let ids: Vec<String> = String::from_utf8_lossy(&ids.stdout)
+        .lines()
+        .map(str::to_owned)
+        .filter(|l| l.chars().all(|c| c.is_ascii_hexdigit()) && !l.is_empty())
+        .collect();
+    ensure!(!ids.is_empty(), "There are no containers");
+    let mut args = vec!["inspect"];
+    args.extend(ids.iter().map(String::as_str));
+    let out = docker(&args)?;
+    ensure!(
+        out.status.success(),
+        "docker inspect failed: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    let all: Vec<Value> =
+        serde_json::from_slice(&out.stdout).context("docker inspect answered oddly")?;
+    build_plan(name, &all)
+}
+
+/// Removes the container, then, when asked, its own volumes and its image. Planned again just
+/// before, so what goes is what the server holds now. Returns one line for each step.
+pub fn remove(name: &str, volumes: bool, image: bool) -> Result<Vec<String>> {
+    let plan = plan(name)?;
+    let mut done = Vec::new();
+    let out = docker(&["rm", "-f", name])?;
+    ensure!(
+        out.status.success(),
+        "docker rm failed: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    done.push(format!("Removed container {name}"));
+    let mut step = |what: String, args: &[&str]| {
+        match docker(args) {
+            Ok(o) if o.status.success() => done.push(what),
+            Ok(o) => done.push(format!(
+                "Could not remove {}: {}",
+                what.trim_start_matches("Removed "),
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+            Err(e) => done.push(format!("{e:#}")),
+        };
+    };
+    if volumes {
+        for m in plan.own_volumes() {
+            step(
+                format!("Removed volume {}", m.name),
+                &["volume", "rm", &m.name],
+            );
+        }
+    }
+    if image && plan.image_removable() {
+        step(
+            format!("Removed image {}", plan.image),
+            &["rmi", &plan.image_id],
+        );
+    }
+    Ok(done)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removal_takes_only_what_nothing_else_uses() {
+        let all: Vec<Value> = serde_json::from_str(
+            r#"[
+          {"Name":"/web","Image":"sha256:aa","Config":{"Image":"nginx:1"},"State":{"Running":true},
+           "Mounts":[{"Type":"volume","Name":"webdata","Source":"/v/webdata","Destination":"/data"},
+                     {"Type":"volume","Name":"shared","Source":"/v/shared","Destination":"/s"},
+                     {"Type":"bind","Name":"","Source":"/srv/site","Destination":"/site"}]},
+          {"Name":"/worker","Image":"sha256:aa","Config":{"Image":"nginx:1"},"State":{"Running":false},
+           "Mounts":[{"Type":"volume","Name":"shared","Source":"/v/shared","Destination":"/s"}]},
+          {"Name":"/db","Image":"sha256:bb","Config":{"Image":"pg"},"State":{"Running":true},"Mounts":[]}
+        ]"#,
+        )
+        .unwrap();
+        let p = build_plan("web", &all).unwrap();
+        assert!(p.running);
+        assert_eq!(p.image_shared_with, ["worker"]);
+        assert!(!p.image_removable());
+        let own: Vec<&str> = p.own_volumes().iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(own, ["webdata"]);
+        assert_eq!(p.mounts[1].shared_with, ["worker"]);
+        // A bind mount is a folder of the server: never on the list of what goes.
+        assert!(p.own_volumes().iter().all(|m| m.kind == "volume"));
+        let db = build_plan("db", &all).unwrap();
+        assert!(db.image_removable() && db.own_volumes().is_empty());
+        assert!(build_plan("nope", &all).is_err());
+        assert!(build_plan("--all", &all).is_err());
+    }
+
+    #[test]
+    fn what_goes_to_docker_is_a_plain_name() {
+        assert!(plain("webdata") && plain("sha256:abc") && plain("my.vol-1"));
+        assert!(!plain("-v") && !plain("a b") && !plain("a;b") && !plain(""));
+    }
 
     #[test]
     fn only_plain_names_reach_the_docker_command() {

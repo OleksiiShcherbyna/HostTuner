@@ -2,9 +2,11 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled, div, px, relative,
+    Stateful, Styled, div, px, relative,
 };
-use gpui_component::{ActiveTheme, StyledExt, button::Button, h_flex, tag::Tag, v_flex};
+use gpui_component::{
+    ActiveTheme, StyledExt, button::Button, h_flex, scroll::ScrollableElement, tag::Tag, v_flex,
+};
 use tw_client::digest::{Kind, classify};
 
 /// A button that is as wide as its label, wherever it stands. In a column a plain button
@@ -149,7 +151,10 @@ fn color_of(cx: &App, kind: Option<Kind>) -> gpui::Hsla {
 
 /// A log or a preview: monospace, one line each, the lines that matter in colour. It scrolls
 /// inside its own box so that a long log does not push the rest of the page away.
-pub fn pre(cx: &App, value: impl Into<SharedString>) -> Stateful<Div> {
+pub fn pre(
+    cx: &App,
+    value: impl Into<SharedString>,
+) -> gpui_component::scroll::Scrollable<Stateful<Div>> {
     let value: SharedString = value.into();
     let mut hash = 0u64;
     for b in value.bytes().take(256) {
@@ -161,7 +166,7 @@ pub fn pre(cx: &App, value: impl Into<SharedString>) -> Stateful<Div> {
         .w_full()
         .min_w_0()
         .max_h(px(320.))
-        .overflow_y_scroll()
+        .overflow_y_scrollbar()
         .px_3()
         .py_2()
         .rounded_md()
