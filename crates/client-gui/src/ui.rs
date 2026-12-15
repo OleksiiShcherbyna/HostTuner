@@ -198,34 +198,6 @@ pub fn meter(cx: &App, fraction: f32, color: gpui::Hsla) -> Div {
         )
 }
 
-/// A figure with its caption; the figure takes the colour of its meaning.
-pub fn stat(
-    cx: &App,
-    value: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    color: Option<gpui::Hsla>,
-) -> Div {
-    v_flex()
-        .gap_1()
-        .px_4()
-        .py_3()
-        .min_w(px(130.))
-        .flex_1()
-        .rounded_lg()
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar)
-        .child(
-            div()
-                .text_2xl()
-                .font_semibold()
-                .text_color(color.unwrap_or(cx.theme().foreground))
-                .child(value.into()),
-        )
-        .child(muted(cx, label).text_xs())
-}
-
-/// A figure with its caption, in a card of its own. `accent` tints the top edge.
 pub fn tile(
     cx: &App,
     value: impl Into<SharedString>,

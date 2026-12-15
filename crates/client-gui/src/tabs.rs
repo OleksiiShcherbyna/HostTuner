@@ -568,74 +568,235 @@ impl Twc {
         };
         // The score of this check, and how it moved since the one before.
         let score = o["score"].as_i64();
-        let score_label = match (score, o["score_prev"].as_i64()) {
-            (Some(now), Some(before)) if now != before => {
-                format!("{} ({:+})", self.tr("score"), now - before)
-            }
-            _ => self.tr("score").to_string(),
+        let delta = match (score, o["score_prev"].as_i64()) {
+            (Some(now), Some(before)) if now != before => Some(now - before),
+            _ => None,
         };
-        let tiles = ui::row()
-            .items_stretch()
-            .child(ui::stat(
-                cx,
-                score.map_or_else(|| unknown.to_owned(), |n| n.to_string()),
-                score_label,
-                score.map(|n| {
-                    if n >= 85 {
-                        good
-                    } else if n >= 60 {
-                        warn
-                    } else {
-                        bad
-                    }
-                }),
+        let score_color = score.map_or(cx.theme().muted_foreground, |n| {
+            if n >= 85 {
+                good
+            } else if n >= 60 {
+                warn
+            } else {
+                bad
+            }
+        });
+        let verdict = match score {
+            Some(n) if n >= 85 => self.tr("scoreGood"),
+            Some(n) if n >= 60 => self.tr("scoreOk"),
+            Some(_) => self.tr("scoreBad"),
+            None => self.tr("scoreWait"),
+        };
+        let problems = count("problem");
+        let warnings = count("warn");
+        let mut glow = score_color;
+        glow.a = 0.12;
+        let hero = h_flex()
+            .w_full()
+            .gap_6()
+            .p_5()
+            .items_center()
+            .rounded_xl()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(gpui::linear_gradient(
+                120.,
+                gpui::linear_color_stop(glow, 0.),
+                gpui::linear_color_stop(cx.theme().sidebar, 0.7),
             ))
-            .child(ui::stat(
-                cx,
-                pick(audited.then(|| count("problem").to_string())),
-                self.tr("problems"),
-                tint(audited.then(|| count("problem") as u64), bad),
-            ))
-            .child(ui::stat(
-                cx,
-                pick(audited.then(|| count("warn").to_string())),
-                self.tr("warnings"),
-                tint(audited.then(|| count("warn") as u64), warn),
-            ))
-            .child(ui::stat(
-                cx,
+            .child(
+                v_flex()
+                    .gap_1()
+                    .w(px(190.))
+                    .flex_none()
+                    .child(ui::label(cx, self.tr("score")))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_end()
+                            .child(
+                                div()
+                                    .text_size(px(56.))
+                                    .font_bold()
+                                    .line_height(gpui::relative(1.))
+                                    .text_color(score_color)
+                                    .child(
+                                        score.map_or_else(|| unknown.to_owned(), |n| n.to_string()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("/100"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .h(px(6.))
+                            .w_full()
+                            .rounded_full()
+                            .bg(cx.theme().border)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .w(gpui::relative(
+                                        score.unwrap_or(0).clamp(0, 100) as f32 / 100.,
+                                    ))
+                                    .bg(score_color),
+                            ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(verdict),
+                    )
+                    .child(
+                        ui::row()
+                            .child(ui::chip(
+                                if problems > 0 { bad } else { good },
+                                format!("{} {}", problems, self.tr("problems").to_lowercase()),
+                            ))
+                            .child(ui::chip(
+                                if warnings > 0 { warn } else { good },
+                                format!("{} {}", warnings, self.tr("warnings").to_lowercase()),
+                            ))
+                            .when_some(delta, |r, d| {
+                                r.child(ui::chip(
+                                    if d > 0 { good } else { bad },
+                                    format!("{d:+} {}", self.tr("sinceCheck")),
+                                ))
+                            }),
+                    )
+                    .child(ui::muted(
+                        cx,
+                        format!(
+                            "{} · {}",
+                            s(&o["scan"], "os"),
+                            gib(o["scan"]["memory_total_kib"].as_u64().unwrap_or(0))
+                        ),
+                    )),
+            );
+        out.push(hero.into_any_element());
+
+        // Four things that wait for the person, each a door to its tab.
+        let door = |key: &'static str,
+                    icon: &'static str,
+                    color: gpui::Hsla,
+                    value: String,
+                    label: String,
+                    note: String,
+                    tab: &'static str,
+                    cx: &mut Context<Self>| {
+            let mut hover = color;
+            hover.a = 0.9;
+            v_flex()
+                .id(SharedString::from(format!("door-{id}-{key}")))
+                .flex_1()
+                .min_w(px(170.))
+                .gap_2()
+                .p_4()
+                .rounded_xl()
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().sidebar)
+                .cursor_pointer()
+                .hover(move |s| s.border_color(hover))
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(ui::icon_tile(icon, color, 34.))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(label),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_semibold()
+                        .text_color(color)
+                        .child(value),
+                )
+                .child(ui::muted(cx, note).text_xs())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab = TABS.iter().position(|t| *t == tab).unwrap_or(0);
+                    cx.notify();
+                }))
+        };
+        let svc = o["services"].as_array().map(|a| a.len() as u64);
+        let doors = h_flex()
+            .w_full()
+            .gap_3()
+            .flex_wrap()
+            .child(door(
+                "updates",
+                "download",
+                tint(waiting, warn).unwrap_or(cx.theme().muted_foreground),
                 pick(waiting.map(|n| n.to_string())),
-                format!(
-                    "{} · {} {}",
-                    self.tr("updates"),
-                    if waiting.is_some() {
-                        security.to_string()
-                    } else {
-                        unknown.into()
-                    },
-                    self.tr("securityUpdates")
-                ),
-                tint(waiting, warn),
-            ))
-            .child(ui::stat(
+                self.tr("waitingUpdates"),
+                self.trf("securityN", &[("n", security.to_string())]),
+                "updates",
                 cx,
+            ))
+            .child(door(
+                "reboot",
+                "refresh-cw",
                 match o["reboot_required"].as_bool() {
-                    Some(true) => self.tr("yes"),
-                    Some(false) => self.tr("no"),
+                    Some(true) => warn,
+                    Some(false) => good,
+                    None => cx.theme().muted_foreground,
+                },
+                match o["reboot_required"].as_bool() {
+                    Some(true) => self.tr("rebootYes"),
+                    Some(false) => self.tr("rebootNo"),
                     None => unknown.into(),
                 },
-                self.tr("reboot"),
-                o["reboot_required"]
-                    .as_bool()
-                    .map(|r| if r { warn } else { good }),
-            ))
-            .child(ui::stat(
+                self.tr("rebootNeeded"),
+                self.tr("rebootNote"),
+                "overview",
                 cx,
-                pick(o["services"].as_array().map(|a| a.len().to_string())),
-                self.tr("toRestart"),
-                tint(o["services"].as_array().map(|a| a.len() as u64), warn),
+            ))
+            .child(door(
+                "services",
+                "server",
+                tint(svc, warn).unwrap_or(cx.theme().muted_foreground),
+                pick(svc.map(|n| n.to_string())),
+                self.tr("restartSvc"),
+                self.tr(if svc == Some(0) { "svcNone" } else { "svcWait" }),
+                "services",
+                cx,
+            ))
+            .child(door(
+                "security",
+                "shield-check",
+                if problems + warnings == 0 {
+                    good
+                } else if problems > 0 {
+                    bad
+                } else {
+                    warn
+                },
+                pick(audited.then(|| (problems + warnings).to_string())),
+                self.tr("toFix"),
+                self.tr("t_security"),
+                "security",
+                cx,
             ));
-        out.push(tiles.into_any_element());
+        out.push(doors.into_any_element());
 
         let rank = |a: &Value| match a["severity"].as_str() {
             Some("problem") => 0,
@@ -645,12 +806,20 @@ impl Twc {
         };
         let mut sorted = audit.clone();
         sorted.sort_by_key(rank);
-        let findings: Vec<AnyElement> = sorted
+        let notes_key = format!("notes-{id}");
+        let notes_open = self.open.contains(&notes_key);
+        let noted = sorted
             .iter()
+            .filter(|a| !matches!(a["severity"].as_str(), Some("problem" | "warn")))
+            .count();
+        let mut findings: Vec<AnyElement> = sorted
+            .iter()
+            .filter(|a| matches!(a["severity"].as_str(), Some("problem" | "warn")) || notes_open)
             .map(|a| {
                 let action = (a["fix"].as_str().is_some() || a["fix"] == true).then(|| {
                     ui::button(SharedString::from(format!("fix-{id}-{}", s(a, "text"))))
                         .xsmall()
+                        .primary()
                         .label(self.tr("fix"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.tab = TABS.iter().position(|t| *t == "security").unwrap_or(0);
@@ -663,6 +832,31 @@ impl Twc {
                 ui::finding(cx, &s(a, "severity"), &title, Some(why), action).into_any_element()
             })
             .collect();
+        if problems + warnings == 0 && audited {
+            findings.insert(
+                0,
+                ui::callout(cx, good, self.tr("allGood")).into_any_element(),
+            );
+        }
+        if noted > 0 {
+            findings.push(
+                ui::button(SharedString::from(format!("notes-toggle-{id}")))
+                    .xsmall()
+                    .ghost()
+                    .label(if notes_open {
+                        self.tr("hideNotes")
+                    } else {
+                        self.trf("infoNotes", &[("n", noted.to_string())])
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.open.remove(&notes_key) {
+                            this.open.insert(notes_key.clone());
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
         let scan = &o["scan"];
         let rows = vec![
             (self.tr("system"), s(scan, "os")),
@@ -743,7 +937,7 @@ impl Twc {
                     .into_any_element(),
             );
         }
-        let audit_card = ui::card(cx, Some(self.tr("audit")), {
+        let audit_card = ui::card(cx, Some(self.tr("toFix")), {
             let mut c = findings;
             c.push(ui::muted(cx, self.tr("serverText")).into_any_element());
             c
