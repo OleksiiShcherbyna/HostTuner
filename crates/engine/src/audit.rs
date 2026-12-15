@@ -14,12 +14,45 @@ pub enum Severity {
 
 #[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct AuditItem {
+    /// What kind of finding this is; one of `IDS`. Interfaces translate by it.
+    pub id: &'static str,
+    /// The variable parts of `text`, in the order they are named for this ID.
+    pub values: Vec<String>,
     pub area: &'static str,
     pub severity: Severity,
     pub text: String,
     /// ID for `tw fix preview <id>`. `None` means advice only.
     pub fix: Option<&'static str>,
 }
+
+pub const IDS: [&str; 26] = [
+    "cpu-mitigations-off",
+    "platform-unsupported",
+    "sshd-unreadable",
+    "ssh-root-password",
+    "ssh-root-off",
+    "ssh-root-keys",
+    "ssh-root-default",
+    "ssh-password-on",
+    "ssh-password-off",
+    "ssh-empty-passwords",
+    "ssh-pubkey-off",
+    "ssh-x11",
+    "ssh-max-auth",
+    "firewall-unknown",
+    "firewall-off",
+    "firewall-on",
+    "auto-updates-on",
+    "auto-updates-off",
+    "security-updates-none",
+    "security-updates-waiting",
+    "reboot-required",
+    "file-mode",
+    "file-owner",
+    "port-risky",
+    "port-open",
+    "service-risky",
+];
 
 /// Facts collected from files and fixed commands. Tests build this by hand.
 #[derive(Debug, Clone, Default)]
@@ -190,8 +223,10 @@ fn is_loopback(address: &str) -> bool {
 pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
     use Severity::*;
     let mut out = Vec::new();
-    let mut add = |area, severity, text: String, fix| {
+    let mut add = |id, area, severity, text: String, fix, values: Vec<String>| {
         out.push(AuditItem {
+            id,
+            values,
             area,
             severity,
             text,
@@ -204,108 +239,161 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
         .as_deref()
         .is_some_and(|s| s.contains("mitigations=off"))
     {
-        add("cpu", Problem, "Parameter mitigations=off: CPU vulnerability protection is disabled. Tunewright never disables it.".into(), None);
+        add("cpu-mitigations-off", "cpu", Problem, "Parameter mitigations=off: CPU vulnerability protection is disabled. Tunewright never disables it.".into(), None, Vec::new());
     }
     if !scan.supported_platform {
-        add("platform", Warn, "The OS or architecture is outside the tested support list; settings cannot be applied.".into(), None);
+        add("platform-unsupported", "platform", Warn, "The OS or architecture is outside the tested support list; settings cannot be applied.".into(), None, Vec::new());
     }
     // SSH
     match &facts.sshd {
         None => add(
+            "sshd-unreadable",
             "ssh",
             Info,
             "No SSH server configuration was found (sshd not installed, or not readable).".into(),
             None,
+            Vec::new(),
         ),
         Some(ssh) => {
             let get = |k: &str| ssh.get(k).map(String::as_str);
             match get("permitrootlogin") {
                 Some("yes") => add(
+                    "ssh-root-password",
                     "ssh",
                     Problem,
                     "Root can log in over SSH with a password (PermitRootLogin yes).".into(),
                     Some("ssh-root-login-off"),
+                    Vec::new(),
                 ),
-                Some("no") => add("ssh", Ok, "Root login over SSH is off.".into(), None),
+                Some("no") => add(
+                    "ssh-root-off",
+                    "ssh",
+                    Ok,
+                    "Root login over SSH is off.".into(),
+                    None,
+                    Vec::new(),
+                ),
                 Some(other) => add(
+                    "ssh-root-keys",
                     "ssh",
                     Ok,
                     format!("Root login over SSH: {other} (keys only)."),
                     None,
+                    vec![other.to_owned()],
                 ),
                 None => add(
+                    "ssh-root-default",
                     "ssh",
                     Info,
                     "PermitRootLogin is not set; the OpenSSH default applies (keys only).".into(),
                     None,
+                    Vec::new(),
                 ),
             }
             if get("passwordauthentication").unwrap_or("yes") == "yes" {
-                add("ssh", Warn, "Password login over SSH is on. Keys are safer, but only turn passwords off after a key login is verified in a new session.".into(), Some("ssh-password-off"));
+                add("ssh-password-on", "ssh", Warn, "Password login over SSH is on. Keys are safer, but only turn passwords off after a key login is verified in a new session.".into(), Some("ssh-password-off"), Vec::new());
             } else {
-                add("ssh", Ok, "Password login over SSH is off.".into(), None);
+                add(
+                    "ssh-password-off",
+                    "ssh",
+                    Ok,
+                    "Password login over SSH is off.".into(),
+                    None,
+                    Vec::new(),
+                );
             }
             if get("permitemptypasswords") == Some("yes") {
-                add("ssh", Problem, "Accounts with empty passwords may log in over SSH (PermitEmptyPasswords yes). Fix this in sshd_config by hand.".into(), None);
+                add("ssh-empty-passwords", "ssh", Problem, "Accounts with empty passwords may log in over SSH (PermitEmptyPasswords yes). Fix this in sshd_config by hand.".into(), None, Vec::new());
             }
             if get("pubkeyauthentication") == Some("no") {
-                add("ssh", Warn, "Key login over SSH is disabled.".into(), None);
+                add(
+                    "ssh-pubkey-off",
+                    "ssh",
+                    Warn,
+                    "Key login over SSH is disabled.".into(),
+                    None,
+                    Vec::new(),
+                );
             }
             if get("x11forwarding") == Some("yes") {
                 add(
+                    "ssh-x11",
                     "ssh",
                     Info,
                     "X11 forwarding is on. Turn it off if you do not need it.".into(),
                     None,
+                    Vec::new(),
                 );
             }
             if get("maxauthtries")
                 .and_then(|v| v.parse::<u32>().ok())
                 .is_some_and(|n| n > 6)
             {
-                add("ssh", Info, "MaxAuthTries is above 6.".into(), None);
+                add(
+                    "ssh-max-auth",
+                    "ssh",
+                    Info,
+                    "MaxAuthTries is above 6.".into(),
+                    None,
+                    Vec::new(),
+                );
             }
         }
     }
     // Firewall
     match scan.firewall.as_deref() {
-        None => add("firewall", Warn, "The firewall state could not be determined; check it by hand.".into(), None),
-        Some(s) if s.to_lowercase().contains("inactive") || s.contains("no rules found") => add(
+        None => add("firewall-unknown", "firewall", Warn, "The firewall state could not be determined; check it by hand.".into(), None, Vec::new()),
+        Some(s) if s.to_lowercase().contains("inactive") || s.contains("no rules found") => add("firewall-off", 
             "firewall", Warn,
-            "The firewall is off or has no active rules. `tw fix preview firewall-ufw` shows a plan that keeps SSH and every port that listens now open.".into(), Some("firewall-ufw")),
-        Some(_) => add("firewall", Ok, "A firewall with rules is active.".into(), None),
+            "The firewall is off or has no active rules. `tw fix preview firewall-ufw` shows a plan that keeps SSH and every port that listens now open.".into(), Some("firewall-ufw"), Vec::new()),
+        Some(_) => add("firewall-on", "firewall", Ok, "A firewall with rules is active.".into(), None, Vec::new()),
     }
     // Updates
     match facts.unattended_upgrades {
         Some(true) => add(
+            "auto-updates-on",
             "updates",
             Ok,
             "Automatic security updates are enabled.".into(),
             None,
+            Vec::new(),
         ),
         Some(false) | None => add(
+            "auto-updates-off",
             "updates",
             Warn,
             "Automatic security updates are not enabled (unattended-upgrades).".into(),
             Some("auto-updates-on"),
+            Vec::new(),
         ),
     }
     match facts.security_updates {
-        Some(0) => add("updates", Ok, "No pending security updates.".into(), None),
+        Some(0) => add(
+            "security-updates-none",
+            "updates",
+            Ok,
+            "No pending security updates.".into(),
+            None,
+            Vec::new(),
+        ),
         Some(n) => add(
+            "security-updates-waiting",
             "updates",
             Warn,
             format!("{n} security update(s) are waiting. Install them with apt."),
             None,
+            vec![n.to_string()],
         ),
         None => {}
     }
     if facts.reboot_required {
         add(
+            "reboot-required",
             "updates",
             Warn,
             "A reboot is required to finish updates.".into(),
             None,
+            Vec::new(),
         );
     }
     // Permissions
@@ -314,17 +402,21 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
         let shadow_open = path == "/etc/shadow" && mode & 0o007 != 0;
         if world_writable || shadow_open {
             add(
+                "file-mode",
                 "permissions",
                 Problem,
                 format!("{path} has mode {mode:04o}, which lets other users change or read it."),
                 None,
+                vec![path.clone(), format!("{mode:04o}")],
             );
         } else if *uid != 0 {
             add(
+                "file-owner",
                 "permissions",
                 Warn,
                 format!("{path} is not owned by root (uid {uid})."),
                 None,
+                vec![path.clone(), uid.to_string()],
             );
         }
     }
@@ -341,6 +433,7 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
         let who = l.process.as_deref().unwrap_or("unknown process");
         if let Some((_, name)) = RISKY_PORTS.iter().find(|(p, _)| *p == l.port) {
             add(
+                "port-risky",
                 "ports",
                 Warn,
                 format!(
@@ -348,13 +441,16 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
                     l.port
                 ),
                 None,
+                vec![(*name).to_owned(), l.port.to_string(), who.to_owned()],
             );
         } else {
             add(
+                "port-open",
                 "ports",
                 Info,
                 format!("Port {} is open to the network ({who}).", l.port),
                 None,
+                vec![l.port.to_string(), who.to_owned()],
             );
         }
     }
@@ -363,12 +459,14 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
         for s in services {
             if RISKY_SERVICES.iter().any(|r| s.starts_with(r)) {
                 add(
+                    "service-risky",
                     "services",
                     Warn,
                     format!(
                         "The service {s} is running; it sends data in clear text or is rarely needed."
                     ),
                     None,
+                    vec![s.clone()],
                 );
             }
         }

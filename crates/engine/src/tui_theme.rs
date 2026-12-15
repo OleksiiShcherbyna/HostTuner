@@ -558,52 +558,16 @@ fn highlight_line(line: &str) -> Line<'static> {
     Line::from(Span::styled(line.to_owned(), style))
 }
 
-/// Short description of each purpose for the start screen: (what we check, what may change).
-pub fn purpose_info(id: &str) -> (&'static str, &'static [&'static str]) {
-    match id {
-        "web" => (
-            "A site or API that many clients connect to.",
-            &[
-                "Connection queue size (net.core.somaxconn), only if the queue overflowed",
-                "Network measurements with iperf3 when a peer is given",
-            ],
-        ),
-        "database" => (
-            "PostgreSQL, MySQL/MariaDB, MongoDB or Redis.",
-            &[
-                "Swappiness, only with a running database and swap pressure",
-                "Disk scheduler; huge pages and THP are shown, never changed",
-            ],
-        ),
-        "blockchain" => (
-            "Ethereum execution and consensus clients, validators.",
-            &[
-                "Read-only node scan; keys are never read",
-                "Testnet by default; mainnet needs a typed confirmation",
-            ],
-        ),
-        "low-latency" => (
-            "Trading, audio, real-time work.",
-            &[
-                "CPU governor and disk scheduler where the hardware allows",
-                "Swappiness, only with swap pressure",
-            ],
-        ),
-        "files" => (
-            "SMB, NFS or FTP shares.",
-            &[
-                "Disk scheduler, only when a file service is running",
-                "Buffer sizes are advice only",
-            ],
-        ),
-        _ => (
-            "Not sure yet. Look around without changing anything.",
-            &[
-                "Shows what the server is and what could be improved",
-                "Nothing is applied in this mode",
-            ],
-        ),
-    }
+/// Short description of each purpose for the start screen: (what it is for, what we look at).
+pub fn purpose_info(id: &str) -> (&'static str, Vec<&'static str>) {
+    let purposes = &crate::about::ABOUT.purposes;
+    let purpose = purposes
+        .iter()
+        .find(|p| p.id == id)
+        .or_else(|| purposes.iter().find(|p| p.id == "common"));
+    purpose.map_or(("", Vec::new()), |p| {
+        (&p.about.en, p.looks.iter().map(|l| l.en.as_str()).collect())
+    })
 }
 
 #[cfg(test)]

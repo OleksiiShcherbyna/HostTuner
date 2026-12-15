@@ -582,18 +582,24 @@ mod tests {
     fn security_card_lists_problems_before_warnings_and_shows_fixes() {
         let items = vec![
             AuditItem {
+                id: "",
+                values: Vec::new(),
                 area: "updates",
                 severity: Severity::Warn,
                 text: "old".into(),
                 fix: None,
             },
             AuditItem {
+                id: "",
+                values: Vec::new(),
                 area: "ssh",
                 severity: Severity::Problem,
                 text: "root".into(),
                 fix: Some("ssh-root-login-off"),
             },
             AuditItem {
+                id: "",
+                values: Vec::new(),
                 area: "ssh",
                 severity: Severity::Ok,
                 text: "fine".into(),

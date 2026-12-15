@@ -392,6 +392,11 @@ fn main() -> anyhow::Result<()> {
                         "items": plan,
                         "pins": tw_engine::unattended::plan_lines(&plan),
                         "text": report::render_profile(&p, &s, &plan),
+                        "considered": report::considered(&p, &s, &plan),
+                        "checks": report::observed(&p, &s),
+                        "notes": report::notes(&profile, &s, &plan),
+                        "supported_platform": s.supported_platform,
+                        "virtualization": s.virtualization,
                         "baseline": baseline,
                     })
                 );

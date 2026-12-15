@@ -310,6 +310,8 @@ mod tests {
             ..Default::default()
         };
         let items = vec![audit::AuditItem {
+            id: "",
+            values: Vec::new(),
             area: "ssh",
             severity: audit::Severity::Problem,
             text: "a | b".into(),

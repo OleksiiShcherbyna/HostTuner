@@ -469,6 +469,8 @@ mod tests {
 
     fn item(fix: Option<&'static str>) -> AuditItem {
         AuditItem {
+            id: "",
+            values: Vec::new(),
             area: "ssh",
             severity: Severity::Problem,
             text: "root".into(),

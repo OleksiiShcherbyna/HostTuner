@@ -290,28 +290,23 @@ pub fn run() -> anyhow::Result<()> {
                     Line::from(""),
                     Line::from(Span::styled("What Tunewright looks at", Style::default().add_modifier(Modifier::BOLD))),
                 ];
-                for c in changes { info.push(Line::from(vec![Span::styled("  • ", Style::default().fg(DIM)), Span::raw(*c)])); }
+                for c in changes { info.push(Line::from(vec![Span::styled("  • ", Style::default().fg(DIM)), Span::raw(c)])); }
                 info.push(Line::from(""));
                 info.push(Line::from(Span::styled("How it works", Style::default().add_modifier(Modifier::BOLD))));
-                let flow = [
-                    ("Check the server", "read-only"),
-                    ("Measure before", "five runs"),
-                    ("Show a plan", "with risks"),
-                    ("Apply", "only after you confirm"),
-                    ("Measure after", "keep or roll back"),
-                ];
-                for (i, (step, note)) in flow.iter().enumerate() {
+                for (i, flow) in crate::about::ABOUT.flow.iter().enumerate() {
                     if i > 0 { info.push(Line::from(Span::styled("  │", Style::default().fg(crate::tui_theme::TRACK)))); }
                     info.push(Line::from(vec![
                         Span::styled("  ● ", Style::default().fg(crate::tui_theme::gradient(i as f64 / 4.0))),
-                        Span::raw(format!("{step:<18}")),
-                        Span::styled(*note, Style::default().fg(DIM)),
+                        Span::raw(format!("{:<18}", flow.step.en)),
+                        Span::styled(flow.note.en.as_str(), Style::default().fg(DIM)),
                     ]));
                 }
                 info.push(Line::from(""));
-                info.push(Line::from(Span::styled("Every change can be rolled back. Nothing is applied without your confirmation.", Style::default().fg(GOOD))));
-                if matches!(id, "blockchain") {
-                    info.push(Line::from(Span::styled("Never reads validator keys. Never restarts clients.", Style::default().fg(WARN))));
+                info.push(Line::from(Span::styled(crate::about::ABOUT.safety.en.as_str(), Style::default().fg(GOOD))));
+                {
+                    if let Some(warning) = crate::about::ABOUT.purposes.iter().find(|p| p.id == *id).and_then(|p| p.warning.as_ref()) {
+                        info.push(Line::from(Span::styled(warning.en.as_str(), Style::default().fg(WARN))));
+                    }
                 }
                 let info = hanging(info, panes[1].width.saturating_sub(FRAME_W));
                 scroll_panel(frame, panes[1], "About this choice", info, &mut scroll, focus == 2);

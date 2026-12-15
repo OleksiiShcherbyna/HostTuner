@@ -1,0 +1,609 @@
+{
+ "purposes": [
+  {
+   "id": "web",
+   "title": {
+    "en": "Website",
+    "ru": "Веб-сайт"
+   },
+   "about": {
+    "en": "A site or API that many clients connect to.",
+    "ru": "Сайт или API, к которому подключается много клиентов."
+   },
+   "looks": [
+    {
+     "en": "Connection queue size (net.core.somaxconn), only if the queue overflowed",
+     "ru": "Размер очереди соединений (net.core.somaxconn), только если очередь переполнялась"
+    },
+    {
+     "en": "Network measurements with iperf3 when a peer is given",
+     "ru": "Замер сети iperf3, если задан второй узел"
+    }
+   ]
+  },
+  {
+   "id": "database",
+   "title": {
+    "en": "Database",
+    "ru": "База данных"
+   },
+   "about": {
+    "en": "PostgreSQL, MySQL/MariaDB, MongoDB or Redis.",
+    "ru": "PostgreSQL, MySQL/MariaDB, MongoDB или Redis."
+   },
+   "looks": [
+    {
+     "en": "Swappiness, only with a running database and swap pressure",
+     "ru": "Swappiness: только если база запущена и память уходит в swap"
+    },
+    {
+     "en": "Disk scheduler; huge pages and THP are shown, never changed",
+     "ru": "Планировщик диска; huge pages и THP только показываются, не меняются"
+    }
+   ]
+  },
+  {
+   "id": "blockchain",
+   "title": {
+    "en": "Blockchain node",
+    "ru": "Блокчейн-нода"
+   },
+   "about": {
+    "en": "Ethereum execution and consensus clients, validators.",
+    "ru": "Клиенты Ethereum (execution и consensus), валидаторы."
+   },
+   "looks": [
+    {
+     "en": "Read-only node scan; keys are never read",
+     "ru": "Проверка ноды только чтением; ключи никогда не читаются"
+    },
+    {
+     "en": "Testnet by default; mainnet needs a typed confirmation",
+     "ru": "По умолчанию тестовая сеть; для mainnet нужно отдельное подтверждение"
+    }
+   ],
+   "warning": {
+    "en": "Never reads validator keys. Never restarts clients.",
+    "ru": "Ключи валидатора не читаются. Клиенты не перезапускаются."
+   }
+  },
+  {
+   "id": "low-latency",
+   "title": {
+    "en": "Low latency",
+    "ru": "Низкая задержка"
+   },
+   "about": {
+    "en": "Trading, audio, real-time work.",
+    "ru": "Трейдинг, звук, задачи реального времени."
+   },
+   "looks": [
+    {
+     "en": "CPU governor and disk scheduler where the hardware allows",
+     "ru": "Режим частоты CPU и планировщик диска, где позволяет железо"
+    },
+    {
+     "en": "Swappiness, only with swap pressure",
+     "ru": "Swappiness: только если память уходит в swap"
+    }
+   ]
+  },
+  {
+   "id": "files",
+   "title": {
+    "en": "File server",
+    "ru": "Файловый сервер"
+   },
+   "about": {
+    "en": "SMB, NFS or FTP shares.",
+    "ru": "Общие папки SMB, NFS или FTP."
+   },
+   "looks": [
+    {
+     "en": "Disk scheduler, only when a file service is running",
+     "ru": "Планировщик диска: только если файловая служба запущена"
+    },
+    {
+     "en": "Buffer sizes are advice only",
+     "ru": "Размеры буферов: только советы"
+    }
+   ]
+  },
+  {
+   "id": "common",
+   "title": {
+    "en": "Not sure (diagnostics only)",
+    "ru": "Не уверен (только диагностика)"
+   },
+   "about": {
+    "en": "Not sure yet. Look around without changing anything.",
+    "ru": "Пока не ясно. Осмотреться, ничего не меняя."
+   },
+   "looks": [
+    {
+     "en": "Shows what the server is and what could be improved",
+     "ru": "Показывает, что это за сервер и что можно улучшить"
+    },
+    {
+     "en": "Nothing is applied in this mode",
+     "ru": "В этом режиме ничего не применяется"
+    }
+   ]
+  }
+ ],
+ "flow": [
+  {
+   "step": {
+    "en": "Check the server",
+    "ru": "Проверка сервера"
+   },
+   "note": {
+    "en": "read-only",
+    "ru": "только чтение"
+   }
+  },
+  {
+   "step": {
+    "en": "Measure before",
+    "ru": "Замер «до»"
+   },
+   "note": {
+    "en": "five runs",
+    "ru": "пять прогонов"
+   }
+  },
+  {
+   "step": {
+    "en": "Show a plan",
+    "ru": "План"
+   },
+   "note": {
+    "en": "with risks",
+    "ru": "с рисками"
+   }
+  },
+  {
+   "step": {
+    "en": "Apply",
+    "ru": "Применение"
+   },
+   "note": {
+    "en": "only after you confirm",
+    "ru": "только после подтверждения"
+   }
+  },
+  {
+   "step": {
+    "en": "Measure after",
+    "ru": "Замер «после»"
+   },
+   "note": {
+    "en": "keep or roll back",
+    "ru": "оставить или откатить"
+   }
+  }
+ ],
+ "safety": {
+  "en": "Every change can be rolled back. Nothing is applied without your confirmation.",
+  "ru": "Любое изменение можно откатить. Без вашего подтверждения ничего не применяется."
+ },
+ "evidence": {
+  "bare-metal": {
+   "en": "a physical server, not a virtual machine",
+   "ru": "физический сервер, не виртуальная машина"
+  },
+  "swap-pressure": {
+   "en": "memory pages being swapped in right now",
+   "ru": "память прямо сейчас читается из swap"
+  },
+  "nvme": {
+   "en": "an NVMe disk",
+   "ru": "диск NVMe"
+  },
+  "database": {
+   "en": "a running database",
+   "ru": "запущенная база данных"
+  },
+  "file-server": {
+   "en": "a running file service (SMB, NFS, FTP)",
+   "ru": "запущенная файловая служба (SMB, NFS, FTP)"
+  }
+ },
+ "reasons": {
+  "apply": {
+   "en": "Conditions are met",
+   "ru": "Условия выполнены"
+  },
+  "already": {
+   "en": "The value is already set",
+   "ru": "Значение уже выставлено"
+  },
+  "unavailable": {
+   "en": "The interface or the needed value is unavailable",
+   "ru": "Интерфейс или нужное значение недоступны"
+  },
+  "no-grounds": {
+   "en": "No grounds for a change. Check the load and the application's queue limit",
+   "ru": "Оснований для изменения нет. Проверьте нагрузку и лимит очереди самого приложения"
+  },
+  "missing": {
+   "en": "Required evidence is missing",
+   "ru": "Нет нужных признаков"
+  },
+  "conflict": {
+   "en": "Another program manages this setting",
+   "ru": "Этим параметром управляет другая программа"
+  }
+ },
+ "audit": {
+  "cpu-mitigations-off": {
+   "en": {
+    "title": "CPU vulnerability protection is off",
+    "why": "The kernel runs with mitigations=off. Tunewright never does this."
+   },
+   "ru": {
+    "title": "Защита от уязвимостей процессора выключена",
+    "why": "Ядро запущено с mitigations=off. Tunewright этого никогда не делает: уберите параметр из загрузчика."
+   }
+  },
+  "platform-unsupported": {
+   "en": {
+    "title": "Unsupported system",
+    "why": "Settings cannot be applied here."
+   },
+   "ru": {
+    "title": "Система не из списка поддерживаемых",
+    "why": "Проверки работают, но настройки здесь не применяются."
+   }
+  },
+  "sshd-unreadable": {
+   "en": {
+    "title": "No SSH server settings",
+    "why": "sshd is not installed or its configuration cannot be read."
+   },
+   "ru": {
+    "title": "Настройки SSH не найдены",
+    "why": "sshd не установлен или его конфигурацию не прочитать."
+   }
+  },
+  "ssh-root-password": {
+   "en": {
+    "title": "Root can log in with a password",
+    "why": "Password guessing against root gives the whole server away."
+   },
+   "ru": {
+    "title": "Root может входить по паролю",
+    "why": "Подбор пароля к root отдаёт весь сервер. Лучше входить под своим пользователем и через sudo."
+   }
+  },
+  "ssh-root-off": {
+   "en": {
+    "title": "Root login is off",
+    "why": "Nothing to do."
+   },
+   "ru": {
+    "title": "Вход root по SSH закрыт",
+    "why": "Делать ничего не нужно."
+   }
+  },
+  "ssh-root-keys": {
+   "en": {
+    "title": "Root logs in with keys only",
+    "why": "Passwords are not accepted for root."
+   },
+   "ru": {
+    "title": "Root входит только по ключу",
+    "why": "Пароли для root не принимаются."
+   }
+  },
+  "ssh-root-default": {
+   "en": {
+    "title": "Root login: default",
+    "why": "The OpenSSH default applies: keys only."
+   },
+   "ru": {
+    "title": "Вход root: настройка по умолчанию",
+    "why": "Действует значение OpenSSH по умолчанию: только по ключу."
+   }
+  },
+  "ssh-password-on": {
+   "en": {
+    "title": "Password login is on",
+    "why": "Keys are safer. Turn passwords off only after a key login was verified in a new session."
+   },
+   "ru": {
+    "title": "Вход по паролю включён",
+    "why": "Ключи надёжнее паролей. Выключать пароли стоит только после того, как вход по ключу проверен в новом подключении."
+   }
+  },
+  "ssh-password-off": {
+   "en": {
+    "title": "Password login is off",
+    "why": "Nothing to do."
+   },
+   "ru": {
+    "title": "Вход по паролю выключен",
+    "why": "Делать ничего не нужно."
+   }
+  },
+  "ssh-empty-passwords": {
+   "en": {
+    "title": "Empty passwords are accepted",
+    "why": "Anyone can log in to an account without a password. Fix sshd_config by hand."
+   },
+   "ru": {
+    "title": "Разрешён вход с пустым паролем",
+    "why": "Любой может войти в учётную запись без пароля. Исправьте sshd_config вручную (PermitEmptyPasswords no)."
+   }
+  },
+  "ssh-pubkey-off": {
+   "en": {
+    "title": "Key login is disabled",
+    "why": "Keys are the safer way in."
+   },
+   "ru": {
+    "title": "Вход по ключу выключен",
+    "why": "Ключи — самый надёжный способ входа; включите PubkeyAuthentication."
+   }
+  },
+  "ssh-x11": {
+   "en": {
+    "title": "X11 forwarding is on",
+    "why": "Turn it off if it is not used."
+   },
+   "ru": {
+    "title": "Включён проброс X11",
+    "why": "Выключите, если он не нужен."
+   }
+  },
+  "ssh-max-auth": {
+   "en": {
+    "title": "Many login attempts allowed",
+    "why": "MaxAuthTries is above 6."
+   },
+   "ru": {
+    "title": "Много попыток входа за подключение",
+    "why": "MaxAuthTries больше 6: подбирать пароль проще."
+   }
+  },
+  "firewall-unknown": {
+   "en": {
+    "title": "Firewall state unknown",
+    "why": "Check it by hand."
+   },
+   "ru": {
+    "title": "Состояние файрвола не определено",
+    "why": "Проверьте вручную (ufw status, nft list ruleset)."
+   }
+  },
+  "firewall-off": {
+   "en": {
+    "title": "The firewall is off",
+    "why": "Every listening port is reachable. The fix keeps SSH and the ports that listen now open."
+   },
+   "ru": {
+    "title": "Файрвол выключен",
+    "why": "Все открытые порты доступны из сети. Исправление оставит открытыми SSH и порты, которые слушают сейчас."
+   }
+  },
+  "firewall-on": {
+   "en": {
+    "title": "A firewall is active",
+    "why": "It has rules."
+   },
+   "ru": {
+    "title": "Файрвол работает",
+    "why": "Правила есть."
+   }
+  },
+  "auto-updates-on": {
+   "en": {
+    "title": "Automatic security updates are on",
+    "why": "Nothing to do."
+   },
+   "ru": {
+    "title": "Автообновления безопасности включены",
+    "why": "Делать ничего не нужно."
+   }
+  },
+  "auto-updates-off": {
+   "en": {
+    "title": "No automatic security updates",
+    "why": "Security fixes wait until somebody installs them."
+   },
+   "ru": {
+    "title": "Автообновления безопасности выключены",
+    "why": "Исправления уязвимостей ждут, пока кто-нибудь их не установит."
+   }
+  },
+  "security-updates-none": {
+   "en": {
+    "title": "No security updates waiting",
+    "why": "The package lists show none."
+   },
+   "ru": {
+    "title": "Обновлений безопасности нет",
+    "why": "По спискам пакетов на сервере всё установлено."
+   }
+  },
+  "security-updates-waiting": {
+   "en": {
+    "title": "Security updates are waiting",
+    "why": "Install them on the Updates tab."
+   },
+   "ru": {
+    "title": "Ждут обновления безопасности",
+    "why": "Установите их на вкладке «Обновления»."
+   }
+  },
+  "reboot-required": {
+   "en": {
+    "title": "A reboot is needed",
+    "why": "Updates take full effect after it. Tunewright never reboots."
+   },
+   "ru": {
+    "title": "Нужна перезагрузка",
+    "why": "Обновления заработают полностью после неё. Tunewright сам не перезагружает."
+   }
+  },
+  "file-mode": {
+   "en": {
+    "title": "Unsafe file permissions",
+    "why": "Other users can change or read a system file."
+   },
+   "ru": {
+    "title": "Опасные права на системный файл",
+    "why": "Другие пользователи могут изменить или прочитать системный файл."
+   }
+  },
+  "file-owner": {
+   "en": {
+    "title": "System file not owned by root",
+    "why": "Its owner can change it."
+   },
+   "ru": {
+    "title": "Системный файл принадлежит не root",
+    "why": "Его владелец может менять файл."
+   }
+  },
+  "port-risky": {
+   "en": {
+    "title": "A service is exposed to the network",
+    "why": "Bind it to localhost or close it with the firewall unless clients need it."
+   },
+   "ru": {
+    "title": "Служба доступна из сети",
+    "why": "Привяжите её к localhost или закройте файрволом, если клиентам она не нужна."
+   }
+  },
+  "port-open": {
+   "en": {
+    "title": "Open port",
+    "why": "Reachable from the network if the firewall allows it."
+   },
+   "ru": {
+    "title": "Открытый порт",
+    "why": "Доступен из сети, если его не закрывает файрвол."
+   }
+  },
+  "service-risky": {
+   "en": {
+    "title": "An insecure or unneeded service is running",
+    "why": "It sends data in clear text or is rarely needed."
+   },
+   "ru": {
+    "title": "Работает небезопасная или лишняя служба",
+    "why": "Она передаёт данные открытым текстом или редко нужна."
+   }
+  }
+ },
+ "ru": {
+  "Make the kernel less willing to swap out the memory a database is using.": "Уменьшить склонность ядра вытеснять в swap память, занятую базой данных.",
+  "Fewer swap-ins for database processes; the effect depends on load and RAM size.": "Меньше подкачек из swap для процессов базы; эффект зависит от нагрузки и объёма памяти.",
+  "Under memory pressure processes may be killed sooner; watch free memory.": "При нехватке памяти процессы могут быть завершены раньше; следите за свободной памятью.",
+  "No database is running, no swap is in use, or the host is short of RAM": "Нет запущенной базы, swap не используется или на сервере мало памяти",
+  "A database process is listening, swap is in use and pages were swapped in during the sample": "Процесс базы принимает соединения, swap занят, и во время замера страницы читались из swap",
+  "mq-deadline for rotating disks and none for non-rotating devices, only where supported.": "mq-deadline для вращающихся дисков и none для остальных, только где это поддерживается.",
+  "Possibly shorter waits for database I/O.": "Возможно, меньше ожидание ввода-вывода у базы.",
+  "The best scheduler depends on the workload. Lasts until reboot.": "Лучший планировщик зависит от нагрузки. Действует до перезагрузки.",
+  "The disk sits behind a controller or SAN that manages its own queues": "Диск за контроллером или SAN, который сам управляет очередями",
+  "A database is running and the scheduler is available": "База данных запущена, и планировщик доступен",
+  "A virtual disk does not show real controller behaviour.": "Виртуальный диск не показывает поведение настоящего контроллера.",
+  "Disks": "Диски",
+  "Show huge page support and the current reservation. The database must be configured to use them.": "Показать поддержку huge pages и текущий резерв. База должна быть настроена на их использование.",
+  "Reserving memory can leave other processes without RAM. The needed amount depends on the database settings, so Tunewright never picks it.": "Резерв памяти может оставить другие процессы без RAM. Нужный объём зависит от настроек базы, поэтому Tunewright его не выбирает.",
+  "Never changed automatically.": "Автоматически не меняется.",
+  "Huge pages": "Huge pages",
+  "Show the Transparent Huge Pages mode. Many databases recommend madvise or never.": "Показать режим Transparent Huge Pages. Многие базы рекомендуют madvise или never.",
+  "Changing it can help or hurt depending on the database; check its documentation first.": "Изменение может помочь или навредить в зависимости от базы; сначала сверьтесь с её документацией.",
+  "Transparent Huge Pages": "Transparent Huge Pages",
+  "mq-deadline for rotating arrays and none for non-rotating devices, only where supported.": "mq-deadline для массивов из вращающихся дисков и none для остальных, только где это поддерживается.",
+  "Fairer response times when many clients read at once.": "Более ровное время ответа, когда много клиентов читают одновременно.",
+  "The disks sit behind a controller that manages its own queues": "Диски за контроллером, который сам управляет очередями",
+  "SMB, NFS or FTP is being served and the scheduler is available": "Раздаются файлы по SMB, NFS или FTP, и планировщик доступен",
+  "TCP buffer sizes are changed only after an iperf3 run shows throughput below the link rate on a high-latency path. Tunewright never picks buffer sizes for you.": "Размеры TCP-буферов меняются только после того, как iperf3 покажет скорость ниже скорости линии на пути с большой задержкой. Tunewright не выбирает размеры буферов за вас.",
+  "Larger buffers use more memory per connection.": "Большие буферы занимают больше памяти на каждое соединение.",
+  "A local network test says nothing about a real link.": "Тест в локальной сети ничего не говорит о настоящем канале.",
+  "Network": "Сеть",
+  "Make the kernel less willing to swap out anonymous memory.": "Уменьшить склонность ядра вытеснять в swap память программ.",
+  "May reduce memory-related pauses; the effect depends on load and RAM size.": "Может уменьшить паузы, связанные с памятью; эффект зависит от нагрузки и объёма памяти.",
+  "Under memory pressure processes may be killed sooner; watch free memory and swap.": "При нехватке памяти процессы могут быть завершены раньше; следите за свободной памятью и swap.",
+  "Memory is tight, or the system is already killing processes for lack of memory": "Памяти мало, или система уже завершает процессы из-за её нехватки",
+  "vm.swappiness is available": "Доступен параметр vm.swappiness",
+  "Raise the upper limit of the queue of new network connections.": "Поднять верхний предел очереди новых сетевых соединений.",
+  "Can help only when overflows were measured and the application backlog is large enough.": "Помогает только если переполнения были измерены и очередь самого приложения достаточно велика.",
+  "Uses more memory for queues; the application's own limit must be checked.": "Очереди занимают больше памяти; нужно проверить и лимит самого приложения.",
+  "The application limits its queue below the system limit": "Приложение ограничивает очередь ниже системного предела",
+  "New overflows were seen and a known process has a full queue at the kernel limit": "Замечены новые переполнения, и у известного процесса очередь заполнена до предела ядра",
+  "Check whether the performance governor can be selected temporarily on all CPUs.": "Проверить, можно ли временно включить режим performance на всех ядрах.",
+  "Fewer delays when load grows": "Меньше задержек при росте нагрузки",
+  "Higher power use and heat; on a VPS the hypervisor usually controls the governor.": "Больше потребление энергии и нагрев; на VPS режимом обычно управляет гипервизор.",
+  "Power or cooling is limited": "Ограничены питание или охлаждение",
+  "The driver offers the selected mode": "Драйвер предлагает выбранный режим",
+  "Even if the interface is visible, QEMU does not confirm the frequencies and latency of a physical CPU.": "Даже если интерфейс виден, QEMU не подтверждает частоты и задержки физического процессора.",
+  "CPU": "Процессор",
+  "Read the IRQ counters and check whether irqbalance is present.": "Прочитать счётчики прерываний и проверить, есть ли irqbalance.",
+  "Pinning IRQs to CPUs without measurements can worsen latency and throughput.": "Привязка прерываний к ядрам без замеров может ухудшить задержку и пропускную способность.",
+  "The distribution of virtual IRQs does not prove how physical devices behave; affinity is never changed automatically.": "Распределение виртуальных прерываний ничего не доказывает про физические устройства; привязка автоматически не меняется.",
+  "Interrupts": "Прерывания",
+  "Show support and the current number of huge pages.": "Показать поддержку и текущее число huge pages.",
+  "Reserving memory can leave applications without RAM; the size depends on the application.": "Резерв памяти может оставить приложения без RAM; размер зависит от приложения.",
+  "QEMU does not model an application that uses huge pages; the reservation is never changed automatically.": "QEMU не моделирует приложение с huge pages; резерв автоматически не меняется.",
+  "Propose mq-deadline for a rotating disk and none for a non-rotating device, only where supported.": "Предложить mq-deadline для вращающегося диска и none для остальных, только где это поддерживается.",
+  "Possibly shorter waits for I/O operations": "Возможно, меньше ожидание ввода-вывода",
+  "The best scheduler depends on the controller and application queues; the change lasts only until reboot.": "Лучший планировщик зависит от контроллера и очередей приложения; изменение действует только до перезагрузки.",
+  "An external controller manages the queues, or latency is already tuned": "Очередями управляет внешний контроллер, или задержка уже настроена",
+  "The disk type is known and the chosen scheduler is available": "Тип диска известен, и выбранный планировщик доступен",
+  "A virtual disk does not show the latency or quirks of a physical drive.": "Виртуальный диск не показывает задержки и особенности физического накопителя.",
+  "Change the network backlog only after overflows were measured repeatedly and a socket was full.": "Менять сетевой backlog только после того, как переполнения измерены несколько раз и сокет был заполнен.",
+  "Global counters do not identify the guilty socket without checking the process and its backlog.": "Общие счётчики не называют виновный сокет без проверки процесса и его очереди.",
+  "The VM checks the queue mechanism; it does not predict real network throughput.": "Виртуальная машина проверяет механизм очереди; настоящую пропускную способность сети она не предсказывает.",
+  "Swap out active processes less eagerly.": "Реже вытеснять в swap активные процессы.",
+  "If RAM runs out the kernel may kill processes sooner; the effect depends on load and memory.": "Если память кончится, ядро может завершать процессы раньше; эффект зависит от нагрузки и памяти.",
+  "The VM checks that the parameter changes; an application gain is not confirmed without a controlled memory-pressure test.": "Виртуальная машина проверяет только то, что параметр меняется; выигрыш для приложения без контролируемого теста памяти не подтверждён.",
+  "Memory swapping": "Подкачка памяти",
+  "Make the kernel less willing to swap out memory that a node client is using.": "Уменьшить склонность ядра вытеснять в swap память клиента ноды.",
+  "Fewer swap-ins for client processes; the effect depends on load and RAM size.": "Меньше подкачек из swap для процессов клиента; эффект зависит от нагрузки и объёма памяти.",
+  "No swap is in use, or the host is short of RAM": "Swap не используется или на сервере мало памяти",
+  "Swap is in use and pages were swapped in during the sample": "Swap занят, и во время замера страницы читались из swap",
+  "Raise the limit of the queue of pending network connections.": "Поднять предел очереди ожидающих сетевых соединений.",
+  "May reduce dropped connections from peers during bursts.": "Может уменьшить число сброшенных соединений от пиров во время всплесков.",
+  "Uses more memory for queues; the client's own backlog setting must also allow it.": "Очереди занимают больше памяти; настройка очереди самого клиента тоже должна это позволять.",
+  "The application limits its own backlog below the system limit": "Приложение ограничивает свою очередь ниже системного предела",
+  "New listen-queue overflows were seen and a known process has a full queue at the kernel limit": "Замечены новые переполнения очереди, и у известного процесса она заполнена до предела ядра",
+  "Temporarily select the performance governor so the CPU does not slow down between attestations.": "Временно включить режим performance, чтобы процессор не замедлялся между аттестациями.",
+  "Steadier response time under changing load.": "Более ровное время ответа при меняющейся нагрузке.",
+  "Higher power use and heat. Lasts until reboot.": "Больше потребление энергии и нагрев. Действует до перезагрузки.",
+  "Power or cooling is limited; never on a VPS": "Ограничены питание или охлаждение; на VPS никогда",
+  "Bare metal, and the driver offers the governor": "Физический сервер, и драйвер предлагает этот режим",
+  "A virtual machine cannot confirm real CPU frequency or latency; this is skipped there.": "Виртуальная машина не может подтвердить настоящую частоту и задержку CPU; там это пропускается.",
+  "Use the none scheduler on NVMe devices, which have their own deep queues.": "Использовать планировщик none для NVMe: у них свои глубокие очереди.",
+  "Possibly lower I/O wait on the chain database disk.": "Возможно, меньше ожидание диска с базой блокчейна.",
+  "The device sits behind a controller that manages its own queues": "Устройство за контроллером, который сам управляет очередями",
+  "The device is NVMe and the scheduler is available": "Устройство NVMe, и планировщик доступен",
+  "A virtual disk does not show real NVMe behaviour.": "Виртуальный диск не показывает поведение настоящего NVMe.",
+  "Read IRQ counters and check whether irqbalance is present.": "Прочитать счётчики прерываний и проверить, есть ли irqbalance.",
+  "Pinning IRQs without measurements can make latency worse.": "Привязка прерываний без замеров может увеличить задержку.",
+  "Virtual IRQs do not describe physical devices; affinity is never changed automatically.": "Виртуальные прерывания не описывают физические устройства; привязка автоматически не меняется.",
+  "Show huge page support and the current reservation.": "Показать поддержку huge pages и текущий резерв.",
+  "Reserving memory can leave other processes without RAM.": "Резерв памяти может оставить другие процессы без RAM.",
+  "Raise the upper limit of the pending-connection queue only when overflows were recorded.": "Поднимать верхний предел очереди соединений только если были зафиксированы переполнения.",
+  "May reduce lost incoming connections during short bursts; an improvement is not guaranteed.": "Может уменьшить число потерянных входящих соединений при коротких всплесках; улучшение не гарантировано.",
+  "Extra queue state; it will not fix an application that accepts connections slowly.": "Дополнительное состояние очереди; приложению, которое медленно принимает соединения, это не поможет.",
+  "not supported / not visible": "не поддерживается или не видно",
+  "supported": "поддерживается",
+  "partly or not supported": "поддерживается частично или нет",
+  "counters unavailable": "счётчики недоступны",
+  "observation only": "только наблюдение",
+  "supported, no automatic change": "поддерживается, автоматически не меняется",
+  "interface unavailable": "интерфейс недоступен",
+  "no devices detected": "устройства не найдены",
+  "checked on detected devices": "проверено на найденных устройствах",
+  "supported when overflow is measured": "доступно, если измерено переполнение",
+  "Automatic recommendations are off: the OS or architecture is outside the support list.": "Автоматические рекомендации выключены: ОС или архитектура вне списка поддерживаемых.",
+  "The overflow counter is shared by the network namespace; no full TCP backlog with a known process and port was found. The setting is not offered.": "Счётчик переполнений общий для всего сетевого пространства; заполненной очереди с известным процессом и портом не найдено. Параметр не предлагается.",
+  "A candidate queue was found, but the application must request a backlog above the current limit. Check the application configuration; there is no automatic change without this evidence.": "Подходящая очередь найдена, но приложение должно само запросить очередь больше текущего предела. Проверьте его настройки; без этого признака ничего не меняется.",
+  "No growth of ListenOverflows was seen in the short interval; past accumulated values are not evidence of a current problem.": "За короткий интервал ListenOverflows не вырос; накопленные ранее значения не говорят о проблеме сейчас.",
+  "TuneD detected. It may change these settings again.": "Обнаружен TuneD: он может снова изменить эти параметры."
+ }
+}
