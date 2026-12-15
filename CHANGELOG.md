@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Mac window: the Updates tab says that the list comes from the last check; docs describe the tree, the palette and the shared connection.
+
 ## 0.1.4
 
 - Mac window: servers as a tree with folding groups; editor-style tabs; command palette (⌘K or the button); the list of updates opens at once from the last check and is a virtual list (only visible rows are drawn), as are long tables.

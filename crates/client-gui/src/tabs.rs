@@ -941,9 +941,16 @@ impl Twc {
                     })
                 })
         };
+        let from_cache = self.m.result(id, "updates").is_none();
         let Some(result) = self.m.result(id, "updates").cloned().or_else(cached) else {
             return out;
         };
+        if from_cache && let Some((at, _)) = self.m.overview.get(&id) {
+            out.push(
+                ui::muted(cx, format!("{} · {}", stamp(*at), self.tr("fromCheck")))
+                    .into_any_element(),
+            );
+        }
         let packages = list(&result["packages"]);
         if result["reboot_required"] == true {
             out.push(ui::banner(cx, self.tr("reboot"), false).into_any_element());
