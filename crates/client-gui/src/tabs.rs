@@ -1742,8 +1742,8 @@ impl Twc {
                             )
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .w(px(220.))
+                                    .flex_none()
                                     .truncate()
                                     .text_xs()
                                     .text_color(cx.theme().foreground)
