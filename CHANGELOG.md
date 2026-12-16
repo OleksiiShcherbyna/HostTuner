@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Logs (journal, services, containers, what has failed) mark errors and attacks red and suspicious lines yellow; the journal counts them and can show only those.
+- Fixed: the client's own check whether sudo needs a password no longer writes "a password is required" into the server's journal when a password is saved.
 - Files tab: download, edit, copy, move and delete buttons on every row; tick several to do them together (a folder or several files download as `.tar.gz`); text files can be edited, the version before is kept in `/var/backups/tunewright/edits`; search in the folder, new file. Folders already seen open at once, and nothing jumps under the pointer.
 - Much faster: what only reads now runs side by side on a server (before, everything waited in one line), answers show as soon as they arrive, and the SSH connection is kept for ten idle minutes.
 - Fixed: cleanup, folder deletion, firewall rules and container removal reported "the server's answer could not be read" although they had worked.

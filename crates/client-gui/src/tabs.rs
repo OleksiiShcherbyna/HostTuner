@@ -4788,7 +4788,7 @@ impl Twc {
                                 self.m.result(id, "docker-logs"),
                                 self.m.failed(id, "docker-logs"),
                             ) {
-                                (Some(done), _) => ui::pre(cx, s(done, "text")).into_any_element(),
+                                (Some(done), _) => ui::log(cx, &s(done, "text")).into_any_element(),
                                 (None, Some(job)) => {
                                     ui::banner(cx, s(job, "error"), true).into_any_element()
                                 }
@@ -5078,28 +5078,50 @@ impl Twc {
             return out;
         };
         let needle = find.read(cx).value().trim().to_lowercase();
-        let lines: Vec<String> = strings(&result["lines"])
+        use tw_client::loglevel::{Level, level as mark};
+        let found: Vec<String> = strings(&result["lines"])
             .into_iter()
             .filter(|l| needle.is_empty() || l.to_lowercase().contains(&needle))
             .collect();
-        let body: Vec<AnyElement> = if lines.is_empty() {
-            vec![ui::callout(cx, cx.theme().success, self.tr("logEmpty")).into_any_element()]
+        let bad = found.iter().filter(|l| mark(l) == Level::Bad).count();
+        let warn = found.iter().filter(|l| mark(l) == Level::Warn).count();
+        let only = self.log_marked.contains(&id);
+        let lines: Vec<String> = found
+            .into_iter()
+            .filter(|l| !only || mark(l) != Level::Plain)
+            .take(500)
+            .collect();
+        let summary = ui::row()
+            .child(ui::muted(
+                cx,
+                self.trf("logShown", &[("n", lines.len().to_string())]),
+            ))
+            .child(ui::badge(
+                "serious",
+                self.trf("logBad", &[("n", bad.to_string())]),
+            ))
+            .child(ui::badge(
+                "warn",
+                self.trf("logWarn", &[("n", warn.to_string())]),
+            ))
+            .child(
+                ui::button(SharedString::from(format!("log-marked-{id}")))
+                    .xsmall()
+                    .label(self.tr("logOnly"))
+                    .when(only, |b| b.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.log_marked.remove(&id) {
+                            this.log_marked.insert(id);
+                        }
+                        cx.notify();
+                    })),
+            );
+        let mut body = vec![summary.into_any_element()];
+        body.push(if lines.is_empty() {
+            ui::callout(cx, cx.theme().success, self.tr("logEmpty")).into_any_element()
         } else {
-            vec![
-                ui::muted(cx, self.trf("logShown", &[("n", lines.len().to_string())]))
-                    .into_any_element(),
-                ui::pre(
-                    cx,
-                    lines
-                        .iter()
-                        .take(500)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                )
-                .into_any_element(),
-            ]
-        };
+            ui::log(cx, &lines.join("\n")).into_any_element()
+        });
         out.push(ui::card(cx, None, body).into_any_element());
         out.push(ui::muted(cx, self.tr("logNewest")).into_any_element());
         out
@@ -6750,7 +6772,7 @@ impl Twc {
                                 .child(div().flex_1())
                                 .child(button),
                         )
-                        .child(ui::pre(cx, strings(&b["log"]).join("\n")))
+                        .child(ui::log(cx, &strings(&b["log"]).join("\n")))
                         .into_any_element(),
                 );
             }
@@ -7270,7 +7292,7 @@ impl Twc {
                     .result(id, "svc-log")
                     .and_then(|r| r["text"].as_str())
             {
-                row = row.child(ui::pre(cx, text.to_owned()));
+                row = row.child(ui::log(cx, text));
             }
             rows.push(row.into_any_element());
         }

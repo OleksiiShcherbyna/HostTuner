@@ -6,6 +6,7 @@ pub mod digest;
 pub mod i18n;
 pub mod keychain;
 pub mod keys;
+pub mod loglevel;
 pub mod model;
 pub mod pdf;
 pub mod report;

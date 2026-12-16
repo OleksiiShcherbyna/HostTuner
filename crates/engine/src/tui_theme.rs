@@ -536,6 +536,39 @@ fn highlight_line(line: &str) -> Line<'static> {
     {
         return Line::from(Span::styled(line.to_owned(), Style::default().fg(DIM)));
     }
+    // A line of a log starts with its time.
+    let logged = trimmed.starts_with(|c: char| c.is_ascii_digit())
+        || [
+            "Jan ", "Feb ", "Mar ", "Apr ", "May ", "Jun ", "Jul ", "Aug ", "Sep ", "Oct ", "Nov ",
+            "Dec ",
+        ]
+        .iter()
+        .any(|m| trimmed.starts_with(m));
+    let lower = trimmed.to_ascii_lowercase();
+    let says = |words: &[&str]| logged && words.iter().any(|w| lower.contains(w));
+    if says(&[
+        "error",
+        "fail",
+        "fatal",
+        "panic",
+        "denied",
+        "refused",
+        "segfault",
+        "out of memory",
+        "invalid user",
+    ]) {
+        return Line::from(Span::styled(line.to_owned(), Style::default().fg(BAD)));
+    }
+    if says(&[
+        "warn",
+        "timeout",
+        "timed out",
+        "reset by peer",
+        "unable",
+        "cannot",
+    ]) {
+        return Line::from(Span::styled(line.to_owned(), Style::default().fg(WARN)));
+    }
     let style = if upper_heading
         || trimmed.ends_with(':') && !trimmed.contains("  ") && trimmed.len() < 40
     {

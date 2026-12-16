@@ -8,6 +8,7 @@ use gpui_component::{
     ActiveTheme, StyledExt, button::Button, h_flex, scroll::ScrollableElement, tag::Tag, v_flex,
 };
 use tw_client::digest::{Kind, classify};
+use tw_client::loglevel::Level;
 
 /// A button that is as wide as its label, wherever it stands. In a column a plain button
 /// would stretch across the whole window.
@@ -153,6 +154,38 @@ fn color_of(cx: &App, kind: Option<Kind>) -> gpui::Hsla {
 
 /// A log or a preview: monospace, one line each, the lines that matter in colour. It scrolls
 /// inside its own box so that a long log does not push the rest of the page away.
+/// Lines of a log: trouble is red, what is worth a look is yellow.
+pub fn log(cx: &App, text: &str) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .w_full()
+        .p_2()
+        .rounded_md()
+        .bg(theme.muted)
+        .text_xs()
+        .font_family(theme.mono_font_family.clone())
+        .children(text.lines().map(|line| {
+            let color = match tw_client::loglevel::level(line) {
+                Level::Bad => Some(theme.danger),
+                Level::Warn => Some(theme.warning),
+                Level::Plain => None,
+            };
+            let row = div()
+                .w_full()
+                .px_1()
+                .border_l_2()
+                .child(SharedString::from(line.to_owned()));
+            match color {
+                Some(color) => {
+                    let mut ground = color;
+                    ground.a = 0.14;
+                    row.bg(ground).border_color(color)
+                }
+                None => row.border_color(gpui::transparent_black()),
+            }
+        }))
+}
+
 pub fn pre(
     cx: &App,
     value: impl Into<SharedString>,

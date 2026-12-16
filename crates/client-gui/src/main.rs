@@ -164,6 +164,8 @@ pub struct Twc {
     /// Where the file browser of each server is.
     pub file_views: HashMap<u64, files_tab::Browser>,
     pub shown_log: HashMap<u64, String>,
+    /// Journals narrowed to the marked lines.
+    pub log_marked: HashSet<u64>,
     /// The summary of all servers is shown while this server is the selected one.
     pub fleet: Option<Option<u64>>,
     pub prefs: tw_client::watch::Prefs,
@@ -415,6 +417,7 @@ impl Twc {
             people_inputs: HashMap::new(),
             file_views: HashMap::new(),
             shown_log: HashMap::new(),
+            log_marked: HashSet::new(),
             fleet: None,
             prefs: tw_client::watch::Prefs::load(&state::config_dir()),
             resizing: false,

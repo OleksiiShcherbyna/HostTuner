@@ -1140,7 +1140,7 @@ echo "TWC host $(uname -n)"
 echo "TWC os $(. /etc/os-release 2>/dev/null; echo "$PRETTY_NAME")"
 if [ "$(id -u)" != 0 ]; then
   if ! command -v sudo >/dev/null 2>&1; then echo "TWC sudo missing"
-  elif sudo -n -k true 2>/dev/null; then echo "TWC sudo nopasswd"
+  elif [ -z "$given" ] && sudo -n -k true 2>/dev/null; then echo "TWC sudo nopasswd"
   else echo "TWC sudo password"
   fi
 fi"#;
@@ -1197,7 +1197,11 @@ fn probe_server(target: &Target, sudo_password: &Secret) -> Result<Probe, Failur
             &mut |_, _| {},
         )
     };
-    let out = run(&format!("sh -c {}", ssh::quote(PROBE)), Vec::new())?;
+    // With a password at hand there is no need to try sudo without one: the server writes
+    // every such try into its journal as a refusal.
+    let given = if sudo_password.is_empty() { "" } else { "1" };
+    let script = format!("given={given}\n{PROBE}");
+    let out = run(&format!("sh -c {}", ssh::quote(&script)), Vec::new())?;
     if out.code != Some(0) {
         return Err(Failure {
             kind: ssh::failure_kind(&out.stderr),
