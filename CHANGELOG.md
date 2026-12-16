@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.8
 - macOS: the app says why it needs the local network, so that servers at home can be reached once allowed.
 - Categories in the server list: make, rename and delete them there; drag servers into them (ticked ones move together) or use the row's ⋯ menu.
 - Services: the buttons stand in columns, and the scrollbar no longer covers them.
