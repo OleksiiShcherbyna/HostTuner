@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Services: the buttons stand in columns, and the scrollbar no longer covers them.
+
 ## 0.2.7
 - The window now comes for Windows too (64-bit). It is new there and uses the system OpenSSH; passwords are not remembered between starts on Windows.
 - Files tab: controls of one size, grouped in two blocks.

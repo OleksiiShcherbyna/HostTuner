@@ -1996,7 +1996,7 @@ impl Twc {
                     .w_full()
                     .max_h(px(360.))
                     .overflow_y_scrollbar()
-                    .child(v_flex().w_full().children(rows))
+                    .child(v_flex().w_full().pr_4().children(rows))
                     .into_any_element(),
             );
         }
@@ -6904,7 +6904,7 @@ impl Twc {
                     .w_full()
                     .max_h(px(420.))
                     .overflow_y_scrollbar()
-                    .child(v_flex().w_full().gap_1().children(rows))
+                    .child(v_flex().w_full().gap_1().pr_4().children(rows))
                     .into_any_element(),
             );
         }
@@ -7128,7 +7128,7 @@ impl Twc {
                     .child(div().flex_1().text_sm().child(name))
                     .child(ui::muted(cx, stamp(a["time"].as_u64().unwrap_or(0))))
                     .child(ui::muted(cx, human(a["bytes"].as_u64().unwrap_or(0))))
-                    .child(button)
+                    .child(div().flex_none().child(button))
                     .into_any_element(),
             );
         }
@@ -7236,10 +7236,15 @@ impl Twc {
                     actions.push(("svc-disable", "DISABLE", "svDisable"));
                 }
             }
-            let mut buttons = ui::row().gap_1().justify_end();
+            let mut columns: [Option<AnyElement>; 3] = [None, None, None];
             for (action, word, label) in actions {
                 let label = self.tr(label);
-                buttons = buttons.child(self.ask_button(
+                let column = match action {
+                    "svc-restart" | "svc-start" => 0,
+                    "svc-stop" => 1,
+                    _ => 2,
+                };
+                let button = self.ask_button(
                     format!("{action}-{id}-{name}"),
                     label.clone(),
                     id,
@@ -7249,7 +7254,14 @@ impl Twc {
                     format!("{label}: {name}"),
                     "svc-list",
                     cx,
-                ));
+                );
+                columns[column] = Some(button.into_any_element());
+            }
+            // A button keeps to the top of what holds it, so each sits in a box of its own,
+            // and the box is what the row centres.
+            let mut buttons = ui::row().gap_1().flex_none().flex_nowrap();
+            for (width, button) in [112., 100., 128.].into_iter().zip(columns) {
+                buttons = buttons.child(h_flex().w(px(width)).justify_center().children(button));
             }
             let target = name.clone();
             let log_button = ui::button(SharedString::from(format!("sv-log-{id}-{name}")))
@@ -7283,8 +7295,14 @@ impl Twc {
                             .child(div().text_sm().truncate().child(name.clone()))
                             .child(ui::muted(cx, s(v, "about")).text_xs().truncate()),
                     )
-                    .child(buttons.flex_none())
-                    .child(log_button),
+                    .child(buttons)
+                    .child(
+                        h_flex()
+                            .w(px(60.))
+                            .flex_none()
+                            .justify_center()
+                            .child(log_button),
+                    ),
             );
             if log_of == name
                 && let Some(text) = self
@@ -7302,7 +7320,7 @@ impl Twc {
                     .w_full()
                     .max_h(px(480.))
                     .overflow_y_scrollbar()
-                    .child(v_flex().w_full().gap_1().children(rows))
+                    .child(v_flex().w_full().gap_1().pr_4().children(rows))
                     .into_any_element(),
             );
         }
