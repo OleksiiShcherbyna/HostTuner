@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.2.7
+- The window now comes for Windows too (64-bit). It is new there and uses the system OpenSSH; passwords are not remembered between starts on Windows.
 - Files tab: controls of one size, grouped in two blocks.
 - The file editor colours the syntax and numbers the lines; system files open in it too, read-only.
 - Fixed: a long tab description ran past the edge; the Files tab showed a raw key under its name.

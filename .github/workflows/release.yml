@@ -49,10 +49,36 @@ jobs:
           path: dist/Tunewright-*-window-linux-x86_64.tar.gz
           retention-days: 7
 
+  windows-window:
+    # The window for Windows, with the two tw beside it.
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@beta
+      - run: cargo build --release --locked
+        working-directory: crates/client-gui
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: app
+      - shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/client-gui/Cargo.toml | head -n 1)
+          cp crates/client-gui/target/release/twc.exe app/
+          cd app
+          7z a "../Tunewright-$version-window-windows-x86_64.zip" ./*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-window
+          path: Tunewright-*-window-windows-x86_64.zip
+          retention-days: 7
+
   publish-release:
     # Only for a tag.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, linux-window]
+    needs: [linux, linux-window, windows-window]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -64,7 +90,7 @@ jobs:
       - name: One checksum file for everything
         working-directory: files
         run: |
-          sha256sum Tunewright-*-server-linux-* Tunewright-*-window-linux-x86_64.tar.gz > SHA256SUMS
+          sha256sum Tunewright-*-server-linux-* Tunewright-*-window-linux-x86_64.tar.gz Tunewright-*-window-windows-x86_64.zip > SHA256SUMS
           sha256sum -c SHA256SUMS
           ls -l
       - name: Create the release
@@ -77,6 +103,7 @@ jobs:
           | I want | Download |
           |---|---|
           | The window for my Linux desktop (Intel or AMD) | **Tunewright-*-window-linux-x86_64.tar.gz**: unpack and run `./twc` in the folder (Ubuntu 24.04, Debian 13 or newer) |
+          | The window for Windows 10 or 11 (Intel or AMD) | **Tunewright-*-window-windows-x86_64.zip**: unpack and run `twc.exe` in the folder. New and not signed: if SmartScreen warns, "More info" -> "Run anyway" |
           | The terminal program (the full-screen TUI, `sudo tw`) on an Intel or AMD Linux server | **Tunewright-*-server-linux-x86_64** |
           | The same on an ARM Linux server (also Multipass on an Apple Silicon Mac) | **Tunewright-*-server-linux-aarch64** |
 

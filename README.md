@@ -11,7 +11,7 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
 ![Servers](https://img.shields.io/badge/servers-Ubuntu%2024.04%20%7C%20Debian%2013-E95420?logo=ubuntu&logoColor=white)
-![Window](https://img.shields.io/badge/window-macOS%20%7C%20Linux-555?logo=linux&logoColor=white)
+![Window](https://img.shields.io/badge/window-macOS%20%7C%20Linux%20%7C%20Windows-555?logo=linux&logoColor=white)
 
 [Install](#install) · [The window](#the-window-twc) · [The terminal](#the-terminal-sudo-tw) · [Safety](#safety) · [Built with](#built-with) · [Reference](docs/guide.md)
 
@@ -48,6 +48,7 @@ Take a file from **[Releases](https://github.com/OleksiiShcherbyna/tunewright/re
 | `tw` on a server, Intel or AMD | `Tunewright-*-server-linux-x86_64` |
 | `tw` on a server, ARM | `Tunewright-*-server-linux-aarch64` |
 | The window on a Linux desktop (x86-64) | `Tunewright-*-window-linux-x86_64.tar.gz` |
+| The window on Windows 10 or 11 (x86-64) | `Tunewright-*-window-windows-x86_64.zip` |
 | The window on a Mac (Apple Silicon) | `Tunewright-*-window-macos-arm64.dmg`, when the release has one |
 
 **On a server:**
