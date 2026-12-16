@@ -1256,7 +1256,10 @@ pub fn find_binary(chosen: Option<&Path>, arch: &str) -> Result<Option<PathBuf>,
             .filter(|p| {
                 p.file_name()
                     .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("tw-") && n.contains(arch))
+                    // `tw-...` is how the files were called up to 0.2.5.
+                    .is_some_and(|n| {
+                        (n.contains("-server-linux-") || n.starts_with("tw-")) && n.contains(arch)
+                    })
                     && is_linux_binary(p, arch)
             })
             .collect();

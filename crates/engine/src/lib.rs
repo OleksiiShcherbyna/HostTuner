@@ -1,5 +1,6 @@
 pub mod about;
 pub mod access;
+pub mod accounts;
 pub mod apply;
 pub mod audit;
 pub mod backup;
@@ -33,6 +34,7 @@ pub mod profiles;
 pub mod report;
 pub mod rollback;
 pub mod scan;
+pub mod services;
 pub mod software;
 pub mod tui;
 pub mod tui_care;

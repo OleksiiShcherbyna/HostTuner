@@ -388,6 +388,182 @@ pub fn delete_command(path: &str) -> Result<()> {
     })
 }
 
+#[derive(clap::Subcommand)]
+pub enum ServiceAction {
+    /// Every service, the failed and running first.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// The last lines one wrote.
+    Log { name: String },
+    /// After the word START.
+    Start { name: String },
+    /// After the word STOP. SSH and the network are never stopped.
+    Stop { name: String },
+    /// After the word RESTART.
+    Restart { name: String },
+    /// Start at boot, after the word ENABLE.
+    Enable { name: String },
+    /// Do not start at boot, after the word DISABLE.
+    Disable { name: String },
+}
+
+pub fn service_command(action: ServiceAction) -> Result<()> {
+    use tw_engine::services;
+    let (verb, word, name) = match action {
+        ServiceAction::List { json } => {
+            let list = services::list()?;
+            if json {
+                print_json(&json!(list));
+            } else {
+                for s in list {
+                    println!("{:<44} {:<9} {:<8} {}", s.name, s.sub, s.boot, s.about);
+                }
+            }
+            return Ok(());
+        }
+        ServiceAction::Log { name } => {
+            for line in services::log(&name)? {
+                println!("{line}");
+            }
+            return Ok(());
+        }
+        ServiceAction::Start { name } => ("start", "START", name),
+        ServiceAction::Stop { name } => ("stop", "STOP", name),
+        ServiceAction::Restart { name } => ("restart", "RESTART", name),
+        ServiceAction::Enable { name } => ("enable", "ENABLE", name),
+        ServiceAction::Disable { name } => ("disable", "DISABLE", name),
+    };
+    confirmed(word, &format!("{verb} {name}?"), || {
+        services::control(verb, &name)?;
+        Ok(format!("{name}: {verb} done."))
+    })
+}
+
+#[derive(clap::Subcommand)]
+pub enum AccountAction {
+    /// Who there is, their groups and keys.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// A new person who enters with an SSH key (word ADD).
+    Add {
+        name: String,
+        /// The public key, one line, in quotes.
+        #[arg(long)]
+        key: String,
+        #[arg(long)]
+        sudo: bool,
+    },
+    /// Another key for a person (word ADD).
+    Key { name: String, key: String },
+    /// Put a person in a group, or take out with --remove (word CHANGE).
+    Group {
+        name: String,
+        group: String,
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Switch an account off (word LOCK), or on again with --unlock. Nothing is deleted.
+    Lock {
+        name: String,
+        #[arg(long)]
+        unlock: bool,
+    },
+    /// Who may read and write a folder under /var/www, /srv, /opt or /home (word CHANGE).
+    Perms {
+        path: String,
+        #[arg(long)]
+        owner: String,
+        #[arg(long)]
+        group: String,
+        /// private (owner only), team (owner and group), public (everyone reads)
+        #[arg(long)]
+        access: String,
+    },
+}
+
+pub fn account_command(action: AccountAction) -> Result<()> {
+    use tw_engine::accounts;
+    match action {
+        AccountAction::List { json } => {
+            let found = accounts::read()?;
+            if json {
+                print_json(&json!(found));
+            } else {
+                for u in found.users {
+                    println!(
+                        "{:<20} keys: {:<3} {}{}",
+                        u.name,
+                        u.keys,
+                        u.groups.join(", "),
+                        if u.locked { "  (switched off)" } else { "" }
+                    );
+                }
+            }
+            Ok(())
+        }
+        AccountAction::Add { name, key, sudo } => {
+            let rights = if sudo {
+                " with sudo (full control)"
+            } else {
+                ""
+            };
+            confirmed("ADD", &format!("Create {name}{rights}?"), || {
+                accounts::add(&name, sudo, &key)?;
+                Ok(format!("{name} was created and can enter with that key."))
+            })
+        }
+        AccountAction::Key { name, key } => {
+            confirmed("ADD", &format!("Let this key enter as {name}?"), || {
+                accounts::add_key(&name, &key)?;
+                Ok(format!("The key was added to {name}."))
+            })
+        }
+        AccountAction::Group {
+            name,
+            group,
+            remove,
+        } => {
+            let question = if remove {
+                format!("Take {name} out of {group}?")
+            } else {
+                format!("Put {name} in {group}?")
+            };
+            confirmed("CHANGE", &question, || {
+                accounts::set_group(&name, &group, !remove)?;
+                Ok(format!("Done. It counts from the next login of {name}."))
+            })
+        }
+        AccountAction::Lock { name, unlock } => {
+            let (word, question) = if unlock {
+                ("UNLOCK", format!("Switch {name} on again?"))
+            } else {
+                ("LOCK", format!("Switch {name} off? Nothing is deleted."))
+            };
+            confirmed(word, &question, || {
+                accounts::set_locked(&name, !unlock)?;
+                Ok("Done.".to_owned())
+            })
+        }
+        AccountAction::Perms {
+            path,
+            owner,
+            group,
+            access,
+        } => confirmed(
+            "CHANGE",
+            &format!("Give {path} and everything in it to {owner}:{group}, access {access}?"),
+            || {
+                accounts::set_access(&path, &owner, &group, &access)?;
+                Ok("Done.".to_owned())
+            },
+        ),
+    }
+}
+
 pub fn health_command(json: bool) {
     let broken = tw_engine::health::read();
     if json {

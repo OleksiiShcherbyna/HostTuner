@@ -170,6 +170,44 @@ fn choice<'a>(params: &'a Value, key: &str, allowed: &[&str]) -> Result<&'a str,
         .ok_or_else(|| format!("unknown {key}"))
 }
 
+/// A service name that cannot be read as an option.
+fn unit(params: &Value) -> Result<String, String> {
+    let name = text(params, "name");
+    let plain = name.ends_with(".service")
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@._-\\:".contains(c));
+    plain
+        .then(|| name.to_owned())
+        .ok_or_else(|| "Unknown service".into())
+}
+
+/// A user or group name.
+fn person(params: &Value, key: &str) -> Result<String, String> {
+    let name = text(params, key);
+    let plain = !name.starts_with('-')
+        && !name.is_empty()
+        && name.len() <= 32
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
+    plain
+        .then(|| name.to_owned())
+        .ok_or_else(|| format!("Unexpected {key}"))
+}
+
+/// One line that looks like a public key; the server checks it again.
+fn public_key(params: &Value) -> Result<String, String> {
+    let key = text(params, "key").trim();
+    let plain = (key.starts_with("ssh-") || key.starts_with("ecdsa-") || key.starts_with("sk-"))
+        && key.len() < 2000
+        && !key.chars().any(char::is_control);
+    plain
+        .then(|| key.to_owned())
+        .ok_or_else(|| "This is not a public SSH key".into())
+}
+
 /// A full path without tricks; the server applies its own, stricter rules.
 fn folder_path(params: &Value) -> Result<&str, String> {
     let path = text(params, "path");
@@ -216,6 +254,15 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "cis-fix" => vec!["FIX"],
         "backup-setup" | "backup-off" => vec!["BACKUP"],
         "backup-restore" => vec!["RESTORE"],
+        "svc-start" => vec!["START"],
+        "svc-stop" => vec!["STOP"],
+        "svc-restart" => vec!["RESTART"],
+        "svc-enable" => vec!["ENABLE"],
+        "svc-disable" => vec!["DISABLE"],
+        "account-add" | "account-key" => vec!["ADD"],
+        "account-group" | "account-perms" => vec!["CHANGE"],
+        "account-lock" if params["unlock"] == true => vec!["UNLOCK"],
+        "account-lock" => vec!["LOCK"],
         "firewall" => vec!["FIREWALL"],
         "docker-stop" => vec!["STOP"],
         "fix-apply" if text(params, "fix") == "ssh-password-off" => vec!["APPLY", "KEY LOGIN OK"],
@@ -363,6 +410,66 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             list(&["compliance", flag, fix])
         }
         "health" => list(&["health", "--json"]),
+        "svc-list" => list(&["service", "list", "--json"]),
+        "svc-log" => {
+            output = Output::Text;
+            vec!["service".into(), "log".into(), unit(params)?]
+        }
+        "svc-start" | "svc-stop" | "svc-restart" | "svc-enable" | "svc-disable" => {
+            output = Output::Text;
+            let verb = action.trim_start_matches("svc-");
+            vec!["service".into(), verb.into(), unit(params)?]
+        }
+        "accounts" => list(&["account", "list", "--json"]),
+        "account-add" => {
+            output = Output::Text;
+            let mut args = list(&["account", "add"]);
+            args.push(person(params, "name")?);
+            args.extend(["--key".to_owned(), public_key(params)?]);
+            if params["sudo"] == true {
+                args.push("--sudo".into());
+            }
+            args
+        }
+        "account-key" => {
+            output = Output::Text;
+            vec![
+                "account".into(),
+                "key".into(),
+                person(params, "name")?,
+                public_key(params)?,
+            ]
+        }
+        "account-group" => {
+            output = Output::Text;
+            let mut args = list(&["account", "group"]);
+            args.push(person(params, "name")?);
+            args.push(person(params, "group")?);
+            if params["remove"] == true {
+                args.push("--remove".into());
+            }
+            args
+        }
+        "account-lock" => {
+            output = Output::Text;
+            let mut args = list(&["account", "lock"]);
+            args.push(person(params, "name")?);
+            if params["unlock"] == true {
+                args.push("--unlock".into());
+            }
+            args
+        }
+        "account-perms" => {
+            output = Output::Text;
+            minutes = 30;
+            let mut args = list(&["account", "perms"]);
+            args.push(folder_path(params)?.to_owned());
+            args.extend(["--owner".to_owned(), person(params, "owner")?]);
+            args.extend(["--group".to_owned(), person(params, "group")?]);
+            let access = choice(params, "access", &["private", "team", "public"])?;
+            args.extend(["--access".to_owned(), access.to_owned()]);
+            args
+        }
         "backup" => list(&["backup", "status", "--json"]),
         "backup-setup" => {
             output = Output::Text;
@@ -678,7 +785,9 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure"
         | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" | "clean"
         | "firewall" | "delete" | "rotate-add" | "rotate-remove" | "cis-fix" | "cis-undo"
-        | "backup-setup" | "backup-off" | "backup-restore" => words,
+        | "backup-setup" | "backup-off" | "backup-restore" | "svc-start" | "svc-stop"
+        | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
+        | "account-group" | "account-lock" | "account-perms" => words,
         _ => Vec::new(),
     };
     Ok(Step {

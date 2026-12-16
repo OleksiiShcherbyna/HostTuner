@@ -111,6 +111,16 @@ enum Command {
         #[command(subcommand)]
         action: remote::BackupAction,
     },
+    /// System services: list, last lines, start, stop, restart, on or off at boot.
+    Service {
+        #[command(subcommand)]
+        action: remote::ServiceAction,
+    },
+    /// People on the server: add, keys, groups, switch off, access to folders.
+    Account {
+        #[command(subcommand)]
+        action: remote::AccountAction,
+    },
     /// The sizes inside one folder, largest first, as JSON.
     Tree {
         path: String,
@@ -435,6 +445,8 @@ fn main() -> anyhow::Result<()> {
         Command::Tree { path } => remote::tree_command(&path)?,
         Command::Delete { path } => remote::delete_command(&path)?,
         Command::Health { json } => remote::health_command(json),
+        Command::Service { action } => remote::service_command(action)?,
+        Command::Account { action } => remote::account_command(action)?,
         Command::Firewall {
             action,
             port,
