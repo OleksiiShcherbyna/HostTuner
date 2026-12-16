@@ -45,7 +45,7 @@ The binary is static: no Rust, no libraries. A SHA256 sum shows the file was not
 
 ## The window: `twc`
 
-It manages one or several servers over your own `ssh`. Nothing has to be installed on them: `tw` is copied there for the duration of a task. Passwords are kept in memory only.
+It manages one or several servers over your own `ssh`. Nothing has to be installed on them: `tw` is copied there for the duration of a task. Passwords are kept in memory; if you tick "Remember", also in the system keychain (on Linux through `secret-tool`).
 
 - **Linux**: unpack the archive and run `./twc` from that folder. Needs Ubuntu 24.04, Debian 13 or newer and a desktop with Vulkan. Build it yourself with `packaging/linux/build.sh`.
 - **Mac**: open the disk image, or build with `packaging/macos/build-app.sh`. The build is not signed by Apple; if macOS refuses to open it, run `xattr -dr com.apple.quarantine /Applications/Tunewright.app` once. The Mac copy updates itself.
