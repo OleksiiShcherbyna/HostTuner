@@ -58,12 +58,15 @@ const GROUPS: [(&str, &[&str]); 4] = [
         ],
     ),
     ("g_security", &["security", "access", "updates"]),
-    ("g_care", &["disk", "services", "containers", "programs"]),
+    (
+        "g_care",
+        &["disk", "backup", "services", "containers", "programs"],
+    ),
     ("g_tune", &["tune", "kernel"]),
 ];
 
 /// The tabs of one server, in order.
-pub const TABS: [&str; 15] = [
+pub const TABS: [&str; 16] = [
     "overview",
     "diagnose",
     "updates",
@@ -74,6 +77,7 @@ pub const TABS: [&str; 15] = [
     "services",
     "containers",
     "disk",
+    "backup",
     "monitor",
     "logs",
     "kernel",
@@ -645,6 +649,7 @@ impl Twc {
                     &[("a", a1.to_string()), ("b", b1.to_string())],
                 ),
                 Some("problems") => self.trf("alertProblems", &[("n", (b1 - a1).to_string())]),
+                Some("failed") => self.trf("alertFailed", &[("name", s_of(&a, "name"))]),
                 Some("cert") => self.trf(
                     "alertCert",
                     &[("name", s_of(&a, "name")), ("n", a1.to_string())],
@@ -1583,6 +1588,7 @@ impl Twc {
             "logs" => Some("logs"),
             "access" => Some("access"),
             "disk" => Some("disk"),
+            "backup" => Some("backup"),
             "kernel" => Some("kernel-check"),
             _ => None,
         };

@@ -66,7 +66,7 @@ pub fn series(dir: &Path, server: u64) -> Vec<Snapshot> {
 /// into the person's language.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Alert {
-    /// `score`, `problems`, `cert`, `reboot`.
+    /// `score`, `problems`, `cert`, `reboot`, `failed`.
     pub kind: &'static str,
     pub a: i64,
     pub b: i64,
@@ -108,6 +108,19 @@ pub fn alerts(before: Option<&Value>, now: &Value) -> Vec<Alert> {
             b: 1,
             name: String::new(),
         });
+    }
+    // A service or container that was fine at the check before.
+    if let Some(earlier) = before["failed"].as_array() {
+        for name in now["failed"].as_array().into_iter().flatten() {
+            if !earlier.contains(name) {
+                out.push(Alert {
+                    kind: "failed",
+                    a: 0,
+                    b: 1,
+                    name: name.as_str().unwrap_or_default().to_owned(),
+                });
+            }
+        }
     }
     let days = |v: &Value, name: &str| {
         v["certs"].as_array()?.iter().find(|c| c["name"] == name)?["days_left"].as_i64()

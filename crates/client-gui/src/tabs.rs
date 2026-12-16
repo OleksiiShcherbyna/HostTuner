@@ -141,6 +141,7 @@ pub fn tab_look(tab: &str) -> (&'static str, u32) {
         "logs" => ("scroll-text", 0xf472b6),
         "access" => ("key-round", 0xfb7185),
         "disk" => ("hard-drive", 0x2dd4bf),
+        "backup" => ("archive", 0xfdba74),
         "kernel" => ("cpu", 0xa3e635),
         "history" => ("clock", 0x94a3b8),
         _ => ("file-text", 0xc4b5fd),
@@ -155,6 +156,8 @@ struct Todo {
     security: u64,
     reboot: bool,
     services: Option<u64>,
+    /// Failed services and containers that are not well.
+    failed: Vec<String>,
 }
 
 impl Twc {
@@ -174,6 +177,7 @@ impl Twc {
             "security" => self.security_tab(id, server, cx),
             "access" => self.access_tab(id, window, cx),
             "disk" => self.disk_tab(id, cx),
+            "backup" => self.backup_tab(id, cx),
             "kernel" => self.kernel_tab(id, cx),
             "tune" => self.tune_tab(id, cx),
             "services" => self.services_tab(id, cx),
@@ -787,6 +791,7 @@ impl Twc {
             security,
             reboot: o["reboot_required"] == true,
             services: o["services"].as_array().map(|a| a.len() as u64),
+            failed: strings(&o["failed"]),
         };
         out.push(self.todo_card(id, todo, cx));
         out.push(self.score_history(id, cx));
@@ -1019,6 +1024,15 @@ impl Twc {
         // (icon, colour, what, why, tab)
         let mut items: Vec<(&str, gpui::Hsla, String, String, &'static str)> = Vec::new();
         let n = |v: u64| [("n", v.to_string())];
+        if !todo.failed.is_empty() {
+            items.push((
+                "triangle-alert",
+                bad,
+                self.trf("todoFailed", &n(todo.failed.len() as u64)),
+                todo.failed.join(", "),
+                "services",
+            ));
+        }
         if let Some((problems, warnings)) = todo.problems
             && problems + warnings > 0
         {
@@ -1981,7 +1995,7 @@ impl Twc {
                 ))
                 .into_any_element(),
         ];
-        body.extend(self.status_for(cx, id, &["compliance"]));
+        body.extend(self.status_for(cx, id, &["compliance", "cis-fix", "cis-undo"]));
         if let Some(r) = self.m.result(id, "compliance").cloned() {
             let n = |key: &str| r[key].as_u64().unwrap_or(0).to_string();
             body.push(
@@ -2027,6 +2041,20 @@ impl Twc {
                                 ),
                         )
                         .child(ui::muted(cx, detail))
+                        .children(self.cis_button(id, c, cx))
+                        .into_any_element(),
+                );
+            }
+            // What was fixed can be put back.
+            for c in list(&r["checks"])
+                .iter()
+                .filter(|c| c["status"] == "pass" && c["applied"] == true)
+            {
+                body.push(
+                    ui::row()
+                        .child(ui::badge("good", self.tr("cisFixed")))
+                        .child(div().text_sm().child(s(c, "title")))
+                        .children(self.cis_button(id, c, cx))
                         .into_any_element(),
                 );
             }
@@ -3329,6 +3357,7 @@ impl Twc {
                 .into_any_element(),
         ];
         out.extend(self.status_for(cx, id, &["services", "restart"]));
+        out.push(self.health_card(id, cx));
         let Some(result) = self.m.result(id, "services").cloned() else {
             return out;
         };
@@ -6326,6 +6355,8 @@ impl Twc {
         out.push(ui::card(cx, Some(self.tr("dkFs")), fs).into_any_element());
         out.extend(self.disk_ring(&d, cx));
         out.push(self.cleanup_card(id, &d, cx));
+        out.push(self.tree_card(id, cx));
+        out.push(self.rotate_card(id, cx));
         // Big folders, on request.
         let dirs = list(&d["big_dirs"]);
         let mut body = vec![ui::muted(cx, self.tr("dkFoldersNote")).into_any_element()];
@@ -6532,6 +6563,477 @@ impl Twc {
         }
         out.push(ui::card(cx, None, body).into_any_element());
         out.push(ui::muted(cx, self.tr("krCli")).into_any_element());
+        out
+    }
+}
+
+/// The maintenance cards: what has failed, the folder tree, log rotation, CIS fixes, backups.
+impl Twc {
+    /// A small button that asks for the word and then does one thing.
+    #[allow(clippy::too_many_arguments)]
+    fn ask_button(
+        &self,
+        key: String,
+        label: String,
+        id: u64,
+        action: &'static str,
+        word: &'static str,
+        params: Value,
+        question: String,
+        reload: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        ui::button(SharedString::from(key))
+            .xsmall()
+            .label(label)
+            .disabled(self.m.is_busy(id, action))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.confirmed(
+                    id,
+                    action,
+                    word,
+                    params.clone(),
+                    question.clone(),
+                    reload,
+                    window,
+                    cx,
+                )
+            }))
+            .into_any_element()
+    }
+
+    fn cis_button(&self, id: u64, check: &Value, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let fix = check["fix"].as_str()?.to_owned();
+        let (action, word, label) = if check["applied"] == true {
+            ("cis-undo", "UNDO", self.tr("cisUndoBtn"))
+        } else {
+            ("cis-fix", "FIX", self.tr("cisFixBtn"))
+        };
+        let question = format!("{label}: {}", s(check, "title"));
+        let button = self.ask_button(
+            format!("cis-{id}-{fix}"),
+            label,
+            id,
+            action,
+            word,
+            json!({"fix": fix}),
+            question,
+            "compliance",
+            cx,
+        );
+        Some(div().child(button).into_any_element())
+    }
+
+    fn health_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = vec![
+            ui::muted(cx, self.tr("hlNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "health", &self.tr("hlRun"), json!({}), false))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["health", "docker-restart"]));
+        if let Some(found) = self.m.result(id, "health").map(list) {
+            if found.is_empty() {
+                let good = cx.theme().success;
+                body.push(ui::callout(cx, good, self.tr("hlNone")).into_any_element());
+            }
+            for b in found {
+                let name = s(&b, "name");
+                let container = b["kind"] == "container";
+                let (action, params) = if container {
+                    ("docker-restart", json!({"name": name}))
+                } else {
+                    ("restart", json!({"services": [name]}))
+                };
+                let button = self.ask_button(
+                    format!("hl-{id}-{name}"),
+                    self.tr("hlRestart"),
+                    id,
+                    action,
+                    "RESTART",
+                    params,
+                    format!("{}: {name}", self.tr("hlRestart")),
+                    "health",
+                    cx,
+                );
+                body.push(
+                    v_flex()
+                        .w_full()
+                        .gap_1()
+                        .py_1()
+                        .child(
+                            ui::row()
+                                .child(ui::icon(
+                                    if container { "container" } else { "server" },
+                                    14.,
+                                    cx.theme().danger,
+                                ))
+                                .child(div().text_sm().font_semibold().child(name.clone()))
+                                .child(ui::muted(cx, s(&b, "state")))
+                                .child(div().flex_1())
+                                .child(button),
+                        )
+                        .child(ui::pre(cx, strings(&b["log"]).join("\n")))
+                        .into_any_element(),
+                );
+            }
+        }
+        ui::card(cx, Some(self.tr("hlTitle")), body).into_any_element()
+    }
+
+    fn open_folder(&mut self, id: u64, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.act(id, "tree", json!({"path": path}), window, cx);
+    }
+
+    fn tree_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let go = |key: String, label: String, path: String, cx: &mut Context<Self>| {
+            ui::button(SharedString::from(key))
+                .xsmall()
+                .label(label)
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.open_folder(id, &path, window, cx)),
+                )
+        };
+        let mut roots = ui::row().gap_1();
+        for root in ["/var", "/home", "/opt", "/srv", "/root", "/tmp"] {
+            let button = go(
+                format!("tree-{id}-{root}"),
+                root.to_owned(),
+                root.to_owned(),
+                cx,
+            );
+            roots = roots.child(button);
+        }
+        let mut body = vec![
+            ui::muted(cx, self.tr("trNote")).into_any_element(),
+            roots.into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["tree", "delete"]));
+        if let Some(tree) = self.m.result(id, "tree").cloned() {
+            let here = s(&tree, "path");
+            let up = std::path::Path::new(&here)
+                .parent()
+                .map(|p| p.display().to_string())
+                .filter(|p| p != "/");
+            let mut head = ui::row()
+                .child(div().font_semibold().child(here.clone()))
+                .child(ui::muted(cx, human(tree["bytes"].as_u64().unwrap_or(0))));
+            if let Some(up) = up {
+                head = head.child(go(format!("tree-up-{id}"), self.tr("trUp"), up, cx));
+            }
+            body.push(head.into_any_element());
+            if tree["incomplete"] == true {
+                body.push(ui::banner(cx, self.tr("trSlow"), false).into_any_element());
+            }
+            let entries = list(&tree["entries"]);
+            let top = entries
+                .first()
+                .and_then(|e| e["bytes"].as_u64())
+                .unwrap_or(1)
+                .max(1);
+            let mut rows: Vec<AnyElement> = Vec::new();
+            for e in entries {
+                let path = s(&e, "path");
+                let dir = e["dir"] == true;
+                let bytes = e["bytes"].as_u64().unwrap_or(0);
+                let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+                let (open, back) = (path.clone(), here.clone());
+                let removable = e["removable"] == true;
+                let question = self.trf("trAsk", &[("path", path.clone())]);
+                let label = self.tr("trDelete");
+                let delete = removable.then(|| {
+                    let params = json!({"path": path});
+                    ui::button(SharedString::from(format!("del-{id}-{path}")))
+                        .xsmall()
+                        .ghost()
+                        .danger()
+                        .label(label)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let (params, back) = (params.clone(), back.clone());
+                            let done: Done = Box::new(move |twc, words, window, cx| {
+                                let then: Cont = Box::new(move |twc, _, window, cx| {
+                                    twc.open_folder(id, &back, window, cx)
+                                });
+                                twc.run("delete", &[id], params, &words, window, cx, Some(then));
+                            });
+                            let blocks = vec![Block::Pre(question.clone())];
+                            this.consent(&["DELETE"], blocks, &[id], true, done, window, cx);
+                        }))
+                });
+                let line = h_flex()
+                    .id(SharedString::from(format!("te-{id}-{path}")))
+                    .w_full()
+                    .gap_3()
+                    .items_center()
+                    .when(dir, |d| {
+                        d.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_folder(id, &open, window, cx)
+                            }))
+                    })
+                    .child(ui::icon(
+                        if dir { "folder" } else { "file" },
+                        14.,
+                        cx.theme().muted_foreground,
+                    ))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
+                    .child(div().w(px(120.)).flex_none().child(ui::meter(
+                        cx,
+                        bytes as f32 / top as f32,
+                        cx.theme().primary,
+                    )))
+                    .child(
+                        div()
+                            .w(px(80.))
+                            .flex_none()
+                            .child(ui::muted(cx, human(bytes))),
+                    );
+                // The button stands outside the clickable line, so deleting does not also open.
+                rows.push(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(line))
+                        .child(div().w(px(70.)).flex_none().children(delete))
+                        .into_any_element(),
+                );
+            }
+            body.push(
+                div()
+                    .id(SharedString::from(format!("tree-scroll-{id}")))
+                    .w_full()
+                    .max_h(px(420.))
+                    .overflow_y_scrollbar()
+                    .child(v_flex().w_full().gap_1().children(rows))
+                    .into_any_element(),
+            );
+        }
+        ui::card(cx, Some(self.tr("trTitle")), body).into_any_element()
+    }
+
+    fn rotate_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = vec![
+            ui::muted(cx, self.tr("rtNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(
+                    cx,
+                    id,
+                    "rotate-list",
+                    &self.tr("rtRun"),
+                    json!({}),
+                    false,
+                ))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["rotate-list", "rotate-add", "rotate-remove"]));
+        if let Some(logs) = self.m.result(id, "rotate-list").map(list) {
+            if logs.is_empty() {
+                body.push(ui::muted(cx, self.tr("rtNone")).into_any_element());
+            }
+            for log in logs {
+                let path = s(&log, "path");
+                let by = log["covered_by"].as_str().map(str::to_owned);
+                let button = if log["ours"] == true {
+                    Some(("rotate-remove", "UNDO", "rtUndo", "rtAskUndo"))
+                } else if by.is_none() {
+                    Some(("rotate-add", "ROTATE", "rtAdd", "rtAsk"))
+                } else {
+                    None
+                };
+                let button = button.map(|(action, word, label, ask)| {
+                    let question = self.trf(ask, &[("path", path.clone())]);
+                    self.ask_button(
+                        format!("rt-{id}-{path}"),
+                        self.tr(label),
+                        id,
+                        action,
+                        word,
+                        json!({"path": path}),
+                        question,
+                        "rotate-list",
+                        cx,
+                    )
+                });
+                let note = match by {
+                    Some(file) => self.trf("rtBy", &[("file", file)]),
+                    None => self.tr("rtNobody"),
+                };
+                body.push(
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .items_center()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_sm().truncate().child(path.clone()))
+                                .child(ui::muted(cx, note).text_xs()),
+                        )
+                        .child(ui::muted(cx, human(log["bytes"].as_u64().unwrap_or(0))))
+                        .children(button)
+                        .into_any_element(),
+                );
+            }
+        }
+        ui::card(cx, Some(self.tr("rtTitle")), body).into_any_element()
+    }
+
+    /// Run something that needs no word, then read the backups again.
+    fn backup_now(
+        &mut self,
+        id: u64,
+        action: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let then: Cont = Box::new(move |twc, jobs, window, cx| {
+            if let Some(job) = jobs.first().filter(|j| j["state"] == "done") {
+                twc.toast(NotificationType::Success, outcome(job), window, cx);
+            }
+            twc.act(id, "backup", json!({}), window, cx);
+        });
+        self.run(action, &[id], json!({}), &[], window, cx, Some(then));
+    }
+
+    fn backup_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![
+            self.action_button(cx, id, "backup", &self.tr("load"), json!({}), true)
+                .into_any_element(),
+        ];
+        out.extend(self.status_for(
+            cx,
+            id,
+            &[
+                "backup",
+                "backup-setup",
+                "backup-run",
+                "backup-verify",
+                "backup-restore",
+                "backup-off",
+            ],
+        ));
+        let Some(status) = self.m.result(id, "backup").cloned() else {
+            return out;
+        };
+        out.push(ui::banner(cx, self.tr("bkWarn"), false).into_any_element());
+        let paths = strings(&status["paths"]);
+        if paths.is_empty() {
+            // /etc and /home are ticked at the start; a tick that differs is kept in `open`.
+            let mut chosen = Vec::new();
+            let mut body = Vec::new();
+            for (folder, usual) in [
+                ("/etc", true),
+                ("/home", true),
+                ("/srv", false),
+                ("/opt", false),
+                ("/var/www", false),
+                ("/root", false),
+            ] {
+                let flip = format!("bk-flip-{id}-{folder}");
+                let on = usual != self.open.contains(&flip);
+                if on {
+                    chosen.push(folder.to_owned());
+                }
+                let tick = self.checkbox(format!("bk-{id}-{folder}"), on, cx, move |this, _| {
+                    if !this.open.remove(&flip) {
+                        this.open.insert(flip.clone());
+                    }
+                });
+                body.push(ui::row().child(tick).child(folder).into_any_element());
+            }
+            let question = self.trf("bkAsk", &[("list", chosen.join(", "))]);
+            if !chosen.is_empty() {
+                body.push(
+                    div()
+                        .child(self.ask_button(
+                            format!("bk-setup-{id}"),
+                            self.tr("bkSetup"),
+                            id,
+                            "backup-setup",
+                            "BACKUP",
+                            json!({"paths": chosen, "keep": 7}),
+                            question,
+                            "backup",
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
+            out.push(ui::card(cx, Some(self.tr("bkFolders")), body).into_any_element());
+        } else {
+            let good = cx.theme().success;
+            let run = ui::button(SharedString::from(format!("bk-run-{id}")))
+                .primary()
+                .label(self.tr("bkRun"))
+                .loading(self.m.is_busy(id, "backup-run"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.backup_now(id, "backup-run", window, cx)
+                }));
+            let verify = ui::button(SharedString::from(format!("bk-verify-{id}")))
+                .label(self.tr("bkVerify"))
+                .loading(self.m.is_busy(id, "backup-verify"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.backup_now(id, "backup-verify", window, cx)
+                }));
+            let off = self.ask_button(
+                format!("bk-off-{id}"),
+                self.tr("bkOff"),
+                id,
+                "backup-off",
+                "BACKUP",
+                json!({}),
+                self.tr("bkAskOff"),
+                "backup",
+                cx,
+            );
+            let body = vec![
+                ui::callout(cx, good, self.trf("bkOn", &[("list", paths.join(", "))]))
+                    .into_any_element(),
+                ui::muted(cx, self.trf("bkNext", &[("when", s(&status, "next"))]))
+                    .into_any_element(),
+                ui::row()
+                    .child(run)
+                    .child(verify)
+                    .child(off)
+                    .into_any_element(),
+            ];
+            out.push(ui::card(cx, None, body).into_any_element());
+        }
+        let archives = list(&status["archives"]);
+        let mut body = Vec::new();
+        if archives.is_empty() {
+            body.push(ui::muted(cx, self.tr("bkNone")).into_any_element());
+        }
+        for a in archives {
+            let name = s(&a, "name");
+            let question = self.trf("bkAskRestore", &[("name", name.clone())]);
+            let button = self.ask_button(
+                format!("bk-restore-{id}-{name}"),
+                self.tr("bkRestore"),
+                id,
+                "backup-restore",
+                "RESTORE",
+                json!({"name": name}),
+                question,
+                "backup",
+                cx,
+            );
+            body.push(
+                h_flex()
+                    .w_full()
+                    .gap_3()
+                    .items_center()
+                    .child(ui::icon("archive", 14., cx.theme().muted_foreground))
+                    .child(div().flex_1().text_sm().child(name))
+                    .child(ui::muted(cx, stamp(a["time"].as_u64().unwrap_or(0))))
+                    .child(ui::muted(cx, human(a["bytes"].as_u64().unwrap_or(0))))
+                    .child(button)
+                    .into_any_element(),
+            );
+        }
+        out.push(ui::card(cx, Some(self.tr("bkArchives")), body).into_any_element());
         out
     }
 }

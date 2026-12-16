@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- What ate the disk: open folders one inside another and delete data (system folders and login keys are refused). Large logs that nothing rotates get a daily rule, removable again.
+- What has failed: services and containers with their last log lines and a restart button; the overview counts them and the background check notifies of a new one.
+- CIS findings that can be undone (kernel settings, file permissions) have "Fix" and "Put back".
+- Backups: a tab for nightly archives of chosen folders, a check that the newest unpacks, and a restore into a folder of its own. They stay on the same server.
+- TUI: screens for cleanup (C), CIS check (B), updates by CVE (V), what has failed (X), large logs (L), backups (K) and folders (T).
+- The window is built for Linux too: `packaging/linux/build.sh`.
 - Containers are grouped by application (compose project), each group folding, with its CPU and how many of its containers run.
 - The tabs of a server stand in a column of their own, in four groups. The overview lists what to do, each line leading there. Disk shows a ring of what fills the system disk. Waiting says what is being waited for.
 - The bell is a menu that says what the background check is; the score history is a bar per check, or one line when it never moved.

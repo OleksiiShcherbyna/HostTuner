@@ -170,6 +170,18 @@ fn choice<'a>(params: &'a Value, key: &str, allowed: &[&str]) -> Result<&'a str,
         .ok_or_else(|| format!("unknown {key}"))
 }
 
+/// A full path without tricks; the server applies its own, stricter rules.
+fn folder_path(params: &Value) -> Result<&str, String> {
+    let path = text(params, "path");
+    let plain = path.starts_with('/')
+        && path.len() < 512
+        && !path.chars().any(char::is_control)
+        && !path.split('/').any(|part| part == "..");
+    plain
+        .then_some(path)
+        .ok_or_else(|| "Unexpected path".into())
+}
+
 /// A container name as Docker allows it: nothing that could be read as an option.
 fn container(params: &Value) -> Result<String, String> {
     let name = text(params, "name");
@@ -198,6 +210,12 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "docker-start" => vec!["START"],
         "docker-remove" => vec!["REMOVE"],
         "clean" => vec!["CLEAN"],
+        "delete" => vec!["DELETE"],
+        "rotate-add" => vec!["ROTATE"],
+        "rotate-remove" | "cis-undo" => vec!["UNDO"],
+        "cis-fix" => vec!["FIX"],
+        "backup-setup" | "backup-off" => vec!["BACKUP"],
+        "backup-restore" => vec!["RESTORE"],
         "firewall" => vec!["FIREWALL"],
         "docker-stop" => vec!["STOP"],
         "fix-apply" if text(params, "fix") == "ssh-password-off" => vec!["APPLY", "KEY LOGIN OK"],
@@ -315,6 +333,74 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             args
         }
         "access" => list(&["access", "--json"]),
+        "tree" => {
+            minutes = 3;
+            list(&["tree", folder_path(params)?])
+        }
+        "delete" => vec!["delete".into(), folder_path(params)?.into()],
+        "rotate-list" => list(&["logrotate", "list", "--json"]),
+        "rotate-add" | "rotate-remove" => {
+            output = Output::Text;
+            let verb = action.trim_start_matches("rotate-");
+            vec!["logrotate".into(), verb.into(), folder_path(params)?.into()]
+        }
+        "cis-fix" | "cis-undo" => {
+            output = Output::Text;
+            let fix = text(params, "fix");
+            let plain = fix.starts_with("sysctl:") || fix.starts_with("mode:/");
+            if !plain
+                || !fix
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ":._/-".contains(c))
+            {
+                return Err("Unknown fix".into());
+            }
+            let flag = if action == "cis-fix" {
+                "--fix"
+            } else {
+                "--undo"
+            };
+            list(&["compliance", flag, fix])
+        }
+        "health" => list(&["health", "--json"]),
+        "backup" => list(&["backup", "status", "--json"]),
+        "backup-setup" => {
+            output = Output::Text;
+            let mut args = list(&["backup", "setup"]);
+            let paths = strings(params, "paths")?;
+            if paths.is_empty() {
+                return Err("Choose what to back up".into());
+            }
+            for path in &paths {
+                let path = folder_path(&serde_json::json!({ "path": path }))?.to_owned();
+                args.extend(["--path".to_owned(), path]);
+            }
+            let keep = params["keep"].as_u64().unwrap_or(7).clamp(1, 60);
+            args.extend(["--keep".to_owned(), keep.to_string()]);
+            args
+        }
+        "backup-run" | "backup-verify" => {
+            output = Output::Text;
+            minutes = 120;
+            list(&["backup", action.trim_start_matches("backup-")])
+        }
+        "backup-off" => {
+            output = Output::Text;
+            list(&["backup", "off"])
+        }
+        "backup-restore" => {
+            output = Output::Text;
+            minutes = 120;
+            let name = text(params, "name");
+            let plain = name.starts_with("backup-")
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-.".contains(c));
+            if !plain {
+                return Err("Unknown archive".into());
+            }
+            list(&["backup", "restore", name])
+        }
         "compliance" => list(&["compliance", "--json"]),
         "cve" => {
             // One changelog per source package, a few seconds each.
@@ -591,7 +677,8 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
     let words = match action {
         "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure"
         | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" | "clean"
-        | "firewall" => words,
+        | "firewall" | "delete" | "rotate-add" | "rotate-remove" | "cis-fix" | "cis-undo"
+        | "backup-setup" | "backup-off" | "backup-restore" => words,
         _ => Vec::new(),
     };
     Ok(Step {

@@ -528,6 +528,7 @@ pub fn overview() -> Result<()> {
         "history": history,
         "services": services,
         "certs": certs,
+        "failed": tw_engine::health::names(),
     }));
     Ok(())
 }
