@@ -20,7 +20,7 @@ pub fn generate(dir: &Path, name: &str, passphrase: &str) -> Result<(PathBuf, St
     if path.exists() || path.with_extension("pub").exists() {
         return Err(format!("{} already exists", path.display()));
     }
-    let out = Command::new("ssh-keygen")
+    let out = crate::quiet(&mut Command::new("ssh-keygen"))
         .args(["-q", "-t", "ed25519", "-C", name, "-N", passphrase, "-f"])
         .arg(&path)
         .stdin(Stdio::null())

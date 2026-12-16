@@ -90,7 +90,7 @@ fn cert_days(url: &str) -> Option<i64> {
     let rest = url.strip_prefix("https://")?;
     let host_port = rest.split(['/', '?', '#']).next()?;
     let (host, port) = host_port.rsplit_once(':').unwrap_or((host_port, "443"));
-    let mut hello = Command::new("openssl")
+    let mut hello = crate::quiet(&mut Command::new("openssl"))
         .args([
             "s_client",
             "-connect",
@@ -107,7 +107,7 @@ fn cert_days(url: &str) -> Option<i64> {
     let text = String::from_utf8_lossy(&hello.wait_with_output().ok()?.stdout).into_owned();
     let start = text.find("-----BEGIN CERTIFICATE-----")?;
     let end = text[start..].find("-----END CERTIFICATE-----")? + start + 25;
-    let mut x509 = Command::new("openssl")
+    let mut x509 = crate::quiet(&mut Command::new("openssl"))
         .args(["x509", "-noout", "-enddate"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -134,7 +134,7 @@ pub fn check(url: &str) -> Outcome {
             error: Some("not an http(s) address".into()),
         };
     }
-    let out = Command::new("curl")
+    let out = crate::quiet(&mut Command::new("curl"))
         .args([
             "-sS",
             "-o",

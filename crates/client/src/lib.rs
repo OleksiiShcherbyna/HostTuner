@@ -1,5 +1,16 @@
 //! The part of the Tunewright client that does not draw anything: the server list, the job queue,
 //! and everything that goes through the system `ssh`. The window is in `crates/client-gui`.
+/// On Windows a program without a console would open one for every command it starts.
+pub(crate) fn quiet(command: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 pub mod account;
 pub mod actions;
 pub mod digest;

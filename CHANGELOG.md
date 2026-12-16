@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Files tab: controls of one size, grouped in two blocks.
 - The file editor colours the syntax and numbers the lines; system files open in it too, read-only.
 - Fixed: a long tab description ran past the edge; the Files tab showed a raw key under its name.
 - Logs (journal, services, containers, what has failed) mark errors and attacks red and suspicious lines yellow; the journal counts them and can show only those.

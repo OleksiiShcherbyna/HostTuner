@@ -92,6 +92,7 @@ pub fn home() -> PathBuf {
 /// Extra ssh options from `TWC_SSH_CONFIG`, so that tests can leave the user's files alone.
 fn base_command() -> Command {
     let mut command = Command::new("ssh");
+    crate::quiet(&mut command);
     if let Some(config) = std::env::var_os("TWC_SSH_CONFIG") {
         command.arg("-F").arg(config);
     }
@@ -485,7 +486,7 @@ fn scan_into(target: &Target, dir: &Path) -> Result<(String, Vec<String>), Strin
             String::from_utf8_lossy(&out.stderr).trim()
         )
     })?;
-    let listed = Command::new("ssh-keygen")
+    let listed = crate::quiet(&mut Command::new("ssh-keygen"))
         .arg("-lf")
         .arg(&file)
         .stdin(Stdio::null())

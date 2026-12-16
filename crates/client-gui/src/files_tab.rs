@@ -94,10 +94,7 @@ fn size_text(bytes: u64) -> String {
 
 /// A name in the Downloads folder that no file has yet.
 fn download_path(name: &str) -> PathBuf {
-    let dir = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-        .join("Downloads");
+    let dir = tw_client::ssh::home().join("Downloads");
     // The name comes from the server: only its last part is used.
     let name = Path::new(name)
         .file_name()
@@ -416,7 +413,7 @@ impl Twc {
         path: String,
         cx: &mut Context<Self>,
     ) -> Button {
-        ui::button(SharedString::from(key))
+        Button::new(SharedString::from(key))
             .xsmall()
             .label(label)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -585,8 +582,8 @@ impl Twc {
         let navigation = ui::row()
             .w_full()
             .child(
-                ui::button(SharedString::from(format!("fm-back-{id}")))
-                    .xsmall()
+                Button::new(SharedString::from(format!("fm-back-{id}")))
+                    .small()
                     .icon(ui::icon("arrow-left", 14., cx.theme().foreground))
                     .tooltip(self.tr("fmBack"))
                     .disabled(back.is_none())
@@ -612,11 +609,11 @@ impl Twc {
                 div()
                     .flex_1()
                     .min_w(px(220.))
-                    .child(Input::new(&path_input)),
+                    .child(Input::new(&path_input).small()),
             )
             .child(
-                ui::button(SharedString::from(format!("fm-go-{id}")))
-                    .xsmall()
+                Button::new(SharedString::from(format!("fm-go-{id}")))
+                    .small()
                     .label(self.tr("fmGo"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let path = path_input.read(cx).value().trim().to_owned();
@@ -663,15 +660,17 @@ impl Twc {
         .iter()
         .any(|a| self.m.is_busy(id, a));
         let mut actions = ui::row()
-            .child(div().w(px(180.)).child(Input::new(&filter)))
-            .child(hidden);
+            .w_full()
+            .child(div().w(px(220.)).child(Input::new(&filter).small()))
+            .child(hidden)
+            .child(div().flex_1());
         if writable {
             let (new_file, in_folder) = (name_input.clone(), folder.clone());
             actions = actions
-                .child(div().w(px(220.)).child(Input::new(&name_input)))
+                .child(div().w(px(200.)).child(Input::new(&name_input).small()))
                 .child(
-                    ui::button(SharedString::from(format!("fm-newfile-{id}")))
-                        .xsmall()
+                    Button::new(SharedString::from(format!("fm-newfile-{id}")))
+                        .small()
                         .label(self.tr("fmNewFile"))
                         .icon(ui::icon("file-plus", 14., cx.theme().foreground))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -693,8 +692,8 @@ impl Twc {
                         })),
                 )
                 .child(
-                    ui::button(SharedString::from(format!("fm-mkdir-{id}")))
-                        .xsmall()
+                    Button::new(SharedString::from(format!("fm-mkdir-{id}")))
+                        .small()
                         .label(self.tr("fmNewFolder"))
                         .icon(ui::icon("folder-plus", 14., cx.theme().foreground))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -716,33 +715,38 @@ impl Twc {
                         })),
                 )
                 .child(
-                    ui::button(SharedString::from(format!("fm-upload-{id}")))
-                        .xsmall()
+                    Button::new(SharedString::from(format!("fm-upload-{id}")))
+                        .small()
                         .label(self.tr("fmUpload"))
                         .icon(ui::icon("upload", 14., cx.theme().foreground))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.files_pick(id, window, cx);
                         })),
-                )
-                .child(ui::muted(cx, self.tr("fmDrop")));
+                );
         } else if !here.is_empty() {
             actions = actions.child(ui::muted(cx, self.tr("fmReadOnly")));
         }
         if busy {
             actions = actions.child(ui::muted(cx, self.tr("fmReading")));
         }
-        v_flex()
+        let mut foot = ui::row().w_full();
+        if writable {
+            foot = foot.child(ui::muted(cx, self.tr("fmDrop")));
+        }
+        let body = v_flex()
             .w_full()
-            .gap_2()
+            .gap_3()
             .child(navigation)
             .child(places)
             .child(actions)
-            .into_any_element()
+            .child(foot)
+            .into_any_element();
+        ui::card(cx, None, vec![body]).into_any_element()
     }
 
     fn checkbox_hidden(&self, id: u64, on: bool, cx: &mut Context<Self>) -> AnyElement {
-        ui::button(SharedString::from(format!("fm-hidden-{id}")))
-            .xsmall()
+        Button::new(SharedString::from(format!("fm-hidden-{id}")))
+            .small()
             .label(self.tr("fmHidden"))
             .when(on, |b| b.primary())
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -763,8 +767,8 @@ impl Twc {
         let none = names.is_empty();
         let writable = browser.shown["writable"] == true;
         let button = |key: &str, label: String, icon: &str, cx: &mut Context<Self>| {
-            ui::button(SharedString::from(format!("fm-all-{key}-{id}")))
-                .xsmall()
+            Button::new(SharedString::from(format!("fm-all-{key}-{id}")))
+                .small()
                 .label(label)
                 .icon(ui::icon(icon, 14., cx.theme().foreground))
                 .disabled(none)
@@ -772,11 +776,12 @@ impl Twc {
         let get = paths.clone();
         let (copy_names, move_names) = (names.clone(), names.clone());
         let delete = paths.clone();
-        ui::row()
+        let bar = ui::row()
             .w_full()
             .child(
                 div()
-                    .min_w(px(110.))
+                    .w(px(120.))
+                    .flex_none()
                     .text_sm()
                     .child(self.trf("fmChosen", &[("n", names.len().to_string())])),
             )
@@ -807,7 +812,8 @@ impl Twc {
                         this.files_delete(id, delete.clone(), window, cx)
                     })),
             )
-            .into_any_element()
+            .into_any_element();
+        ui::card(cx, None, vec![bar]).into_any_element()
     }
 
     /// Where to copy or move: typed, or picked among the folders at hand.
@@ -835,8 +841,8 @@ impl Twc {
             .collect();
         let chips = ui::row().children(folders.into_iter().enumerate().map(|(at, folder)| {
             let input = browser.inputs[2].clone();
-            ui::button(SharedString::from(format!("fm-to-{id}-{at}")))
-                .xsmall()
+            Button::new(SharedString::from(format!("fm-to-{id}-{at}")))
+                .small()
                 .ghost()
                 .label(folder.clone())
                 .on_click(cx.listener(move |_, _, window, cx| {
@@ -858,7 +864,7 @@ impl Twc {
         );
         let buttons = ui::row()
             .child(
-                ui::button(SharedString::from(format!("fm-ok-{id}")))
+                Button::new(SharedString::from(format!("fm-ok-{id}")))
                     .small()
                     .primary()
                     .label(self.tr(if copy { "fmCopy" } else { "fmMove" }))
@@ -891,7 +897,7 @@ impl Twc {
             ui::muted(cx, self.tr("fmTo")).into_any_element(),
             div()
                 .w_full()
-                .child(Input::new(&browser.inputs[2]))
+                .child(Input::new(&browser.inputs[2]).small())
                 .into_any_element(),
             chips.into_any_element(),
             buttons.into_any_element(),
@@ -900,7 +906,7 @@ impl Twc {
     }
 
     fn close_button(&self, id: u64, label: String, cx: &mut Context<Self>) -> Button {
-        ui::button(SharedString::from(format!("fm-close-{id}")))
+        Button::new(SharedString::from(format!("fm-close-{id}")))
             .small()
             .label(label)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -938,7 +944,7 @@ impl Twc {
         let mut top = ui::row()
             .child(self.close_button(id, self.tr("fmClose"), cx))
             .child(
-                ui::button(SharedString::from(format!("fm-get-{id}")))
+                Button::new(SharedString::from(format!("fm-get-{id}")))
                     .small()
                     .label(self.tr("fmDownload"))
                     .icon(ui::icon("download", 14., cx.theme().foreground))
@@ -954,7 +960,7 @@ impl Twc {
         if editable && let Some(editor) = opened.clone() {
             let target = path.clone();
             top = top.child(
-                ui::button(SharedString::from(format!("fm-save-{id}")))
+                Button::new(SharedString::from(format!("fm-save-{id}")))
                     .small()
                     .primary()
                     .label(self.tr("fmSave"))
@@ -977,7 +983,7 @@ impl Twc {
         let mut body = vec![top.into_any_element()];
         if writable && found["kind"] != "link" {
             let change = |key: &str, label: String| {
-                ui::button(SharedString::from(format!("fm-{key}-{id}")))
+                Button::new(SharedString::from(format!("fm-{key}-{id}")))
                     .small()
                     .label(label)
             };
@@ -990,7 +996,11 @@ impl Twc {
             let (for_mode, for_owner) = (path.clone(), path.clone());
             body.push(
                 ui::row()
-                    .child(div().w(px(220.)).child(Input::new(&browser.inputs[6])))
+                    .child(
+                        div()
+                            .w(px(220.))
+                            .child(Input::new(&browser.inputs[6]).small()),
+                    )
                     .child(
                         change("rename", self.tr("fmRenameOnly")).on_click(cx.listener(
                             move |this, _, window, cx| {
@@ -1015,7 +1025,11 @@ impl Twc {
                             },
                         )),
                     )
-                    .child(div().w(px(90.)).child(Input::new(&browser.inputs[3])))
+                    .child(
+                        div()
+                            .w(px(90.))
+                            .child(Input::new(&browser.inputs[3]).small()),
+                    )
                     .child(change("mode", self.tr("fmSetMode")).on_click(cx.listener(
                         move |this, _, window, cx| {
                             let mode = mode_input.read(cx).value().trim().to_owned();
@@ -1037,7 +1051,11 @@ impl Twc {
                             );
                         },
                     )))
-                    .child(div().w(px(200.)).child(Input::new(&browser.inputs[4])))
+                    .child(
+                        div()
+                            .w(px(200.))
+                            .child(Input::new(&browser.inputs[4]).small()),
+                    )
                     .child(change("owner", self.tr("fmSetOwner")).on_click(cx.listener(
                         move |this, _, window, cx| {
                             let owner = owner_input.read(cx).value().trim().to_owned();

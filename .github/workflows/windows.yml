@@ -1,0 +1,48 @@
+name: Windows app
+# Builds the window for 64-bit Windows, with the two server programs beside it, and keeps the
+# archive as a downloadable artifact (Actions -> the run -> Artifacts). Publishes nothing else.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - run: bash tests/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/Tunewright-*-server-linux-*
+          retention-days: 1
+
+  windows-window:
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@beta
+      - run: cargo build --release --locked
+        working-directory: crates/client-gui
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: app
+      - shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/client-gui/Cargo.toml | head -n 1)
+          cp crates/client-gui/target/release/twc.exe app/
+          cd app
+          7z a "../Tunewright-$version-window-windows-x86_64.zip" ./*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tunewright-windows
+          path: Tunewright-*-window-windows-x86_64.zip
+          retention-days: 30

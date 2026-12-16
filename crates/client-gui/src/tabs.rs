@@ -3702,10 +3702,7 @@ impl Twc {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dir = std::env::var_os("HOME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_default()
-            .join("Downloads");
+        let dir = tw_client::ssh::home().join("Downloads");
         let day = &stamp(tw_client::state::now())[..10];
         let safe: String = host
             .chars()

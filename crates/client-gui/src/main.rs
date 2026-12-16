@@ -1,5 +1,7 @@
 //! `twc`: the Tunewright client as a window of its own (GPUI, the toolkit of the Zed editor).
 //! It drives Tunewright on servers over the system `ssh`; the part that does this is `tw-client`.
+// Without this Windows opens a console beside the window.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod dialogs;
 mod files_tab;
 mod monitor;
