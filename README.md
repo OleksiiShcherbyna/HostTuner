@@ -72,6 +72,18 @@ The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy
 
 ## The window: `twc`
 
+<div align="center">
+<img src="docs/screenshots/window-overview.png" width="860" alt="Overview: the score, what to do first and what to fix">
+</div>
+
+| Security fixes, each with its risk | Users and groups |
+|---|---|
+| ![Security fixes](docs/screenshots/window-security.png) | ![Users and groups](docs/screenshots/window-access.png) |
+| **Disk cleanup** | **Updates** |
+| ![Disk cleanup](docs/screenshots/window-disk.png) | ![Updates](docs/screenshots/window-updates.png) |
+
+<sub>The Linux window with a throwaway demo server in a container.</sub>
+
 **Start in a minute:**
 
 1. Press **+ Add**: address, user, and a password or an SSH key.
