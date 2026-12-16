@@ -41,8 +41,8 @@ Never publish a file you did not test in step C. Never skip the checksum.
 
 ## Releases on GitHub
 
-`git tag v0.1.0 && git push github v0.1.0` starts the `Release` workflow. It builds the Mac disk image and both
-static `tw` files, writes one `SHA256SUMS` and publishes the release at once, so push the tag only after steps A to E.
+`git tag v0.1.0 && git push github v0.1.0` starts the `Release` workflow. It builds the Linux window and both
+static `tw` files (the Mac image: the manual "macOS app" workflow), writes one `SHA256SUMS` and publishes the release at once, so push the tag only after steps A to E.
 To try the build without a release: Actions, Release, Run workflow.
 
 ## Signing the checksum file

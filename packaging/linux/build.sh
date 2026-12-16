@@ -6,7 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 version=$(cargo pkgid -p tw-client | sed 's/.*[#@]//')
-bash tests/release.sh
+# TW_READY=1: the two server binaries are already in dist/.
+[ -n "${TW_READY:-}" ] || bash tests/release.sh
 rustup toolchain install beta --profile minimal
 (cd crates/client-gui && cargo +beta build --release --locked)
 name=Tunewright-$version-linux-x86_64

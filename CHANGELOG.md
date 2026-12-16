@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.2.5
+- First release with the window for Linux (x86-64). No Mac disk image in this release: build it with `packaging/macos/build-app.sh`.
 - What ate the disk: open folders one inside another and delete data (system folders and login keys are refused). Large logs that nothing rotates get a daily rule, removable again.
 - What has failed: services and containers with their last log lines and a restart button; the overview counts them and the background check notifies of a new one.
 - CIS findings that can be undone (kernel settings, file permissions) have "Fix" and "Put back".
