@@ -1,17 +1,97 @@
-# Tunewright (`tw`)
+<div align="center">
 
-Tunewright checks, secures, maintains and carefully tunes Ubuntu 24.04 and Debian 13 servers (x86-64, and aarch64 for Multipass on Apple Silicon). Use it on the server itself (`sudo tw`: commands and a full-screen program) or from your own computer through `twc`, a window for macOS and Linux that works over SSH.
+<img src="docs/images/logo.png" width="112" alt="Tunewright">
 
-- **Check**: diagnostics, live graphs, the journal, what has failed, a report in HTML or PDF.
-- **Security**: an audit with one-at-a-time fixes, a selection of CIS recommendations, security updates sorted by CVE, SSH keys and the firewall.
-- **Maintain**: updates and programs, disk cleanup and the folder tree, log rotation, nightly backups, services and containers.
-- **Tune**: profiles (web, low-latency, database, file server, Ethereum node), repeated benchmarks with before/after charts, a guided wizard, a careful custom-kernel workflow.
+# Tunewright
 
-A change shows what it will do first and asks you to type a word. Settings changes can be rolled back; removing packages and deleting data cannot.
+**Check, secure, maintain and tune Ubuntu and Debian servers.**<br>
+One static binary with a terminal UI, and a desktop window that manages your servers over SSH.
 
-## Screenshots
+[![Release](https://img.shields.io/github/v/release/OleksiiShcherbyna/tunewright?label=release&color=4c8bf5)](https://github.com/OleksiiShcherbyna/tunewright/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
+![Servers](https://img.shields.io/badge/servers-Ubuntu%2024.04%20%7C%20Debian%2013-E95420?logo=ubuntu&logoColor=white)
+![Window](https://img.shields.io/badge/window-macOS%20%7C%20Linux-555?logo=linux&logoColor=white)
 
-### In the terminal: `sudo tw`
+[Install](#install) · [The window](#the-window-twc) · [The terminal](#the-terminal-sudo-tw) · [Safety](#safety) · [Built with](#built-with) · [Reference](docs/guide.md)
+
+<img src="docs/screenshots/demo.gif" width="860" alt="Check the server, read the problems found, fix one, see it in the history">
+
+</div>
+
+## Why
+
+A server collects trouble quietly: password logins left open, updates waiting, a disk filling with logs, a service that died last week. Tunewright finds it, says in plain words what each thing means, and fixes it one step at a time: **you see what will change, and nothing happens until you type a word.**
+
+- **No agent.** Nothing stays installed on your servers. The window copies `tw` there over your own `ssh`, runs it and removes it.
+- **One file.** `tw` is a static binary: no runtime, no libraries.
+- **For people who are not sysadmins too.** Every tab and screen says what it is for.
+
+## What it does
+
+| | |
+|---|---|
+| **Check** | diagnostics of CPU, memory, disk and network · live graphs · the system journal · failed services and containers · a report in HTML or PDF |
+| **Secure** | audit with one-at-a-time fixes and automatic undo · a selection of CIS recommendations · security updates sorted by CVE, attacked ones first · SSH keys, firewall, login attempts |
+| **Maintain** | package updates · install and remove programs · disk cleanup and "what ate the disk" · log rotation · nightly backups · services · containers grouped by application |
+| **People** | users and groups · new users with an SSH key · switching an account off · folder permissions |
+| **Tune** | profiles for web, low latency, database, file server, Ethereum node · repeated benchmarks with before/after charts · rollback · a careful custom-kernel workflow |
+| **Many servers** | groups · one summary for all · watched websites and certificates · background checks with notifications |
+
+## Install
+
+Take a file from **[Releases](https://github.com/OleksiiShcherbyna/tunewright/releases/latest)**:
+
+| You want | File |
+|---|---|
+| `tw` on a server, Intel or AMD | `Tunewright-*-server-linux-x86_64` |
+| `tw` on a server, ARM | `Tunewright-*-server-linux-aarch64` |
+| The window on a Linux desktop (x86-64) | `Tunewright-*-window-linux-x86_64.tar.gz` |
+| The window on a Mac (Apple Silicon) | `Tunewright-*-window-macos-arm64.dmg`, when the release has one |
+
+**On a server:**
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS      # must print: OK
+sudo install -m 0755 Tunewright-*-server-linux-$(uname -m) /usr/local/bin/tw
+sudo tw
+```
+
+> The Linux window in release 0.2.5 starts without showing a window. It is fixed in the code and comes with the next release.
+
+**On Linux desktop:** unpack the archive and run `./twc` from that folder (Ubuntu 24.04, Debian 13 or newer, Vulkan).
+
+**On a Mac:** open the disk image, or build it yourself (Rust from rustup, Xcode):
+
+```sh
+git clone https://github.com/OleksiiShcherbyna/tunewright.git && cd tunewright
+packaging/macos/build-app.sh && open dist/Tunewright.app
+```
+
+The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy: `xattr -dr com.apple.quarantine /Applications/Tunewright.app`.
+
+## The window: `twc`
+
+**Start in a minute:**
+
+1. Press **+ Add**: address, user, and a password or an SSH key.
+2. Compare the server's key fingerprint and accept it.
+3. **Overview** shows what to do first; click an item to go there.
+4. Every change shows what it will do and asks you to type a word.
+
+`⌘K` (`Ctrl+K`) opens a command palette. The interface is in English and Russian. Passwords are kept in memory; if you tick "Remember", also in the system keychain. More in [docs/client.md](docs/client.md) (in Russian).
+
+## The terminal: `sudo tw`
+
+The same work on the server itself. Without `sudo` it only looks.
+
+| Key | What it does | Key | What it does |
+|---|---|---|---|
+| `f` | problems and their fixes | `U` / `P` | updates, programs |
+| `D` / `X` | what is slow, what has failed | `S` / `N` | services, people |
+| `B` / `V` | CIS check, updates by CVE | `C` / `T` / `L` | cleanup, folders, logs |
+| `K` | backups | `H` / `w` | history and rollback, report |
+| `Enter`, `m`, `a` | plan, measure, apply | `?` | all keys |
 
 | | |
 |---|---|
@@ -22,61 +102,7 @@ A change shows what it will do first and asks you to type a word. Settings chang
 | ![Charts](docs/screenshots/09-charts.svg) | ![Key list](docs/screenshots/10-keys.svg) |
 | ![Installing programs](docs/screenshots/11-programs.svg) | |
 
-## Install
-
-Download from **Releases**:
-
-| You want | File |
-|---|---|
-| `tw` on a server, Intel or AMD | `Tunewright-*-server-linux-x86_64` |
-| `tw` on a server, ARM | `Tunewright-*-server-linux-aarch64` |
-| The window on a Linux desktop (x86-64) | `Tunewright-*-window-linux-x86_64.tar.gz` |
-| The window on a Mac (Apple Silicon) | `Tunewright-*-window-macos-arm64.dmg`, when the release has one |
-
-On a server:
-
-```sh
-sha256sum -c --ignore-missing SHA256SUMS   # must print: OK
-sudo install -m 0755 Tunewright-*-server-linux-$(uname -m) /usr/local/bin/tw
-sudo tw
-```
-
-The binary is static: no Rust, no libraries. A SHA256 sum shows the file was not damaged; it does not prove who made it.
-
-## The window: `twc`
-
-It manages one or several servers over your own `ssh`. Nothing has to be installed on them: `tw` is copied there for the duration of a task. Passwords are kept in memory; if you tick "Remember", also in the system keychain (on Linux through `secret-tool`).
-
-- **Linux**: unpack the archive and run `./twc` from that folder. Needs Ubuntu 24.04, Debian 13 or newer and a desktop with Vulkan. Build it yourself with `packaging/linux/build.sh`.
-- **Mac**: open the disk image, or build with `packaging/macos/build-app.sh`. The build is not signed by Apple; if macOS refuses to open it, run `xattr -dr com.apple.quarantine /Applications/Tunewright.app` once. The Mac copy updates itself.
-
-| Group | Tabs |
-|---|---|
-| State | overview with a list of what to do, diagnosis and network tools, live graphs, journal, history with rollback, report (HTML or PDF) |
-| Security | fixes with automatic undo and CIS recommendations, accounts, SSH keys and firewall, updates with their CVEs |
-| Maintenance | disk cleanup, folder tree and log rotation, backups, services, containers by application, programs |
-| Tuning | templates with a before/after measurement, kernel checks |
-
-Also: server groups, a summary of all servers and watched websites, background checks with notifications, a command palette (⌘K or Ctrl+K). The interface is in Russian and English. More in [docs/client.md](docs/client.md) (in Russian).
-
-## In the terminal
-
-`sudo tw` opens the full-screen program. Without `sudo` it only looks.
-
-| Key | What it does |
-|---|---|
-| `Enter`, `m`, `a` | prepare the plan, measure, apply |
-| `f` | problems found, what each fix changes and its risk |
-| `U` / `P` / `S` | updates, programs, services to restart |
-| `D` / `X` | what is slow now, what has failed |
-| `B` / `V` | CIS check, security updates by CVE |
-| `C` / `T` / `L` | disk cleanup, folder tree, large logs |
-| `K` | backups |
-| `N` | people: switch an account off or on, sudo |
-| `H` / `w` | history with rollback, report |
-| `?` | all keys |
-
-The most used commands:
+**Commands**, for scripts and quick looks:
 
 ```sh
 tw scan                       # what this server is
@@ -85,22 +111,43 @@ tw diagnose                   # what is the bottleneck right now
 tw health                     # failed services and containers
 tw updates cve                # security updates by CVE, attacked ones first
 sudo tw compliance            # CIS recommendations; --fix ID, --undo ID
-sudo tw disk --json           # what can be cleaned; then sudo tw clean ...
+sudo tw service list          # all services; start, stop, restart, enable, log
+sudo tw account list          # people; add, key, group, lock, perms
 sudo tw backup setup --path /etc --path /srv
 sudo tw history               # what was changed and how to undo it
 tw report --full -o report.html
 ```
 
-All commands, the profiles, measurements, security fixes, the custom kernel and how it is tested: **[docs/guide.md](docs/guide.md)**.
+All commands, profiles, measurements, fixes, the custom kernel and testing: **[docs/guide.md](docs/guide.md)**.
 
-## What can and cannot be undone
+## Safety
 
 - Profile settings, security fixes and CIS fixes are recorded and can be rolled back. Network and SSH changes roll back by themselves unless you confirm from a new session.
 - A package upgrade, a removal, disk cleanup and deleted files cannot be rolled back.
 - Backups stay on the same server: they do not protect against losing its disk.
 - The server is never rebooted.
 
-## Trying it on a Mac with Multipass
+## Built with
+
+| Part | Technology |
+|---|---|
+| Language | Rust (edition 2024), one Cargo workspace plus one for the window |
+| Terminal UI | [ratatui](https://ratatui.rs) + [crossterm](https://github.com/crossterm-rs/crossterm) |
+| Command line | [clap](https://github.com/clap-rs/clap), serde, TOML profiles |
+| Window | [GPUI](https://www.gpui.rs) (the toolkit of the Zed editor) + [gpui-component](https://github.com/longbridge/gpui-component) |
+| Connection | your system's OpenSSH; no server process, no open port |
+| On the server | apt and dpkg, systemd, ufw, the Docker CLI; static musl binaries for x86-64 and ARM |
+| Secrets | macOS Keychain or Secret Service; the window's own password as an Argon2id hash |
+| Checks | unit and mutation tests, QEMU end-to-end runs, GitHub Actions releases |
+
+```
+crates/engine      everything done on a server, and the terminal UI
+crates/tw          the command line
+crates/client      the window's logic: SSH, jobs, reports (no drawing)
+crates/client-gui  the window itself
+```
+
+## Try it safely on a Mac
 
 Tunewright tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there is no macOS binary. On a Linux machine run `tests/release.sh` (it builds `x86_64` and `aarch64` static files and one `SHA256SUMS`). Copy `dist/` to the Mac and run `tests/multipass.sh` (read-only checks) or `tests/multipass.sh apply` (also measures, applies and rolls back inside the VM). The script deletes its VM when it ends and never touches the Mac.
 
@@ -116,3 +163,6 @@ Tunewright tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there 
 - Updates, services, history, the daily check, cleanup, log rotation, CIS fixes, backups and deleting have unit tests only. Try them in a VM first.
 - Not covered yet: other bootloaders than GRUB and non-Debian-family systems.
 
+## License
+
+[MIT](LICENSE). Found a problem or have an idea? [Open an issue](https://github.com/OleksiiShcherbyna/tunewright/issues).
