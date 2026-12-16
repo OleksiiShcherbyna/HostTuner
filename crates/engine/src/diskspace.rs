@@ -1,7 +1,6 @@
 //! Where the disk space went, what can be cleaned and how much it would free, whether the
 //! disks report trouble, and what runs on a schedule (timers, cron, the usual backup tools).
-//! Reading changes nothing. `clean` does one named cleanup, after a typed word.
-use anyhow::{Result, ensure};
+//! Reading changes nothing; what can be cleaned, and cleaning it, is in `cleanup`.
 use serde::Serialize;
 use std::process::{Command, Stdio};
 
@@ -22,9 +21,14 @@ pub struct Dir {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Cleanable {
-    /// `apt-cache`, `journal`, `docker-images`, `docker-cache`.
+    /// One of `CLEANUPS`.
     pub id: String,
     pub bytes: u64,
+    /// Removes something a person may still want: not ticked beforehand.
+    pub careful: bool,
+    pub count: usize,
+    /// The largest of what would go, to read before agreeing.
+    pub items: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -32,8 +36,8 @@ pub struct Disk {
     pub filesystems: Vec<Fs>,
     pub big_dirs: Vec<Dir>,
     pub cleanable: Vec<Cleanable>,
-    /// Kernels installed besides the running one, with what they take: apt removes them.
-    pub old_kernels: Vec<(String, u64)>,
+    /// Files over 100 MB, shown only: nothing here deletes a file it cannot name a purpose for.
+    pub big_files: Vec<Dir>,
     pub smart: Vec<(String, String)>,
     pub schedules: Vec<String>,
     pub backup_tools: Vec<String>,
@@ -177,31 +181,42 @@ fn dir_sizes(path: &str) -> Vec<Dir> {
     .collect()
 }
 
-fn old_kernels() -> Vec<(String, u64)> {
-    let running = run("uname", &["-r"]).unwrap_or_default().trim().to_owned();
-    let text = run(
-        "dpkg-query",
-        &[
-            "-W",
-            "-f",
-            "${Package} ${Installed-Size} ${Status}\n",
-            "linux-image-[0-9]*",
-        ],
-    )
-    .unwrap_or_default();
-    let mut all: Vec<(String, u64)> = text
+fn big_files() -> Vec<Dir> {
+    let mut args = vec!["-n", "19", "ionice", "-c3", "timeout", "30", "find"];
+    args.extend(["/var", "/home", "/opt", "/srv", "/root", "/tmp", "-xdev"]);
+    args.extend([
+        "(",
+        "-path",
+        "/var/lib/docker",
+        "-o",
+        "-path",
+        "/var/lib/containerd",
+        ")",
+    ]);
+    args.extend([
+        "-prune",
+        "-o",
+        "-type",
+        "f",
+        "-size",
+        "+100M",
+        "-printf",
+        "%s\\t%p\\n",
+    ]);
+    let mut files: Vec<Dir> = run("nice", &args)
+        .unwrap_or_default()
         .lines()
-        .filter(|l| l.ends_with("install ok installed"))
         .filter_map(|l| {
-            let mut f = l.split_whitespace();
-            Some((f.next()?.to_owned(), f.next()?.parse::<u64>().ok()? * 1024))
+            let (n, p) = l.split_once('\t')?;
+            Some(Dir {
+                path: p.to_owned(),
+                bytes: n.parse().ok()?,
+            })
         })
         .collect();
-    all.retain(|(name, _)| !name.contains(&running));
-    all.sort();
-    // The newest one besides the running one stays as the fall-back.
-    all.pop();
-    all
+    files.sort_by_key(|d| std::cmp::Reverse(d.bytes));
+    files.truncate(20);
+    files
 }
 
 /// `folders` adds the walk through the big folders: slow on a busy disk, so only on request.
@@ -217,54 +232,9 @@ pub fn read(folders: bool) -> Disk {
     };
     dirs.sort_by_key(|d| std::cmp::Reverse(d.bytes));
     dirs.truncate(14);
+    let big_files = if folders { big_files() } else { Vec::new() };
 
-    let mut cleanable = Vec::new();
-    if let Some(b) = run("du", &["-sb", "/var/cache/apt/archives"])
-        .and_then(|t| t.split_whitespace().next()?.parse::<u64>().ok())
-        .filter(|b| *b > 1_000_000)
-    {
-        cleanable.push(Cleanable {
-            id: "apt-cache".into(),
-            bytes: b,
-        });
-    }
-    // The journal is trimmed to 200 MB; only what is above that counts.
-    if let Some(b) = run("journalctl", &["--disk-usage"]).and_then(|t| parse_journal_usage(&t))
-        && b > 200 * 1024 * 1024 + 1_000_000
-    {
-        cleanable.push(Cleanable {
-            id: "journal".into(),
-            bytes: b - 200 * 1024 * 1024,
-        });
-    }
-    if let Some(df) = run("docker", &["system", "df", "--format", "{{json .}}"]) {
-        for (kind, _, reclaim) in parse_docker_df(&df) {
-            let id = match kind.as_str() {
-                "Build Cache" => "docker-cache",
-                _ => continue,
-            };
-            if reclaim > 1_000_000 {
-                cleanable.push(Cleanable {
-                    id: id.into(),
-                    bytes: reclaim,
-                });
-            }
-        }
-        let dangling: u64 = run(
-            "docker",
-            &["images", "-f", "dangling=true", "--format", "{{.Size}}"],
-        )
-        .unwrap_or_default()
-        .lines()
-        .filter_map(parse_size)
-        .sum();
-        if dangling > 1_000_000 {
-            cleanable.push(Cleanable {
-                id: "docker-images".into(),
-                bytes: dangling,
-            });
-        }
-    }
+    let cleanable = crate::cleanup::scan();
 
     let mut smart = Vec::new();
     for dev in run("lsblk", &["-dn", "-o", "NAME,TYPE"])
@@ -323,36 +293,11 @@ pub fn read(folders: bool) -> Disk {
         filesystems,
         big_dirs: dirs,
         cleanable,
-        old_kernels: old_kernels(),
+        big_files,
         smart,
         schedules,
         backup_tools,
     }
-}
-
-pub const CLEANUPS: [&str; 4] = ["apt-cache", "journal", "docker-images", "docker-cache"];
-
-/// One named cleanup. Each removes only what the system itself calls reclaimable.
-pub fn clean(what: &str) -> Result<String> {
-    ensure!(CLEANUPS.contains(&what), "Unknown cleanup");
-    let (program, args): (&str, &[&str]) = match what {
-        "apt-cache" => ("apt-get", &["clean"]),
-        "journal" => ("journalctl", &["--vacuum-size=200M"]),
-        "docker-images" => ("docker", &["image", "prune", "-f"]),
-        _ => ("docker", &["builder", "prune", "-f"]),
-    };
-    let out = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()?;
-    ensure!(
-        out.status.success(),
-        "{program} failed: {}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    Ok(text.trim().to_owned())
 }
 
 #[cfg(test)]
@@ -399,11 +344,5 @@ mod tests {
                 "@daily  /bin/x"
             ]
         );
-    }
-
-    #[test]
-    fn only_named_cleanups_run() {
-        assert!(clean("rm -rf /").is_err());
-        assert!(clean("").is_err());
     }
 }

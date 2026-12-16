@@ -3477,14 +3477,16 @@ impl Twc {
                     let name = host.clone();
                     d.child(
                         ui::button(SharedString::from(format!("save-report-{id}")))
-                            .label(format!("↓ {}", self.tr("download")))
+                            .icon(ui::icon("download", 14., cx.theme().foreground))
+                            .label(self.tr("download"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.save_report(&host, "html", html.as_bytes(), window, cx)
                             })),
                     )
                     .child(
                         ui::button(SharedString::from(format!("save-pdf-{id}")))
-                            .label(format!("↓ {}", self.tr("downloadPdf")))
+                            .icon(ui::icon("download", 14., cx.theme().foreground))
+                            .label(self.tr("downloadPdf"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let pdf = tw_client::pdf::from_markdown(&markdown);
                                 this.save_report(&name, "pdf", &pdf, window, cx)
@@ -5917,6 +5919,143 @@ impl Twc {
         );
     }
 
+    /// What can be removed, chosen by ticks; what takes something away is not ticked beforehand.
+    fn cleanup_card(&mut self, id: u64, d: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let found = list(&d["cleanable"]);
+        if found.is_empty() {
+            let body =
+                vec![ui::callout(cx, theme.success, self.tr("dkNothing")).into_any_element()];
+            return ui::card(cx, Some(self.tr("dkClean")), body).into_any_element();
+        }
+        let bytes = |c: &Value| c["bytes"].as_u64().unwrap_or(0);
+        // A tick that differs from the usual one is remembered in `open`.
+        let ticked = |this: &Self, c: &Value| {
+            let key = format!("clean-flip-{id}-{}", s(c, "id"));
+            (c["careful"] != true) != this.open.contains(&key)
+        };
+        let chosen: Vec<Value> = found.iter().filter(|c| ticked(self, c)).cloned().collect();
+        let total: u64 = found.iter().map(bytes).sum();
+        let selected: u64 = chosen.iter().map(bytes).sum();
+        let mut body = vec![
+            ui::row()
+                .child(ui::chip(
+                    theme.primary,
+                    self.trf("dkFree", &[("size", human(total))]),
+                ))
+                .child(ui::chip(
+                    theme.success,
+                    self.trf("dkChosen", &[("size", human(selected))]),
+                ))
+                .into_any_element(),
+        ];
+        for c in &found {
+            let what = s(c, "id");
+            let flip = format!("clean-flip-{id}-{what}");
+            let shown = format!("clean-items-{id}-{what}");
+            let open = self.open.contains(&shown);
+            let items = strings(&c["items"]);
+            let count = c["count"].as_u64().unwrap_or(0);
+            let tick = self.checkbox(
+                format!("clean-{id}-{what}"),
+                ticked(self, c),
+                cx,
+                move |this, _| {
+                    if !this.open.remove(&flip) {
+                        this.open.insert(flip.clone());
+                    }
+                },
+            );
+            let mut row = v_flex().w_full().gap_1().py_1().child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(tick)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(theme.foreground)
+                                    .child(self.tr(&format!("cl_{what}"))),
+                            )
+                            .child(ui::muted(cx, self.tr(&format!("cld_{what}")))),
+                    )
+                    .when(c["careful"] == true, |d| {
+                        d.child(ui::badge("warn", self.tr("dkCareful")))
+                    })
+                    .when(!items.is_empty(), |d| {
+                        d.child(
+                            ui::button(SharedString::from(format!("clean-show-{id}-{what}")))
+                                .xsmall()
+                                .ghost()
+                                .label(if open {
+                                    self.tr("dkHide")
+                                } else {
+                                    self.trf("dkWhat", &[("n", count.to_string())])
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !this.open.remove(&shown) {
+                                        this.open.insert(shown.clone());
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(
+                        div()
+                            .w(px(90.))
+                            .flex_none()
+                            .flex()
+                            .justify_end()
+                            .child(ui::chip(theme.primary, human(bytes(c)))),
+                    ),
+            );
+            if open {
+                for item in items {
+                    row = row.child(div().pl_8().child(ui::muted(cx, item)));
+                }
+            }
+            body.push(row.into_any_element());
+        }
+        let ids: Vec<String> = chosen.iter().map(|c| s(c, "id")).collect();
+        let mut summary = self.trf("dkCleanConfirm", &[("size", human(selected))]);
+        for c in &chosen {
+            summary.push_str(&format!(
+                "\n- {} ({})",
+                self.tr(&format!("cl_{}", s(c, "id"))),
+                human(bytes(c))
+            ));
+        }
+        let busy = self.m.is_busy(id, "clean");
+        body.push(
+            ui::row()
+                .child(
+                    ui::button(SharedString::from(format!("clean-run-{id}")))
+                        .primary()
+                        .loading(busy)
+                        .disabled(busy || ids.is_empty())
+                        .label(self.trf("dkCleanBtn", &[("size", human(selected))]))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.confirmed(
+                                id,
+                                "clean",
+                                "CLEAN",
+                                json!({"what": ids}),
+                                summary.clone(),
+                                "disk",
+                                window,
+                                cx,
+                            )
+                        })),
+                )
+                .into_any_element(),
+        );
+        ui::card(cx, Some(self.tr("dkClean")), body).into_any_element()
+    }
+
     fn disk_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![
             ui::row()
@@ -5969,74 +6108,7 @@ impl Twc {
             })
             .collect();
         out.push(ui::card(cx, Some(self.tr("dkFs")), fs).into_any_element());
-        // Cleanups.
-        let cleanable = list(&d["cleanable"]);
-        let total: u64 = cleanable
-            .iter()
-            .map(|c| c["bytes"].as_u64().unwrap_or(0))
-            .sum();
-        let mut body: Vec<AnyElement> = Vec::new();
-        if cleanable.is_empty() {
-            body.push(ui::callout(cx, theme.success, self.tr("dkNothing")).into_any_element());
-        } else {
-            body.push(
-                ui::chip(theme.success, self.trf("dkFree", &[("size", human(total))]))
-                    .into_any_element(),
-            );
-        }
-        for c in cleanable {
-            let what = s(&c, "id");
-            let label = self.tr(&format!("cl_{what}"));
-            let summary = self.trf("dkCleanConfirm", &[("what", label.clone())]);
-            let w = what.clone();
-            body.push(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().text_sm().child(label))
-                    .child(ui::chip(
-                        theme.primary,
-                        human(c["bytes"].as_u64().unwrap_or(0)),
-                    ))
-                    .child(
-                        ui::button(SharedString::from(format!("clean-{id}-{what}")))
-                            .xsmall()
-                            .label(self.tr("dkCleanBtn"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.confirmed(
-                                    id,
-                                    "clean",
-                                    "CLEAN",
-                                    json!({"what": w}),
-                                    summary.clone(),
-                                    "disk",
-                                    window,
-                                    cx,
-                                )
-                            })),
-                    )
-                    .into_any_element(),
-            );
-        }
-        let kernels = list(&d["old_kernels"]);
-        if !kernels.is_empty() {
-            body.push(ui::label(cx, self.tr("dkKernels")).into_any_element());
-            for k in kernels {
-                body.push(
-                    ui::muted(
-                        cx,
-                        format!(
-                            "{} · {}",
-                            k[0].as_str().unwrap_or_default(),
-                            human(k[1].as_u64().unwrap_or(0))
-                        ),
-                    )
-                    .into_any_element(),
-                );
-            }
-            body.push(ui::muted(cx, self.tr("dkKernelsNote")).into_any_element());
-        }
-        out.push(ui::card(cx, Some(self.tr("dkClean")), body).into_any_element());
+        out.push(self.cleanup_card(id, &d, cx));
         // Big folders, on request.
         let dirs = list(&d["big_dirs"]);
         let mut body = vec![ui::muted(cx, self.tr("dkFoldersNote")).into_any_element()];
@@ -6078,6 +6150,26 @@ impl Twc {
             )
             .into_any_element(),
         );
+        let big = list(&d["big_files"]);
+        if !big.is_empty() {
+            body.push(ui::label(cx, self.tr("dkBigFiles")).into_any_element());
+            for file in &big {
+                body.push(
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .child(s(file, "path")),
+                        )
+                        .child(ui::muted(cx, human(file["bytes"].as_u64().unwrap_or(0))))
+                        .into_any_element(),
+                );
+            }
+        }
         out.push(ui::card(cx, Some(self.tr("dkFolders")), body).into_any_element());
         // Disk health.
         let smart = list(&d["smart"]);

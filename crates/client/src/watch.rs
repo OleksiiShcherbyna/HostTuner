@@ -132,6 +132,9 @@ pub fn alerts(before: Option<&Value>, now: &Value) -> Vec<Alert> {
 pub struct Prefs {
     /// 0 is off.
     pub notify_minutes: u32,
+    /// Width of the server list in points; 0 is the usual one.
+    #[serde(default)]
+    pub sidebar_width: u32,
 }
 
 pub const CHOICES: [u32; 4] = [0, 15, 60, 360];
@@ -156,6 +159,7 @@ impl Prefs {
             .unwrap_or(0);
         Self {
             notify_minutes: CHOICES[(i + 1) % CHOICES.len()],
+            ..self
         }
     }
 }

@@ -280,18 +280,19 @@ pub fn disk_command(folders: bool) {
     print_json(&serde_json::to_value(tw_engine::diskspace::read(folders)).unwrap_or(Value::Null));
 }
 
-pub fn clean_command(what: &str) -> Result<()> {
+pub fn clean_command(what: &[String]) -> Result<()> {
     anyhow::ensure!(
-        tw_engine::diskspace::CLEANUPS.contains(&what),
+        what.iter()
+            .all(|w| tw_engine::cleanup::CLEANUPS.contains(&w.as_str())),
         "Unknown cleanup"
     );
     crate::require_root()?;
     ask(
         &mut std::io::stdout(),
-        &format!("Clean {what}? Type CLEAN:"),
+        &format!("Clean {}? Type CLEAN:", what.join(", ")),
         "CLEAN",
     )?;
-    println!("{}", tw_engine::diskspace::clean(what)?);
+    println!("{}", tw_engine::cleanup::clean(what)?);
     Ok(())
 }
 

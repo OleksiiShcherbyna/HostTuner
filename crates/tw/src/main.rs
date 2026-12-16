@@ -111,9 +111,11 @@ enum Command {
         #[arg(long)]
         folders: bool,
     },
-    /// One named cleanup (apt-cache, journal, docker-images, docker-cache) after the word CLEAN.
+    /// Remove caches, leftovers and old logs, one kind or several, after the word CLEAN.
+    /// `tw disk --json` lists the kinds that have something to remove.
     Clean {
-        what: String,
+        #[arg(required = true)]
+        what: Vec<String>,
     },
     /// One reading of the server's counters (CPU, memory, disk, network) as JSON.
     Metrics {

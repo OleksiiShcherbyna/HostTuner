@@ -46,6 +46,9 @@ const USAGE: &str = "twc — Tunewright client\n\n\
 Usage: twc [--bin-dir DIR]\n\n\
   --bin-dir DIR   directory with the Linux binaries tw-*-{x86_64,aarch64}-linux-musl\n";
 
+/// Width of the server list until it is dragged.
+const SIDEBAR: f32 = 230.;
+
 /// The tabs of one server, in order.
 pub const TABS: [&str; 15] = [
     "overview",
@@ -111,6 +114,8 @@ pub struct Twc {
     /// The summary of all servers is shown while this server is the selected one.
     pub fleet: Option<Option<u64>>,
     pub prefs: tw_client::watch::Prefs,
+    /// The edge of the server list is being dragged.
+    resizing: bool,
     /// When each server was last checked by the timer, so a failing server is not hammered.
     pub auto_tried: HashMap<u64, u64>,
     /// Websites watched from this computer, their last answers, and the work in the background.
@@ -353,6 +358,7 @@ impl Twc {
             log_inputs: HashMap::new(),
             fleet: None,
             prefs: tw_client::watch::Prefs::load(&state::config_dir()),
+            resizing: false,
             auto_tried: HashMap::new(),
             sites: tw_client::sites::load(&state::config_dir()),
             site_input: cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com")),
@@ -853,6 +859,11 @@ impl Twc {
                 Button::new("update")
                     .primary()
                     .small()
+                    .icon(ui::icon(
+                        "circle-arrow-up",
+                        14.,
+                        cx.theme().primary_foreground,
+                    ))
                     .label(self.trf("updateTo", &[("v", version)]))
                     .on_click(cx.listener(|this, _, window, cx| this.install_update(window, cx)))
                     .into_any_element(),
@@ -965,15 +976,21 @@ impl Twc {
                 Button::new("notify")
                     .ghost()
                     .small()
-                    .label(format!(
-                        "🔔 {}",
-                        self.tr(match self.prefs.notify_minutes {
-                            15 => "notify15",
-                            60 => "notify60",
-                            360 => "notify360",
-                            _ => "notifyOff",
-                        })
+                    .icon(ui::icon(
+                        if self.prefs.notify_minutes == 0 {
+                            "bell-off"
+                        } else {
+                            "bell"
+                        },
+                        14.,
+                        cx.theme().foreground,
                     ))
+                    .label(self.tr(match self.prefs.notify_minutes {
+                        15 => "notify15",
+                        60 => "notify60",
+                        360 => "notify360",
+                        _ => "notifyOff",
+                    }))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.prefs = this.prefs.next();
                         this.prefs.save(&state::config_dir());
@@ -986,7 +1003,8 @@ impl Twc {
                 Button::new("fleet")
                     .ghost()
                     .small()
-                    .label(format!("▦ {}", self.tr("fleet")))
+                    .icon(ui::icon("layout-grid", 14., cx.theme().foreground))
+                    .label(self.tr("fleet"))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.command(Command::Fleet, window, cx)),
                     ),
@@ -1004,7 +1022,8 @@ impl Twc {
                 Button::new("settings")
                     .ghost()
                     .small()
-                    .label(format!("⚙ {}", self.tr("settings")))
+                    .icon(ui::icon("settings", 14., cx.theme().foreground))
+                    .label(self.tr("settings"))
                     .on_click(cx.listener(|this, _, window, cx| this.settings(window, cx))),
             )
             .child(
@@ -1206,14 +1225,15 @@ impl Twc {
 
         v_flex()
             .id("sidebar")
-            .w(px(230.))
+            .w(px(match self.prefs.sidebar_width {
+                0 => SIDEBAR,
+                w => w as f32,
+            }))
             .bg(cx.theme().sidebar)
             .flex_none()
             .h_full()
             .gap_1()
             .p_2()
-            .border_r_1()
-            .border_color(cx.theme().border)
             .overflow_y_scrollbar()
             .child(
                 h_flex()
@@ -1653,6 +1673,31 @@ impl Render for Twc {
         let header = self.header(cx);
         let sidebar = self.sidebar(cx);
         let main = self.main_view(window, cx);
+        // The edge of the list: drag to resize, double click for the usual width.
+        let edge = div()
+            .id("sidebar-edge")
+            .w(px(5.))
+            .h_full()
+            .flex_none()
+            .cursor_col_resize()
+            .bg(if self.resizing {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .hover(|d| d.bg(cx.theme().primary))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    if event.click_count > 1 {
+                        this.prefs.sidebar_width = 0;
+                        this.prefs.save(&state::config_dir());
+                    } else {
+                        this.resizing = true;
+                    }
+                    cx.notify();
+                }),
+            );
         let status = self.status_bar(cx);
         v_flex()
             .size_full()
@@ -1676,20 +1721,49 @@ impl Render for Twc {
                     }
                 }
             }))
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                if !this.resizing {
+                    return;
+                }
+                if event.pressed_button == Some(gpui::MouseButton::Left) {
+                    let x = f32::from(event.position.x);
+                    this.prefs.sidebar_width = x.clamp(180., 480.) as u32;
+                } else {
+                    // Let go outside the window.
+                    this.resizing = false;
+                    this.prefs.save(&state::config_dir());
+                }
+                cx.notify();
+            }))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.resizing {
+                        this.resizing = false;
+                        this.prefs.save(&state::config_dir());
+                        cx.notify();
+                    }
+                }),
+            )
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(header)
             .child(
-                h_flex().flex_1().min_h_0().child(sidebar).child(
-                    div()
-                        .id("main")
-                        .flex_1()
-                        .h_full()
-                        .min_w_0()
-                        .overflow_x_hidden()
-                        .overflow_y_scrollbar()
-                        .child(main),
-                ),
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(sidebar)
+                    .child(edge)
+                    .child(
+                        div()
+                            .id("main")
+                            .flex_1()
+                            .h_full()
+                            .min_w_0()
+                            .overflow_x_hidden()
+                            .overflow_y_scrollbar()
+                            .child(main),
+                    ),
             )
             .child(status)
             .with_animation(

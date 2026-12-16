@@ -5,6 +5,7 @@ pub mod audit;
 pub mod bench;
 pub mod certs;
 pub mod chart_view;
+pub mod cleanup;
 pub mod compliance;
 pub mod conflicts;
 pub mod containers;

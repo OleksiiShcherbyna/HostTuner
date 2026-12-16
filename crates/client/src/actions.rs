@@ -330,13 +330,30 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             args
         }
         "clean" => {
-            minutes = 5;
-            let what = choice(
-                params,
-                "what",
-                &["apt-cache", "journal", "docker-images", "docker-cache"],
-            )?;
-            vec!["clean".into(), what.into()]
+            minutes = 30;
+            const KINDS: [&str; 14] = [
+                "apt-cache",
+                "unused-packages",
+                "journal",
+                "old-logs",
+                "big-logs",
+                "docker-logs",
+                "crash-dumps",
+                "temp-files",
+                "user-caches",
+                "snap-old",
+                "docker-cache",
+                "docker-images",
+                "docker-unused",
+                "docker-containers",
+            ];
+            let what = strings(params, "what")?;
+            if what.is_empty() || !what.iter().all(|w| KINDS.contains(&w.as_str())) {
+                return Err("Choose what to clean".into());
+            }
+            let mut args = list(&["clean"]);
+            args.extend(what);
+            args
         }
         "firewall" => {
             let action = choice(params, "action", &["allow", "deny", "delete"])?;
@@ -729,8 +746,8 @@ mod tests {
                 "{bad}"
             );
         }
-        assert!(build("clean", &json!({"what":"journal"}), &[]).is_err());
-        assert!(build("clean", &json!({"what":"journal"}), &consent(&["CLEAN"])).is_ok());
+        assert!(build("clean", &json!({"what":["journal"]}), &[]).is_err());
+        assert!(build("clean", &json!({"what":["journal"]}), &consent(&["CLEAN"])).is_ok());
         assert!(build("clean", &json!({"what":"/"}), &consent(&["CLEAN"])).is_err());
         assert!(
             build("disk", &json!({"folders":true}), &[])
