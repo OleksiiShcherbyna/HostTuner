@@ -94,6 +94,35 @@ enum Command {
     Compliance {
         #[arg(long)]
         json: bool,
+        /// Apply one fix that can be undone, by its ID from --json (word FIX).
+        #[arg(long, conflicts_with = "undo")]
+        fix: Option<String>,
+        /// Put back what a fix changed (word UNDO).
+        #[arg(long)]
+        undo: Option<String>,
+    },
+    /// Large logs, and daily rotation for those that nothing rotates.
+    Logrotate {
+        #[command(subcommand)]
+        action: remote::RotateAction,
+    },
+    /// Nightly archives of chosen folders on this server, with a check and a restore.
+    Backup {
+        #[command(subcommand)]
+        action: remote::BackupAction,
+    },
+    /// The sizes inside one folder, largest first, as JSON.
+    Tree {
+        path: String,
+    },
+    /// Delete one file or folder of data (never system files), after the word DELETE.
+    Delete {
+        path: String,
+    },
+    /// Failed services and containers that are not well, with their last lines.
+    Health {
+        #[arg(long)]
+        json: bool,
     },
     /// Change one firewall rule (ufw) after the word FIREWALL; the SSH port is never closed.
     Firewall {
@@ -396,7 +425,16 @@ fn main() -> anyhow::Result<()> {
         Command::Docker { action } => remote::docker_command(action)?,
         Command::Metrics { .. } => remote::metrics_command(),
         Command::Access { .. } => remote::access_command(),
-        Command::Compliance { json } => remote::compliance_command(json),
+        Command::Compliance { json, fix, undo } => match (fix, undo) {
+            (Some(id), _) => remote::compliance_fix(&id, false)?,
+            (_, Some(id)) => remote::compliance_fix(&id, true)?,
+            _ => remote::compliance_command(json),
+        },
+        Command::Logrotate { action } => remote::rotate_command(action)?,
+        Command::Backup { action } => remote::backup_command(action)?,
+        Command::Tree { path } => remote::tree_command(&path)?,
+        Command::Delete { path } => remote::delete_command(&path)?,
+        Command::Health { json } => remote::health_command(json),
         Command::Firewall {
             action,
             port,

@@ -28,6 +28,10 @@ pub struct Check {
     pub want: String,
     pub found: String,
     pub status: Status,
+    /// An ID for `cisfix`, when this can be changed and put back.
+    pub fix: Option<String>,
+    /// Tunewright changed it and can undo that.
+    pub applied: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -132,6 +136,8 @@ pub fn evaluate(f: &Facts) -> Report {
             want: want.to_owned(),
             found,
             status,
+            fix: None,
+            applied: false,
         });
     };
     let ssh = |key: &str, good: &dyn Fn(&str) -> bool| {
@@ -323,8 +329,28 @@ pub fn gather(root: &Path) -> Facts {
     }
 }
 
+/// The fix that belongs to a check, if there is one.
+fn fix_of(check: &Check) -> Option<String> {
+    let id = match check.area {
+        "Kernel" => format!("sysctl:{}", check.want.split(' ').next()?),
+        "Files" => format!("mode:{}", check.title.strip_prefix("Permissions of ")?),
+        _ => return None,
+    };
+    crate::cisfix::known(&id).then_some(id)
+}
+
 pub fn run(root: &Path) -> Report {
-    evaluate(&gather(root))
+    let mut report = evaluate(&gather(root));
+    for check in &mut report.checks {
+        let Some(id) = fix_of(check) else {
+            continue;
+        };
+        check.applied = crate::cisfix::applied(root, &id);
+        if check.applied || check.status == Status::Fail {
+            check.fix = Some(id);
+        }
+    }
+    report
 }
 
 /// The section of the full report.

@@ -2,6 +2,7 @@
 //! typed word before anything changes.
 use crate::{
     ops::{self, Change},
+    tui_care,
     tui_theme::{
         ACCENT, DIM, FRAME_W, GOOD, INK, MUTED, TRACK, WARN, hanging, highlight, modal, panel,
         pulse_bar, scroll_panel,
@@ -22,20 +23,36 @@ pub enum Tool {
     History,
     Diagnose,
     Services,
+    Cleanup,
+    Baseline,
+    Cve,
+    Broken,
+    Logs,
+    Backups,
+    Tree,
 }
 
-struct Item {
-    label: String,
-    detail: String,
+pub struct Item {
+    pub label: String,
+    pub detail: String,
+    /// What the row stands for, given to the action.
+    pub key: String,
     /// Word to type and the question, when Enter can do something.
-    action: Option<(&'static str, String)>,
+    pub action: Option<(&'static str, String)>,
 }
 
 enum Stage {
     Browse,
     Loading(mpsc::Receiver<Vec<Item>>),
-    Consent { input: String },
-    Message { title: &'static str, text: String },
+    Consent {
+        input: String,
+    },
+    /// A confirmed action is running; the screen stays until it ends.
+    Working(mpsc::Receiver<anyhow::Result<String>>),
+    Message {
+        title: &'static str,
+        text: String,
+    },
 }
 
 pub struct ToolScreen {
@@ -46,6 +63,8 @@ pub struct ToolScreen {
     scroll: u16,
     right_focus: bool,
     stage: Stage,
+    /// The folder shown by the tree.
+    folder: String,
 }
 
 /// Seconds since the epoch as `YYYY-MM-DD HH:MM` UTC (civil-from-days).
@@ -71,6 +90,7 @@ fn history_items(changes: &[Change]) -> Vec<Item> {
         .iter()
         .enumerate()
         .map(|(at, c)| Item {
+            key: String::new(),
             label: format!("{}  {}", utc(c.unix_time), c.what.join(", ")),
             detail: format!(
                 "When: {} UTC\nState: {}\nChanged: {}\n\n{}",
@@ -105,17 +125,20 @@ fn history_items(changes: &[Change]) -> Vec<Item> {
 fn diagnosis_items() -> Vec<Item> {
     let mut items = vec![match crate::diagnose::run(Path::new("/"), 5, None) {
         Ok(d) => Item {
+            key: String::new(),
             label: "What is slow right now".into(),
             detail: d.render(),
             action: None,
         },
         Err(e) => Item {
+            key: String::new(),
             label: "What is slow right now".into(),
             detail: format!("Could not diagnose: {e:#}"),
             action: None,
         },
     }];
     items.push(Item {
+        key: String::new(),
         label: "Containers".into(),
         detail: crate::containers::scan().map_or_else(|e| format!("{e:#}"), |r| r.render()),
         action: None,
@@ -138,10 +161,12 @@ fn service_items() -> Vec<Item> {
                     .to_owned(),
                     action: allowed.then(|| ("RESTART", format!("Restart {name}?"))),
                     label: name,
+                    key: String::new(),
                 }
             })
             .collect(),
         Err(e) => vec![Item {
+            key: String::new(),
             label: "Cannot check".into(),
             detail: format!("{e:#}"),
             action: None,
@@ -159,6 +184,7 @@ impl ToolScreen {
             scroll: 0,
             right_focus: tool == Tool::Diagnose,
             stage: Stage::Browse,
+            folder: "/var".into(),
         };
         screen.reload();
         screen
@@ -176,17 +202,37 @@ impl ToolScreen {
         // Sampling and needrestart take seconds; keep the screen alive meanwhile.
         let (tx, rx) = mpsc::channel();
         let tool = self.tool;
+        let folder = self.folder.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(if tool == Tool::Diagnose {
-                diagnosis_items()
-            } else {
-                service_items()
+            let _ = tx.send(match tool {
+                Tool::Diagnose => diagnosis_items(),
+                Tool::Services => service_items(),
+                Tool::Tree => tui_care::folder(&folder),
+                other => tui_care::items(other),
             });
         });
         self.stage = Stage::Loading(rx);
     }
 
     pub fn poll(&mut self) {
+        if let Stage::Working(rx) = &self.stage {
+            match rx.try_recv() {
+                Ok(Ok(text)) => {
+                    self.stage = Stage::Message {
+                        title: "Done",
+                        text,
+                    }
+                }
+                Ok(Err(e)) => {
+                    self.stage = Stage::Message {
+                        title: "Failed",
+                        text: format!("{e:#}"),
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.stage = Stage::Browse,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if let Stage::Loading(rx) = &self.stage {
             match rx.try_recv() {
                 Ok(items) => {
@@ -202,23 +248,31 @@ impl ToolScreen {
     pub fn popup_kind(&self) -> Option<u8> {
         match self.stage {
             Stage::Loading(_) => Some(50),
+            Stage::Working(_) => Some(53),
             Stage::Consent { .. } => Some(51),
             Stage::Message { .. } => Some(52),
             Stage::Browse => None,
         }
     }
 
-    fn act(&mut self) -> anyhow::Result<String> {
+    fn job(&self, word: &str) -> tui_care::Job {
+        let key = self
+            .items
+            .get(self.selected)
+            .map(|i| i.key.clone())
+            .unwrap_or_default();
         match self.tool {
             Tool::History => {
-                let change = &self.changes[self.selected];
-                ops::undo(change).map(|_| "Rolled back.".to_owned())
+                let change = self.changes[self.selected].clone();
+                Box::new(move || ops::undo(&change).map(|_| "Rolled back.".to_owned()))
             }
             Tool::Services => {
                 let name = self.items[self.selected].label.clone();
-                ops::restart_service(&name).map(|()| format!("{name} was restarted."))
+                Box::new(move || {
+                    ops::restart_service(&name).map(|()| format!("{name} was restarted."))
+                })
             }
-            Tool::Diagnose => Ok(String::new()),
+            tool => tui_care::job(tool, key, word),
         }
     }
 
@@ -227,6 +281,7 @@ impl ToolScreen {
         let action = self.items.get(self.selected).and_then(|i| i.action.clone());
         match &mut self.stage {
             Stage::Loading(_) => return code != KeyCode::Esc,
+            Stage::Working(_) => {}
             Stage::Message { .. } => self.reload(),
             Stage::Consent { input } => match code {
                 KeyCode::Esc => self.stage = Stage::Browse,
@@ -235,22 +290,21 @@ impl ToolScreen {
                 }
                 KeyCode::Char(c) if input.len() < 16 => input.push(c),
                 KeyCode::Enter => {
-                    let ok = action.is_some_and(|(word, _)| input.trim() == word);
-                    self.stage = if !ok {
-                        Stage::Message {
+                    let word = action
+                        .filter(|(word, _)| input.trim() == *word)
+                        .map(|(word, _)| word);
+                    self.stage = match word {
+                        None => Stage::Message {
                             title: "Nothing changed",
                             text: "The confirmation did not match.".into(),
-                        }
-                    } else {
-                        match self.act() {
-                            Ok(text) => Stage::Message {
-                                title: "Done",
-                                text,
-                            },
-                            Err(e) => Stage::Message {
-                                title: "Failed",
-                                text: format!("{e:#}"),
-                            },
+                        },
+                        Some(word) => {
+                            let job = self.job(word);
+                            let (tx, rx) = mpsc::channel();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(job());
+                            });
+                            Stage::Working(rx)
                         }
                     };
                 }
@@ -272,6 +326,29 @@ impl ToolScreen {
                     self.scroll = 0;
                 }
                 KeyCode::Char('r') => self.reload(),
+                KeyCode::Backspace if self.tool == Tool::Tree => {
+                    let up = Path::new(&self.folder).parent();
+                    if let Some(up) = up.map(|p| p.display().to_string()) {
+                        self.folder = up;
+                        self.reload();
+                    }
+                }
+                // In the tree Enter opens a folder, and deleting has a key of its own.
+                KeyCode::Enter if self.tool == Tool::Tree => {
+                    let folder = self
+                        .items
+                        .get(self.selected)
+                        .and_then(|i| i.key.strip_suffix('/'));
+                    if let Some(folder) = folder.map(str::to_owned) {
+                        self.folder = folder;
+                        self.reload();
+                    }
+                }
+                KeyCode::Char('d') if self.tool == Tool::Tree && action.is_some() => {
+                    self.stage = Stage::Consent {
+                        input: String::new(),
+                    };
+                }
                 KeyCode::Enter if action.is_some() => {
                     self.stage = Stage::Consent {
                         input: String::new(),
@@ -290,6 +367,19 @@ impl ToolScreen {
                 "Tunewright has not changed anything here yet, or the journals need sudo to read.",
             ),
             Tool::Diagnose => ("Diagnosis", "Sampling the server…"),
+            Tool::Cleanup => ("Cleanup", "Nothing to clean."),
+            Tool::Baseline => (
+                "Baseline check (CIS selection)",
+                "Everything read has passed.",
+            ),
+            Tool::Cve => ("Security updates by CVE", "No security update is waiting."),
+            Tool::Broken => ("What has failed", "Nothing has failed."),
+            Tool::Logs => ("Large logs", "No log is over 50 MB."),
+            Tool::Backups => ("Backups", "Run with sudo to see the backups."),
+            Tool::Tree => (
+                "Folders",
+                "Empty, or not readable without sudo. Backspace goes up.",
+            ),
             Tool::Services => (
                 "Services to restart",
                 "No service is waiting for a restart. Run with sudo for a complete answer.",
@@ -302,7 +392,12 @@ impl ToolScreen {
                 Constraint::Min(30),
             ])
             .split(area);
-        let block = panel(title).border_style(Style::default().fg(if self.right_focus {
+        let title = if self.tool == Tool::Tree {
+            format!("{title}: {}", self.folder)
+        } else {
+            title.to_owned()
+        };
+        let block = panel(&title).border_style(Style::default().fg(if self.right_focus {
             TRACK
         } else {
             ACCENT
@@ -347,6 +442,14 @@ impl ToolScreen {
         );
         match &self.stage {
             Stage::Browse => {}
+            Stage::Working(_) => {
+                let lines = vec![
+                    Line::from(pulse_bar(48, tick)),
+                    Line::from(""),
+                    Line::from("Working. Please do not close the program."),
+                ];
+                modal(frame, "Please wait", WARN, lines, &[], 60, 0, open);
+            }
             Stage::Loading(_) => {
                 let lines = vec![
                     Line::from(pulse_bar(48, tick)),

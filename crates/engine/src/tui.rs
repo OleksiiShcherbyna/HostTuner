@@ -310,7 +310,7 @@ pub fn run() -> anyhow::Result<()> {
                 }
                 let info = hanging(info, panes[1].width.saturating_sub(FRAME_W));
                 scroll_panel(frame, panes[1], "About this choice", info, &mut scroll, focus == 2);
-                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "plan"), ("Tab", "window"), ("f", "fix"), ("U", "updates"), ("P", "programs"), ("H", "history"), ("D", "diagnose"), ("?", "help"), ("q", "quit")]), areas[2]);
+                frame.render_widget(footer(&[("↑/↓", "choose"), ("Enter", "plan"), ("Tab", "window"), ("f", "fix"), ("U", "updates"), ("P", "programs"), ("H", "history"), ("D", "diagnose"), ("C", "clean"), ("T", "folders"), ("?", "help"), ("q", "quit")]), areas[2]);
             }
             if saving.is_some() {
                 let lines = vec![Line::from(crate::tui_theme::pulse_bar(48, tick)), Line::from(""), Line::from("Collecting the report. Nothing is changed.")];
@@ -325,6 +325,9 @@ pub fn run() -> anyhow::Result<()> {
                     ("U", "package updates"),
                     ("P", "install programs"),
                     ("H / D / S", "history, diagnosis, services"),
+                    ("C / T / L", "cleanup, folder tree, large logs"),
+                    ("B / V", "CIS check, updates by CVE"),
+                    ("X / K", "what has failed, backups"),
                     ("w", "save the report as HTML"),
                     ("f", "fix the problems that were found"),
                     ("Enter", "prepare the plan for the chosen task"),
@@ -583,6 +586,19 @@ pub fn run() -> anyhow::Result<()> {
                 KeyCode::Char('D') => tool = Some(ToolScreen::new(Tool::Diagnose)),
                 KeyCode::Char('S') if !needs_ssh_confirm => {
                     tool = Some(ToolScreen::new(Tool::Services))
+                }
+                KeyCode::Char(c @ ('C' | 'B' | 'V' | 'X' | 'L' | 'K' | 'T'))
+                    if !needs_ssh_confirm =>
+                {
+                    tool = Some(ToolScreen::new(match c {
+                        'C' => Tool::Cleanup,
+                        'B' => Tool::Baseline,
+                        'V' => Tool::Cve,
+                        'X' => Tool::Broken,
+                        'L' => Tool::Logs,
+                        'K' => Tool::Backups,
+                        _ => Tool::Tree,
+                    }))
                 }
                 KeyCode::Char('w') => {
                     let (tx, rx) = mpsc::channel();

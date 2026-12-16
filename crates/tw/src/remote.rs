@@ -254,6 +254,167 @@ pub fn access_command() {
     print_json(&serde_json::to_value(tw_engine::access::read()).unwrap_or(Value::Null));
 }
 
+/// Asks for the word, then does the one thing.
+fn confirmed(word: &str, what: &str, act: impl FnOnce() -> Result<String>) -> Result<()> {
+    crate::require_root()?;
+    ask(
+        &mut std::io::stdout(),
+        &format!("{what} Type {word}:"),
+        word,
+    )?;
+    println!("{}", act()?);
+    Ok(())
+}
+
+#[derive(clap::Subcommand)]
+pub enum RotateAction {
+    /// Logs over 50 MB and whether anything rotates them.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rotate this log daily (word ROTATE).
+    Add { path: String },
+    /// Take back the rule Tunewright wrote for this log (word UNDO).
+    Remove { path: String },
+}
+
+pub fn rotate_command(action: RotateAction) -> Result<()> {
+    use tw_engine::logrotate;
+    match action {
+        RotateAction::List { json } => {
+            let logs = logrotate::scan();
+            if json {
+                print_json(&json!(logs));
+            } else {
+                for l in logs {
+                    let by = l.covered_by.as_deref().unwrap_or("nothing rotates it");
+                    println!("{} {} ({by})", l.bytes, l.path);
+                }
+            }
+            Ok(())
+        }
+        RotateAction::Add { path } => confirmed("ROTATE", &format!("Rotate {path} daily?"), || {
+            logrotate::set_up(&path)
+        }),
+        RotateAction::Remove { path } => {
+            confirmed("UNDO", &format!("Remove the rule for {path}?"), || {
+                logrotate::undo(&path)
+            })
+        }
+    }
+}
+
+#[derive(clap::Subcommand)]
+pub enum BackupAction {
+    /// What is backed up, when next, and the archives there are.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Archive these folders every night (word BACKUP).
+    Setup {
+        #[arg(long, required = true)]
+        path: Vec<String>,
+        #[arg(long, default_value_t = 7)]
+        keep: u32,
+    },
+    /// Make an archive now.
+    Run,
+    /// Unpack the newest archive to a temporary folder and count what came out.
+    Verify,
+    /// Unpack an archive into a folder of its own; nothing is overwritten (word RESTORE).
+    Restore { name: String },
+    /// Stop the nightly run; the archives stay (word BACKUP).
+    Off,
+}
+
+pub fn backup_command(action: BackupAction) -> Result<()> {
+    use tw_engine::backup;
+    match action {
+        BackupAction::Status { json } => {
+            crate::require_root()?;
+            let status = backup::status();
+            if json {
+                print_json(&json!(status));
+            } else {
+                println!("Folders: {}", status.paths.join(", "));
+                println!(
+                    "Nightly: {}",
+                    if status.timer_active { "on" } else { "off" }
+                );
+                for a in status.archives {
+                    println!("{} {}", a.name, a.bytes);
+                }
+            }
+            Ok(())
+        }
+        BackupAction::Setup { path, keep } => confirmed(
+            "BACKUP",
+            &format!("Archive {} every night, keeping {keep}?", path.join(", ")),
+            || backup::set_up(&path, keep),
+        ),
+        BackupAction::Run => {
+            crate::require_root()?;
+            println!("{}", backup::run()?);
+            Ok(())
+        }
+        BackupAction::Verify => {
+            crate::require_root()?;
+            println!("{}", backup::verify()?);
+            Ok(())
+        }
+        BackupAction::Restore { name } => confirmed(
+            "RESTORE",
+            &format!("Unpack {name} into a new folder?"),
+            || backup::restore(&name),
+        ),
+        BackupAction::Off => confirmed("BACKUP", "Turn the nightly backup off?", backup::remove),
+    }
+}
+
+pub fn tree_command(path: &str) -> Result<()> {
+    print_json(&json!(tw_engine::disktree::list(path)?));
+    Ok(())
+}
+
+pub fn delete_command(path: &str) -> Result<()> {
+    anyhow::ensure!(
+        tw_engine::disktree::allowed(path),
+        "{path} is not a place to remove things from"
+    );
+    confirmed("DELETE", &format!("Delete {path} for good?"), || {
+        tw_engine::disktree::remove(path)
+    })
+}
+
+pub fn health_command(json: bool) {
+    let broken = tw_engine::health::read();
+    if json {
+        print_json(&json!(broken));
+    } else if broken.is_empty() {
+        println!("Nothing has failed.");
+    } else {
+        for b in broken {
+            println!("{} {}: {}", b.kind, b.name, b.state);
+            for line in b.log {
+                println!("    {line}");
+            }
+        }
+    }
+}
+
+pub fn compliance_fix(id: &str, undo: bool) -> Result<()> {
+    use tw_engine::cisfix;
+    anyhow::ensure!(cisfix::known(id), "There is no fix `{id}`");
+    let root = Path::new("/");
+    if undo {
+        confirmed("UNDO", &format!("Undo {id}?"), || cisfix::undo(root, id))
+    } else {
+        confirmed("FIX", &format!("Apply {id}?"), || cisfix::apply(root, id))
+    }
+}
+
 pub fn compliance_command(json: bool) {
     let report = tw_engine::compliance::run(Path::new("/"));
     if json {
