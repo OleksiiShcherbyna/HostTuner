@@ -23,8 +23,6 @@ gpui::actions!(terminal, [TerminalTab, TerminalBackTab, TerminalPalette]);
 
 /// Lines kept above the screen.
 const SCROLLBACK: usize = 5000;
-const FONT_SIZE: f32 = 13.;
-const LINE: f32 = 18.;
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -142,6 +140,7 @@ fn line(
     cursor: Option<u16>,
     foreground: Hsla,
     background: Hsla,
+    light: bool,
 ) -> StyledText {
     let mut text = String::new();
     let mut runs: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
@@ -158,6 +157,13 @@ fn line(
             contents => text.push_str(contents),
         }
         let (mut front, mut back) = (color(cell.fgcolor()), color(cell.bgcolor()));
+        // Colours made for a dark ground are too pale on a light one.
+        if light && back.is_none() {
+            front = front.map(|c| Hsla {
+                l: c.l.min(0.38),
+                ..c
+            });
+        }
         if cell.inverse() != (cursor == Some(col)) {
             (front, back) = (
                 Some(back.unwrap_or(background)),
@@ -293,6 +299,9 @@ impl Twc {
         let focused = session.focus.is_focused(window);
         let (foreground, background) = (cx.theme().foreground, cx.theme().background);
         let family = cx.theme().mono_font_family.clone();
+        let font_size = crate::themes::code_size(&self.prefs);
+        let row_height = (font_size * 1.38).round();
+        let light = crate::ui::LIGHT.load(Ordering::Relaxed);
         let lines: Vec<StyledText> = {
             let parser = locked(&session.parser);
             let screen = parser.screen();
@@ -301,7 +310,7 @@ impl Twc {
             (0..screen.size().0)
                 .map(|r| {
                     let cursor = (shown && focused && r == row).then_some(col);
-                    line(screen, r, cursor, foreground, background)
+                    line(screen, r, cursor, foreground, background, light)
                 })
                 .collect()
         };
@@ -320,10 +329,10 @@ impl Twc {
                 let text = window.text_system();
                 let font_id = text.resolve_font(&font);
                 let wide: Pixels = text
-                    .advance(font_id, px(FONT_SIZE), 'm')
+                    .advance(font_id, px(font_size), 'm')
                     .map_or(px(8.), |size| size.width);
                 let cols = (f32::from(bounds.size.width) / f32::from(wide)).floor() as u16;
-                let rows = (f32::from(bounds.size.height) / LINE).floor() as u16;
+                let rows = (f32::from(bounds.size.height) / row_height).floor() as u16;
                 let size = (rows.max(5), cols.max(20));
                 let mut pipe = locked(&pipe);
                 if pipe.size != size {
@@ -361,8 +370,8 @@ impl Twc {
             .bg(background)
             .text_color(foreground)
             .font_family(family)
-            .text_size(px(FONT_SIZE))
-            .line_height(px(LINE))
+            .text_size(px(font_size))
+            .line_height(px(row_height))
             .overflow_hidden()
             .on_click(cx.listener(move |this, _, window, cx| {
                 if let Some(s) = this.terminals.get(&id) {
@@ -417,7 +426,7 @@ impl Twc {
             )
             .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                 if let Some(s) = this.terminals.get(&id) {
-                    let moved = f32::from(event.delta.pixel_delta(px(LINE)).y) / LINE;
+                    let moved = f32::from(event.delta.pixel_delta(px(row_height)).y) / row_height;
                     let mut parser = locked(&s.parser);
                     let at = parser.screen().scrollback() as isize;
                     let to = (at + moved.round() as isize).max(0) as usize;
@@ -440,7 +449,7 @@ impl Twc {
                 v_flex().children(
                     lines
                         .into_iter()
-                        .map(|text| div().h(px(LINE)).whitespace_nowrap().child(text)),
+                        .map(|text| div().h(px(row_height)).whitespace_nowrap().child(text)),
                 ),
             );
         let mut bar = ui::row().child(again(self, cx)).child(

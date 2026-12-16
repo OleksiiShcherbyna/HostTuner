@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Settings: eleven colour themes, fonts and sizes for the interface and for the terminal, editor and logs; updates checked automatically or on request; a page for supporting the project.
+- A newer version is shown in a strip with Update and Later, on every system; a Support button with a dollar sign in the header.
 - A Terminal tab: a shell on the server inside the window, with colours, full-screen programs, paste and scrollback.
 - A menu bar (the system one on a Mac) and a Settings window with categories: language, text size, background checks, server programs, about. The chosen language is remembered.
 

@@ -141,7 +141,7 @@ pub fn alerts(before: Option<&Value>, now: &Value) -> Vec<Alert> {
     out
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Prefs {
     /// 0 is off.
     pub notify_minutes: u32,
@@ -154,6 +154,21 @@ pub struct Prefs {
     /// Size of the text in points; 0 is the usual one.
     #[serde(default)]
     pub text_size: u32,
+    /// The theme's id and the two font families; empty means the usual one.
+    #[serde(default)]
+    pub theme: String,
+    #[serde(default)]
+    pub font: String,
+    #[serde(default)]
+    pub code_font: String,
+    #[serde(default)]
+    pub code_size: u32,
+    /// Look for a newer version only when asked.
+    #[serde(default)]
+    pub manual_updates: bool,
+    /// Do not read every tab of a server when it is first opened.
+    #[serde(default)]
+    pub no_preload: bool,
 }
 
 pub const CHOICES: [u32; 4] = [0, 15, 60, 360];

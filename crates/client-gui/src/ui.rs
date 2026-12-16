@@ -7,6 +7,7 @@ use gpui::{
 use gpui_component::{
     ActiveTheme, StyledExt, button::Button, h_flex, scroll::ScrollableElement, tag::Tag, v_flex,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use tw_client::digest::{Kind, classify};
 use tw_client::loglevel::Level;
 
@@ -104,15 +105,24 @@ pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
     body.children(children)
 }
 
+/// Set with the theme: badges are built without access to it.
+pub static LIGHT: AtomicBool = AtomicBool::new(false);
+
 /// A short coloured label. `kind` is `good`, `warn`, `serious`, `critical` or empty.
 pub fn badge(kind: &str, value: impl Into<SharedString>) -> Tag {
     // The theme's own yellow tag puts orange text on yellow, which cannot be read. Here the
-    // text is light and the colour is only a faint ground behind it.
+    // text takes the colour and only a faint ground is behind it. The colours suit a dark
+    // ground; on a light one they are darkened.
     let color: gpui::Hsla = match kind {
         "good" => gpui::rgb(0x86efac).into(),
         "warn" => gpui::rgb(0xfde68a).into(),
         "serious" | "critical" => gpui::rgb(0xfca5a5).into(),
         _ => gpui::rgb(0xcbd5e1).into(),
+    };
+    let color = if LIGHT.load(Ordering::Relaxed) {
+        gpui::Hsla { l: 0.3, ..color }
+    } else {
+        color
     };
     Tag::custom(color.opacity(0.14), color, color.opacity(0.35)).child(value.into())
 }

@@ -10,6 +10,7 @@ mod notify;
 mod settings_window;
 mod tabs;
 mod terminal_tab;
+mod themes;
 mod ui;
 mod updater;
 mod welcome;
@@ -177,7 +178,9 @@ pub struct Twc {
     /// What was loaded on its own when a tab was opened, once per server.
     auto: HashSet<(u64, &'static str)>,
     /// The client's own update: found, downloading, ready.
-    pub update: Arc<Mutex<updater::State>>,
+    pub update: updater::Updater,
+    /// The version the person put off until the next start.
+    update_later: Option<String>,
     update_seen: String,
     focus: gpui::FocusHandle,
     host_asked: HashSet<String>,
@@ -239,83 +242,6 @@ pub struct Twc {
     welcome: Option<Entity<welcome::Welcome>>,
 }
 
-/// The colours and sizes of Zed's One Dark: dense, quiet panels with thin borders.
-fn zed_colors(cx: &mut App) {
-    // Through `update`, so that the colours reach the tokens the buttons and inputs paint with.
-    gpui_component::Theme::update(cx, apply_palette);
-}
-
-fn apply_palette(t: &mut gpui_component::Theme) {
-    let c = |hex: u32| gpui::rgb(hex).into();
-    t.font_size = px(13.);
-    t.mono_font_size = px(12.);
-    t.radius = px(4.);
-    t.radius_lg = px(6.);
-    let k = &mut t.colors;
-    k.background = c(0x282c34);
-    k.foreground = c(0xdce0e5);
-    k.border = c(0x363c46);
-    k.input = c(0x363c46);
-    k.muted = c(0x2f343e);
-    k.muted_foreground = c(0x878a98);
-    k.popover = c(0x2f343e);
-    k.primary = c(0x74ade8);
-    k.primary_hover = c(0x8bbcee);
-    k.primary_active = c(0x5c9bd8);
-    k.primary_foreground = c(0x1b1e24);
-    k.secondary = c(0x2f343e);
-    k.secondary_hover = c(0x363c46);
-    k.secondary_active = c(0x464b57);
-    k.secondary_foreground = c(0xdce0e5);
-    k.accent = c(0x363c46);
-    k.accent_foreground = c(0xdce0e5);
-    k.danger = c(0xd07277);
-    k.danger_foreground = c(0x1b1e24);
-    k.warning = c(0xdec184);
-    k.success = c(0xa1c181);
-    k.link = c(0x74ade8);
-    k.ring = c(0x47679e);
-    k.selection = c(0x74ade83d);
-    k.list_active = c(0x363c46);
-    k.list_hover = c(0x2f343e);
-    k.sidebar = c(0x2f343e);
-    k.sidebar_foreground = c(0xdce0e5);
-    k.sidebar_border = c(0x363c46);
-    k.sidebar_accent = c(0x3b414d);
-    k.title_bar = c(0x2f343e);
-    k.title_bar_border = c(0x363c46);
-    k.tab_bar = c(0x2f343e);
-    k.tab = c(0x2f343e);
-    k.tab_foreground = c(0x878a98);
-    k.tab_active = c(0x282c34);
-    k.tab_active_foreground = c(0xdce0e5);
-    // Buttons: one accent, quiet secondary ones, no white slabs.
-    k.button_primary = c(0x4b83f0);
-    k.button_primary_hover = c(0x6296f5);
-    k.button_primary_active = c(0x3a6fd8);
-    k.button_primary_foreground = c(0xffffff);
-    k.button = c(0x363c46);
-    k.button_hover = c(0x40464f);
-    k.button_active = c(0x4a515c);
-    k.button_foreground = c(0xdce0e5);
-    k.button_secondary = c(0x363c46);
-    k.button_secondary_hover = c(0x40464f);
-    k.button_secondary_active = c(0x4a515c);
-    k.button_secondary_foreground = c(0xdce0e5);
-    k.button_danger = c(0xc9545c);
-    k.button_danger_hover = c(0xd96a72);
-    k.button_danger_active = c(0xb04850);
-    k.button_danger_foreground = c(0xffffff);
-    k.button_success = c(0x5fa56a);
-    k.button_success_hover = c(0x72b87d);
-    k.button_success_active = c(0x4f8f5a);
-    k.button_success_foreground = c(0xffffff);
-    k.button_warning = c(0xc9a24f);
-    k.button_warning_hover = c(0xdab45f);
-    k.button_warning_active = c(0xb08d3f);
-    k.button_warning_foreground = c(0x1b1e24);
-}
-
 fn main() {
     // ssh starts this same program to ask for a password; see `ssh::askpass`.
     if std::env::var_os(tw_client::ssh::ASKPASS_MARK).is_some() {
@@ -341,9 +267,7 @@ fn main() {
         .with_assets(gpui_kit_assets::AllAssets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
-            // Light or dark, as the Mac is set.
-            gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
-            zed_colors(cx);
+            themes::apply(&tw_client::watch::Prefs::load(&state::config_dir()), cx);
             let options = WindowOptions {
                 window_min_size: Some(size(px(900.), px(600.))),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -354,12 +278,7 @@ fn main() {
             };
             cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| Twc::new(app, window, cx));
-                let (lang, text_size) = {
-                    let twc = view.read(cx);
-                    (twc.m.lang, twc.prefs.text_size)
-                };
-                apply_text_size(text_size, cx);
-                menus::set(lang, cx);
+                menus::set(view.read(cx).m.lang, cx);
                 if !cfg!(target_os = "macos") {
                     let bar = gpui_component::menu::AppMenuBar::new(cx);
                     view.update(cx, |this, _| this.menu_bar = Some(bar));
@@ -381,12 +300,6 @@ fn main() {
 }
 
 gpui::actions!(twc, [OpenPalette]);
-
-/// Text and everything measured by it grows together.
-pub fn apply_text_size(points: u32, cx: &mut App) {
-    let points = if points == 0 { 16 } else { points };
-    gpui_component::Theme::global_mut(cx).font_size = px(points as f32);
-}
 
 impl Twc {
     pub fn palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -462,7 +375,10 @@ impl Twc {
             ticks: 0,
             open: HashSet::new(),
             auto: HashSet::new(),
-            update: updater::start(),
+            update: updater::Updater::start(
+                !tw_client::watch::Prefs::load(&state::config_dir()).manual_updates,
+            ),
+            update_later: None,
             update_seen: String::new(),
             focus: cx.focus_handle(),
             signed_in: account::signed_in_before(&state::config_dir()),
@@ -573,13 +489,7 @@ impl Twc {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.update_label();
         let mut changed = shown != self.update_seen;
-        if changed
-            && let updater::State::Failed(e) = self
-                .update
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
-        {
+        if changed && let updater::State::Failed(e) = self.update.state() {
             let text = self.trf("updateFailed", &[("e", e)]);
             self.toast(NotificationType::Error, text, window, cx);
         }
@@ -660,6 +570,9 @@ impl Twc {
     /// Once a server has answered its first check, every tab that only reads is filled at once,
     /// so that opening one later shows it without waiting.
     fn preload_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs.no_preload {
+            return;
+        }
         let Some(id) = self.selected.filter(|_| self.signed_in) else {
             return;
         };
@@ -1049,46 +962,89 @@ impl Twc {
     }
 
     fn update_label(&self) -> String {
-        updater::label(&self.update.lock().unwrap_or_else(|e| e.into_inner()))
+        format!("{:?}", self.update.state())
     }
 
-    /// The icon that says a new version is there: it loads, then offers to install it.
+    /// What is being downloaded or installed, beside the bell.
     fn update_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let state = self
-            .update
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        match state {
-            updater::State::Loading(v) => Some(
-                ui::chip(cx.theme().primary, self.trf("updateLoading", &[("v", v)]))
-                    .into_any_element(),
-            ),
-            updater::State::Installing(v) => Some(
-                ui::chip(
-                    cx.theme().primary,
-                    self.trf("updateInstalling", &[("v", v)]),
+        let (key, v) = match self.update.state() {
+            updater::State::Loading(v) => ("updateLoading", v),
+            updater::State::Installing(v) => ("updateInstalling", v),
+            _ => return None,
+        };
+        Some(ui::chip(cx.theme().primary, self.trf(key, &[("v", v)])).into_any_element())
+    }
+
+    /// A newer version: said in a strip under the header, to take now or later.
+    fn update_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self.update.state();
+        let version = state.newer()?.to_owned();
+        if self.update_later.as_deref() == Some(version.as_str()) {
+            return None;
+        }
+        let installable = matches!(state, updater::State::Ready { .. });
+        let note = if installable {
+            "updateReadyNote"
+        } else if cfg!(target_os = "macos") {
+            "updateBuildNote"
+        } else {
+            "updatePageNote"
+        };
+        let mut ground = cx.theme().primary;
+        ground.a = 0.14;
+        let put_off = version.clone();
+        Some(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .px_3()
+                .py_1p5()
+                .items_center()
+                .bg(ground)
+                .border_b_1()
+                .border_color(cx.theme().primary)
+                .child(ui::icon("circle-arrow-up", 18., cx.theme().primary))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(self.trf("updateNew", &[("v", version)])),
+                        )
+                        .child(ui::muted(cx, self.tr(note)).text_xs()),
+                )
+                .child(
+                    Button::new("update-now")
+                        .primary()
+                        .small()
+                        .label(self.tr("updateNow"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.install_update(window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("update-later")
+                        .ghost()
+                        .small()
+                        .label(self.tr("updateLater"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.update_later = Some(put_off.clone());
+                            cx.notify();
+                        })),
                 )
                 .into_any_element(),
-            ),
-            updater::State::Ready { version, .. } => Some(
-                Button::new("update")
-                    .primary()
-                    .small()
-                    .icon(ui::icon(
-                        "circle-arrow-up",
-                        14.,
-                        cx.theme().primary_foreground,
-                    ))
-                    .label(self.trf("updateTo", &[("v", version)]))
-                    .on_click(cx.listener(|this, _, window, cx| this.install_update(window, cx)))
-                    .into_any_element(),
-            ),
-            _ => None,
-        }
+        )
     }
 
-    fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.update.state(), updater::State::Ready { .. }) {
+            cx.open_url(&format!("{}/releases/latest", menus::PROJECT));
+            return;
+        }
         let busy = self.m.data["jobs"].as_array().is_some_and(|j| {
             j.iter()
                 .any(|j| matches!(j["state"].as_str(), Some("queued" | "running")))
@@ -1098,8 +1054,7 @@ impl Twc {
             self.toast(NotificationType::Warning, text, window, cx);
             return;
         }
-        let state = self.update.clone();
-        updater::install(state);
+        self.update.install();
         cx.notify();
     }
 
@@ -1176,6 +1131,15 @@ impl Twc {
             .when_some(self.menu_bar.clone(), |d, bar| d.child(bar))
             .child(div().flex_1())
             .when_some(self.update_button(cx), |d, b| d.child(b))
+            .child(
+                Button::new("support")
+                    .ghost()
+                    .small()
+                    .icon(ui::icon("circle-dollar-sign", 15., cx.theme().success))
+                    .label(self.tr("support"))
+                    .tooltip(self.tr("supportNote"))
+                    .on_click(|_, _, cx| cx.open_url(menus::SUPPORT)),
+            )
             .child(self.notify_button(cx))
             .child(
                 Button::new("fleet")
@@ -2131,6 +2095,7 @@ impl Render for Twc {
                 .into_any_element();
         }
         let header = self.header(cx);
+        let strip = self.update_strip(cx);
         let sidebar = self.sidebar(cx);
         let main = self.main_view(window, cx);
         // The tabs stand beside the list, only while one server is on screen.
@@ -2214,6 +2179,7 @@ impl Render for Twc {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(header)
+            .children(strip)
             .child(
                 h_flex()
                     .flex_1()

@@ -103,13 +103,34 @@ pub fn highest(releases: &Value) -> Option<Release> {
         .max_by_key(|r| parse_version(&r.version))
 }
 
-pub fn latest() -> Result<Option<Release>, String> {
+/// The highest published version, whatever files its release has.
+pub fn newest_version(releases: &Value) -> Option<String> {
+    releases
+        .as_array()?
+        .iter()
+        .filter(|r| r["draft"] != true && r["prerelease"] != true)
+        .filter_map(|r| {
+            let tag = r["tag_name"].as_str()?.trim_start_matches('v');
+            Some((parse_version(tag)?, tag.to_owned()))
+        })
+        .max_by_key(|(number, _)| *number)
+        .map(|(_, tag)| tag)
+}
+
+fn releases() -> Result<Value, String> {
     let body = curl(
         &format!("https://api.github.com/repos/{REPO}/releases?per_page=30"),
         None,
     )?;
-    let json: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
-    Ok(highest(&json))
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
+}
+
+pub fn latest_version() -> Result<Option<String>, String> {
+    Ok(newest_version(&releases()?))
+}
+
+pub fn latest() -> Result<Option<Release>, String> {
+    Ok(highest(&releases()?))
 }
 
 /// The checksum a `SHA256SUMS` file lists for `name`.
@@ -252,6 +273,17 @@ pub fn relaunch(app: &Path) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_newer_version_is_seen_even_without_a_mac_image() {
+        let releases = serde_json::json!([
+            {"tag_name": "v0.2.7", "assets": []},
+            {"tag_name": "v0.2.10", "assets": []},
+            {"tag_name": "v0.3.0", "draft": true},
+        ]);
+        assert_eq!(newest_version(&releases).as_deref(), Some("0.2.10"));
+        assert!(highest(&releases).is_none());
+    }
 
     #[test]
     fn versions_compare_as_numbers_not_as_text() {
