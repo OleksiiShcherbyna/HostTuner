@@ -315,6 +315,12 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             args
         }
         "access" => list(&["access", "--json"]),
+        "compliance" => list(&["compliance", "--json"]),
+        "cve" => {
+            // One changelog per source package, a few seconds each.
+            minutes = 20;
+            list(&["updates", "cve", "--json"])
+        }
         "disk" => {
             minutes = 4;
             let mut args = list(&["disk", "--json"]);

@@ -12,6 +12,7 @@ pub struct Parts<'a> {
     pub comparison: Option<String>,
     /// Bottleneck diagnosis over a short window.
     pub diagnosis: Option<&'a crate::diagnose::Diagnosis>,
+    pub compliance: Option<&'a crate::compliance::Report>,
 }
 
 fn cell(text: &str) -> String {
@@ -34,6 +35,7 @@ pub fn collect(root: &std::path::Path, profile: &str) -> anyhow::Result<String> 
     let comparison = crate::bench::load_pair(root)
         .ok()
         .map(|(b, a)| crate::bench::export_markdown(&b, &a));
+    let compliance = crate::compliance::run(root);
     Ok(render(&Parts {
         host: &host,
         audit: &items,
@@ -43,6 +45,7 @@ pub fn collect(root: &std::path::Path, profile: &str) -> anyhow::Result<String> 
         plan: &plan,
         comparison,
         diagnosis: Some(&diagnosis),
+        compliance: Some(&compliance),
     }))
 }
 
@@ -137,6 +140,9 @@ pub fn render(p: &Parts) -> String {
                 cell(&i.text)
             ));
         }
+    }
+    if let Some(c) = p.compliance {
+        m.push_str(&crate::compliance::markdown(c));
     }
     m.push_str(&format!("\n## Plan: {}\n\n", p.profile_title));
     if p.plan.is_empty() {
@@ -327,6 +333,7 @@ mod tests {
             plan: &[],
             comparison: None,
             diagnosis: None,
+            compliance: None,
         };
         let text = render(&parts);
         for part in [

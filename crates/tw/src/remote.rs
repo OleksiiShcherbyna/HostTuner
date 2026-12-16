@@ -29,6 +29,11 @@ pub enum UpdatesAction {
         #[arg(long)]
         json: bool,
     },
+    /// CVE numbers of the waiting security updates, most pressing first. Changes nothing.
+    Cve {
+        #[arg(long)]
+        json: bool,
+    },
     /// `apt-get update`: fetch the package lists, change no package.
     Refresh {
         /// Report progress as `@progress SHARE TEXT` lines.
@@ -247,6 +252,15 @@ pub fn nettool_command(
 
 pub fn access_command() {
     print_json(&serde_json::to_value(tw_engine::access::read()).unwrap_or(Value::Null));
+}
+
+pub fn compliance_command(json: bool) {
+    let report = tw_engine::compliance::run(Path::new("/"));
+    if json {
+        print_json(&serde_json::to_value(&report).unwrap_or(Value::Null));
+    } else {
+        print!("{}", tw_engine::compliance::markdown(&report));
+    }
 }
 
 pub fn firewall_command(action: &str, port: u16, proto: &str) -> Result<()> {
@@ -482,6 +496,28 @@ pub fn updates_command(action: UpdatesAction) -> Result<()> {
                     println!("{} {} -> {}{mark}", p.name, p.old, p.new);
                 }
                 println!("{} update(s) waiting.", packages.len());
+            }
+        }
+        UpdatesAction::Cve { json } => {
+            let found = tw_engine::cve::prioritize()?;
+            if json {
+                print_json(&json!(found));
+            } else {
+                if !found.catalogue && !found.advisories.is_empty() {
+                    println!("The list of exploited vulnerabilities could not be downloaded.");
+                }
+                for a in &found.advisories {
+                    let note = if a.unread {
+                        "changelog not read".to_owned()
+                    } else {
+                        format!("{} CVE, urgency {}", a.cves.len(), a.urgency)
+                    };
+                    println!("{} ({}): {note}", a.source, a.packages.join(", "));
+                    if !a.exploited.is_empty() {
+                        println!("  used in attacks: {}", a.exploited.join(", "));
+                    }
+                }
+                println!("{} source package(s).", found.advisories.len());
             }
         }
         UpdatesAction::Refresh { progress } => {

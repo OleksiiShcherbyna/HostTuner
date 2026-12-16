@@ -1569,7 +1569,7 @@ impl Twc {
         out.extend(self.status_for(
             cx,
             id,
-            &["updates", "refresh", "preview-upgrade", "upgrade"],
+            &["updates", "refresh", "preview-upgrade", "upgrade", "cve"],
         ));
         if let Some(done) = self.m.result(id, "upgrade").cloned() {
             let hint = (done["reboot_required"] == true).then(|| self.tr("reboot"));
@@ -1618,6 +1618,9 @@ impl Twc {
                 .into_any_element(),
             );
             return out;
+        }
+        if packages.iter().any(|p| p["security"] == true) {
+            out.push(self.cve_card(id, cx));
         }
         let chosen = self.m.form(id).chosen.clone();
         let names: Vec<String> = packages.iter().map(|p| s(p, "name")).collect();
@@ -1815,6 +1818,146 @@ impl Twc {
             .into_any_element(),
         );
         out
+    }
+
+    /// Which security update to install first: CVE numbers, those used in attacks on top.
+    fn cve_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = vec![
+            ui::muted(cx, self.tr("cveNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "cve", &self.tr("cveRun"), json!({}), false))
+                .into_any_element(),
+        ];
+        if let Some(found) = self.m.result(id, "cve").cloned() {
+            let advisories = list(&found["advisories"]);
+            if found["catalogue"] != true && !advisories.is_empty() {
+                body.push(ui::banner(cx, self.tr("cveNoCatalogue"), false).into_any_element());
+            }
+            let skipped = found["skipped"].as_u64().unwrap_or(0);
+            if skipped > 0 {
+                let n = [("n", skipped.to_string())];
+                body.push(ui::muted(cx, self.trf("cveSkipped", &n)).into_any_element());
+            }
+            let rows: Vec<AnyElement> = advisories
+                .iter()
+                .map(|a| {
+                    let exploited = strings(&a["exploited"]);
+                    let cves = strings(&a["cves"]);
+                    let count = if a["unread"] == true {
+                        self.tr("cveUnread")
+                    } else {
+                        self.trf("cveCount", &[("n", cves.len().to_string())])
+                    };
+                    // Those used in attacks first; a few numbers are enough to search for.
+                    let mut shown = exploited.clone();
+                    shown.extend(cves.iter().filter(|c| !exploited.contains(c)).cloned());
+                    shown.truncate(exploited.len().max(4));
+                    let more = cves.len().saturating_sub(shown.len());
+                    let mut numbers = shown.join(", ");
+                    if more > 0 {
+                        numbers.push_str(&format!(" +{more}"));
+                    }
+                    v_flex()
+                        .w_full()
+                        .gap_1()
+                        .py_1()
+                        .child(
+                            ui::row()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(cx.theme().foreground)
+                                        .child(s(a, "source")),
+                                )
+                                .child(ui::muted(cx, count))
+                                .when(!exploited.is_empty(), |d| {
+                                    d.child(ui::badge("serious", self.tr("cveExploited")))
+                                }),
+                        )
+                        .child(ui::muted(cx, strings(&a["packages"]).join(", ")))
+                        .when(!numbers.is_empty(), |d| d.child(ui::muted(cx, numbers)))
+                        .into_any_element()
+                })
+                .collect();
+            body.push(
+                div()
+                    .id(SharedString::from(format!("cve-scroll-{id}")))
+                    .w_full()
+                    .max_h(px(360.))
+                    .overflow_y_scrollbar()
+                    .child(v_flex().w_full().children(rows))
+                    .into_any_element(),
+            );
+        }
+        ui::card(cx, Some(self.tr("cveTitle")), body).into_any_element()
+    }
+
+    /// The baseline check: what fails is listed, what passes is only counted.
+    fn compliance_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = vec![
+            ui::muted(cx, self.tr("cisNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(
+                    cx,
+                    id,
+                    "compliance",
+                    &self.tr("cisRun"),
+                    json!({}),
+                    false,
+                ))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["compliance"]));
+        if let Some(r) = self.m.result(id, "compliance").cloned() {
+            let n = |key: &str| r[key].as_u64().unwrap_or(0).to_string();
+            body.push(
+                ui::row()
+                    .child(ui::chip(
+                        cx.theme().success,
+                        self.trf("cisPassed", &[("n", n("passed"))]),
+                    ))
+                    .child(ui::chip(
+                        cx.theme().danger,
+                        self.trf("cisFailed", &[("n", n("failed"))]),
+                    ))
+                    .child(ui::chip(
+                        cx.theme().muted_foreground,
+                        self.trf("cisUnknown", &[("n", n("unknown"))]),
+                    ))
+                    .into_any_element(),
+            );
+            for c in list(&r["checks"]).iter().filter(|c| c["status"] != "pass") {
+                let failed = c["status"] == "fail";
+                let detail = format!(
+                    "{}: {} · {}: {}",
+                    self.tr("cisWant"),
+                    s(c, "want"),
+                    self.tr("cisFound"),
+                    s(c, "found")
+                );
+                body.push(
+                    v_flex()
+                        .w_full()
+                        .gap_1()
+                        .child(
+                            ui::row()
+                                .child(ui::badge(
+                                    if failed { "serious" } else { "info" },
+                                    s(c, "area"),
+                                ))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(cx.theme().foreground)
+                                        .child(s(c, "title")),
+                                ),
+                        )
+                        .child(ui::muted(cx, detail))
+                        .into_any_element(),
+                );
+            }
+        }
+        ui::card(cx, Some(self.tr("cisTitle")), body).into_any_element()
     }
 
     // ------------------------------------------------------------ programs
@@ -2509,6 +2652,7 @@ impl Twc {
             id,
             &["fixes", "fix-apply", "fix-confirm", "fix-rollback"],
         ));
+        out.push(self.compliance_card(id, cx));
         let Some(fixes) = self.m.result(id, "fixes").map(list) else {
             return out;
         };
@@ -3329,11 +3473,21 @@ impl Twc {
                 ))
                 .when_some(report, |d, r| {
                     let html = s(&r, "html");
+                    let markdown = s(&r, "markdown");
+                    let name = host.clone();
                     d.child(
                         ui::button(SharedString::from(format!("save-report-{id}")))
                             .label(format!("↓ {}", self.tr("download")))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.save_report(&host, &html, window, cx)
+                                this.save_report(&host, "html", html.as_bytes(), window, cx)
+                            })),
+                    )
+                    .child(
+                        ui::button(SharedString::from(format!("save-pdf-{id}")))
+                            .label(format!("↓ {}", self.tr("downloadPdf")))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let pdf = tw_client::pdf::from_markdown(&markdown);
+                                this.save_report(&name, "pdf", &pdf, window, cx)
                             })),
                     )
                 })
@@ -3410,7 +3564,14 @@ impl Twc {
     }
 
     /// Writes the report into the Downloads folder.
-    fn save_report(&mut self, host: &str, html: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_report(
+        &mut self,
+        host: &str,
+        extension: &str,
+        content: &[u8],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let dir = std::env::var_os("HOME")
             .map(std::path::PathBuf::from)
             .unwrap_or_default()
@@ -3426,8 +3587,8 @@ impl Twc {
                 }
             })
             .collect();
-        let path = dir.join(format!("tunewright-{safe}-{day}.html"));
-        let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, html));
+        let path = dir.join(format!("tunewright-{safe}-{day}.{extension}"));
+        let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, content));
         match written {
             Ok(()) => {
                 let text = format!("{}", path.display());

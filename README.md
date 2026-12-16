@@ -277,6 +277,8 @@ sudo tw apply -c deploy.toml                         # profile, consent words an
 tw report --full --profile web -o report.md          # one Markdown file with everything, including the diagnosis
 tw report --full -o report.html                      # the same as a self-contained HTML page
 tw profile check my-profile.toml                     # validate a custom profile and see what it does here
+tw updates cve                  # waiting security updates by CVE, those already used in attacks first; --json
+sudo tw compliance              # a selection of common CIS recommendations (not the full benchmark); --json
 ```
 
 `tw latency` never changes anything. Boot parameters (`isolcpus`, `nohz_full`, `rcu_nocbs`, `irqaffinity`) are only printed: a wrong choice can stop the machine from booting, so you apply them by hand, with console access and the old boot entry kept. It reports idle states, turbo, huge pages, NUMA balancing, KSM, the clock source, chrony/PTP, the network card's interrupt coalescing, offloads and queues, the open-file limit, access-time mounts and TCP congestion control, each as a candidate to measure, not as a promise. On a virtual machine the hardware advice is withheld.

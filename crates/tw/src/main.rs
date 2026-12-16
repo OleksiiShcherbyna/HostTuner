@@ -90,6 +90,11 @@ enum Command {
         #[arg(long, required = true)]
         json: bool,
     },
+    /// Baseline check: a selection of common CIS recommendations. Changes nothing.
+    Compliance {
+        #[arg(long)]
+        json: bool,
+    },
     /// Change one firewall rule (ufw) after the word FIREWALL; the SSH port is never closed.
     Firewall {
         /// allow, deny or delete
@@ -389,6 +394,7 @@ fn main() -> anyhow::Result<()> {
         Command::Docker { action } => remote::docker_command(action)?,
         Command::Metrics { .. } => remote::metrics_command(),
         Command::Access { .. } => remote::access_command(),
+        Command::Compliance { json } => remote::compliance_command(json),
         Command::Firewall {
             action,
             port,

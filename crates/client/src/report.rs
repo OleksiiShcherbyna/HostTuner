@@ -27,7 +27,7 @@ fn inline(text: &str) -> String {
 }
 
 /// Splits a table row on unescaped pipes.
-fn cells(row: &str) -> Vec<String> {
+pub(crate) fn cells(row: &str) -> Vec<String> {
     let row = row.trim().trim_start_matches('|');
     let row = row.strip_suffix('|').unwrap_or(row);
     row.replace("\\|", "\u{0}")

@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Updates: "Sort by CVE" reads the changelogs of the waiting security updates and puts first what is already used in attacks (CISA KEV catalogue), then urgency and number of CVEs. `tw updates cve`.
+- Security: a CIS check, a selection of common recommendations (SSH, kernel settings, file permissions, accounts, services), also a section of the full report. Not the full benchmark. `tw compliance`.
+- The report can be saved as PDF as well as HTML.
 - History and notifications: every check is remembered (a score graph on the Overview); a 🔔 button in the header sets a background check every 15 min, 1 h or 6 h and a notification (a toast, and one of the system) when the score fell by 5, a new problem appeared, a reboot became necessary, or a certificate has 14 days left.
 - Websites watched from this computer (in the Summary): status, time and the days left of the certificate; a notification when one stops answering. Servers side by side in a table, differences marked.
 - Containers show their compose project and the room Docker's own storage takes.
