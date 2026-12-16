@@ -148,6 +148,12 @@ pub struct Prefs {
     /// Width of the server list in points; 0 is the usual one.
     #[serde(default)]
     pub sidebar_width: u32,
+    /// 1 Russian, 2 English; 0 follows the system.
+    #[serde(default)]
+    pub language: u8,
+    /// Size of the text in points; 0 is the usual one.
+    #[serde(default)]
+    pub text_size: u32,
 }
 
 pub const CHOICES: [u32; 4] = [0, 15, 60, 360];

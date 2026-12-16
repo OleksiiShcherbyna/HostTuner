@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- A menu bar (the system one on a Mac) and a Settings window with categories: language, text size, background checks, server programs, about. The chosen language is remembered.
+
 ## 0.2.8
 - macOS: the app says why it needs the local network, so that servers at home can be reached once allowed.
 - Categories in the server list: make, rename and delete them there; drag servers into them (ticked ones move together) or use the row's ⋯ menu.

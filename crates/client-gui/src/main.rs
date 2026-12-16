@@ -4,8 +4,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod dialogs;
 mod files_tab;
+mod menus;
 mod monitor;
 mod notify;
+mod settings_window;
 mod tabs;
 mod ui;
 mod updater;
@@ -195,6 +197,9 @@ pub struct Twc {
     /// The summary of all servers is shown while this server is the selected one.
     pub fleet: Option<Option<u64>>,
     pub prefs: tw_client::watch::Prefs,
+    pub settings_window: Option<gpui::AnyWindowHandle>,
+    /// The menu inside the window, where the system has no bar for it.
+    menu_bar: Option<Entity<gpui_component::menu::AppMenuBar>>,
     /// The edge of the server list is being dragged.
     resizing: bool,
     /// When each server was last checked by the timer, so a failing server is not hammered.
@@ -333,10 +338,6 @@ fn main() {
             // Light or dark, as the Mac is set.
             gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
             zed_colors(cx);
-            cx.bind_keys([
-                gpui::KeyBinding::new("cmd-k", OpenPalette, None),
-                gpui::KeyBinding::new("ctrl-k", OpenPalette, None),
-            ]);
             let options = WindowOptions {
                 window_min_size: Some(size(px(900.), px(600.))),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -347,13 +348,26 @@ fn main() {
             };
             cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| Twc::new(app, window, cx));
-                cx.new(|cx| Root::new(view, window, cx))
-            })
-            .detach();
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
+                let (lang, text_size) = {
+                    let twc = view.read(cx);
+                    (twc.m.lang, twc.prefs.text_size)
+                };
+                apply_text_size(text_size, cx);
+                menus::set(lang, cx);
+                if !cfg!(target_os = "macos") {
+                    let bar = gpui_component::menu::AppMenuBar::new(cx);
+                    view.update(cx, |this, _| this.menu_bar = Some(bar));
                 }
+                menus::bind(view.clone(), window.window_handle(), cx);
+                // The settings window does not keep the program alive by itself.
+                let main_id = window.window_handle().window_id();
+                cx.on_window_closed(move |cx, _| {
+                    if cx.windows().iter().all(|w| w.window_id() != main_id) {
+                        cx.quit();
+                    }
+                })
+                .detach();
+                cx.new(|cx| Root::new(view, window, cx))
             })
             .detach();
             cx.activate(true);
@@ -361,6 +375,12 @@ fn main() {
 }
 
 gpui::actions!(twc, [OpenPalette]);
+
+/// Text and everything measured by it grows together.
+pub fn apply_text_size(points: u32, cx: &mut App) {
+    let points = if points == 0 { 16 } else { points };
+    gpui_component::Theme::global_mut(cx).font_size = px(points as f32);
+}
 
 impl Twc {
     pub fn palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -398,13 +418,13 @@ impl Twc {
                 self.checked.clear();
                 self.fleet = Some(self.selected);
             }
-            Command::Language(code) => self.m.lang = Lang::from_code(code),
+            Command::Language(code) => self.set_language(Lang::from_code(code), cx),
         }
         cx.notify();
     }
 
     fn new(app: Arc<Client>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let lang = std::env::var("LANG")
+        let system = std::env::var("LANG")
             .ok()
             .map(|l| {
                 if l.starts_with("en") {
@@ -414,6 +434,12 @@ impl Twc {
                 }
             })
             .unwrap_or(Lang::Ru);
+        // What was chosen in the program wins over what the system says.
+        let lang = match tw_client::watch::Prefs::load(&state::config_dir()).language {
+            1 => Lang::Ru,
+            2 => Lang::En,
+            _ => system,
+        };
         let mut this = Self {
             m: Model::new(app, lang),
             selected: None,
@@ -447,6 +473,8 @@ impl Twc {
             log_marked: HashSet::new(),
             fleet: None,
             prefs: tw_client::watch::Prefs::load(&state::config_dir()),
+            settings_window: None,
+            menu_bar: None,
             resizing: false,
             auto_tried: HashMap::new(),
             preload: HashSet::new(),
@@ -1109,19 +1137,6 @@ impl Twc {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let lang = self.lang();
-        let chip = |code: &'static str, cx: &mut Context<Self>| {
-            let mut b = Button::new(code).label(code.to_uppercase()).small();
-            if lang.code() == code {
-                b = b.primary();
-            } else {
-                b = b.ghost();
-            }
-            b.on_click(cx.listener(move |this, _, _, cx| {
-                this.m.lang = Lang::from_code(code);
-                cx.notify();
-            }))
-        };
         h_flex()
             .gap_2()
             .px_3()
@@ -1149,6 +1164,7 @@ impl Twc {
                     .text_color(cx.theme().foreground)
                     .child("Tunewright"),
             )
+            .when_some(self.menu_bar.clone(), |d, bar| d.child(bar))
             .child(div().flex_1())
             .when_some(self.update_button(cx), |d, b| d.child(b))
             .child(self.notify_button(cx))
@@ -1169,15 +1185,13 @@ impl Twc {
                     .label("⌘K")
                     .on_click(cx.listener(|this, _, window, cx| this.palette(window, cx))),
             )
-            .child(chip("ru", cx))
-            .child(chip("en", cx))
             .child(
                 Button::new("settings")
                     .ghost()
                     .small()
                     .icon(ui::icon("settings", 14., cx.theme().foreground))
                     .label(self.tr("settings"))
-                    .on_click(cx.listener(|this, _, window, cx| this.settings(window, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_settings(0, cx))),
             )
             .child(
                 Button::new("quit")
@@ -1239,27 +1253,8 @@ impl Twc {
             .into_any_element()
     }
 
-    fn settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut blocks = vec![Block::Heading(self.tr("binaries"))];
-        for b in self.m.data["binaries"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-        {
-            let arch = b["arch"].as_str().unwrap_or_default();
-            let place = b["path"]
-                .as_str()
-                .or(b["error"].as_str())
-                .map_or_else(|| self.tr("missing"), str::to_owned);
-            blocks.push(Block::Pre(format!("{arch}: {place}")));
-        }
-        blocks.push(Block::Muted(self.tr("binariesHint")));
-        let title = self.tr("settings");
-        Panel::open(self, title, blocks, &[], None, false, None, window, cx);
-    }
-
     /// Opens the box for a category's name.
-    fn ask_category(
+    pub fn ask_category(
         &mut self,
         rename: Option<String>,
         window: &mut Window,
