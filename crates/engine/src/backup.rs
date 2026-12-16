@@ -1,7 +1,7 @@
 //! Nightly archives of chosen folders, made by a small script and a systemd timer that need
 //! nothing from Tunewright afterwards; a check that the newest archive really unpacks; and a
-//! restore into a folder of its own, never over the originals. The archives stay on this server,
-//! so they do not protect against losing its disk.
+//! restore into a folder of its own, never over the originals. A copy of each archive can also
+//! be sent to another server over SSH or to an S3 bucket, and the databases dumped into it.
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::{
@@ -25,6 +25,13 @@ pub struct Archive {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Status {
+    /// Where a copy of each archive is sent; empty when they only stay here.
+    pub to: String,
+    pub databases: bool,
+    /// The last archive that arrived there.
+    pub sent: String,
+    /// To be added on the receiving server.
+    pub public_key: String,
     pub paths: Vec<String>,
     pub keep: u32,
     pub timer_active: bool,
@@ -47,19 +54,136 @@ pub fn valid_path(path: &str) -> bool {
         && !Path::new(path).starts_with(DIR)
 }
 
-pub fn script(paths: &[String], keep: u32) -> String {
+const KEY: &str = "/etc/tunewright/backup_key";
+const S3_CONF: &str = "/etc/tunewright/backup-s3.conf";
+
+/// A place for the copies that are kept off this server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    /// `ssh://user@host[:port]/folder`
+    Ssh {
+        login: String,
+        port: u16,
+        dir: String,
+    },
+    /// `s3://endpoint/bucket/folder?region=name`
+    S3 { url: String, region: String },
+}
+
+fn plain(text: &str, more: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with('-')
+        && !text.contains("..")
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c) || more.contains(c))
+}
+
+/// Reads a destination. Only characters that mean nothing to a shell are let through.
+pub fn destination(text: &str) -> Result<Destination> {
+    let wrong = "Write the destination as ssh://user@host/folder or s3://endpoint/bucket/folder";
+    if let Some(rest) = text.strip_prefix("ssh://") {
+        let (login, path) = rest.split_once('/').context(wrong)?;
+        let (user, host) = login.split_once('@').context(wrong)?;
+        let (host, port) = match host.split_once(':') {
+            Some((host, port)) => (host, port.parse().ok().context(wrong)?),
+            None => (host, 22),
+        };
+        let dir = format!("/{}", path.trim_end_matches('/'));
+        ensure!(
+            plain(user, "") && plain(host, "") && dir.len() > 1 && plain(&dir, "/"),
+            "{wrong}"
+        );
+        Ok(Destination::Ssh {
+            login: format!("{user}@{host}"),
+            port,
+            dir,
+        })
+    } else if let Some(rest) = text.strip_prefix("s3://") {
+        let (path, region) = rest.split_once("?region=").unwrap_or((rest, "us-east-1"));
+        let path = path.trim_end_matches('/');
+        ensure!(
+            path.contains('/') && plain(path, "/:") && plain(region, ""),
+            "{wrong}"
+        );
+        Ok(Destination::S3 {
+            url: format!("https://{path}"),
+            region: region.to_owned(),
+        })
+    } else {
+        anyhow::bail!("{wrong}")
+    }
+}
+
+/// Every database that can be found is written out as SQL: in containers and on the server.
+/// A dump that fails does not stop the archive, but the run ends as failed.
+const DUMPS: &str = r#"rm -rf "$d/dumps"
+mkdir -p "$d/dumps"
+dump() {
+  out="$d/dumps/$1.sql"; shift
+  if "$@" > "$out" 2>"$out.err"; then rm -f "$out.err"
+  else echo "Could not dump $out: $(head -c 300 "$out.err")" >&2; rm -f "$out" "$out.err"; failed=1; fi
+}
+if command -v docker >/dev/null 2>&1; then
+  for c in $(docker ps --format '{{.Names}}'); do
+    case "$(docker inspect -f '{{.Config.Image}}' "$c")" in
+      *postgres*|*postgis*|*pgvector*|*timescale*)
+        docker exec "$c" sh -c 'command -v pg_dumpall' >/dev/null 2>&1 || continue
+        dump "$c" docker exec "$c" sh -c 'exec pg_dumpall -U "${POSTGRES_USER:-postgres}"' ;;
+      *mysql*|*mariadb*|*percona*)
+        docker exec "$c" sh -c 'command -v mysqldump || command -v mariadb-dump' >/dev/null 2>&1 || continue
+        dump "$c" docker exec "$c" sh -c 't=mysqldump; command -v mariadb-dump >/dev/null && t=mariadb-dump; MYSQL_PWD="${MARIADB_ROOT_PASSWORD:-$MYSQL_ROOT_PASSWORD}" exec "$t" --all-databases --single-transaction -uroot' ;;
+    esac
+  done
+fi
+if command -v pg_dumpall >/dev/null 2>&1 && systemctl is-active -q postgresql; then
+  dump host-postgresql su postgres -c pg_dumpall
+fi
+if command -v mysqldump >/dev/null 2>&1 && { systemctl is-active -q mysql || systemctl is-active -q mariadb; }; then
+  dump host-mysql mysqldump --all-databases --single-transaction
+fi
+"#;
+
+fn upload(to: &Destination, keep: u32) -> String {
+    let send = match to {
+        Destination::Ssh { login, port, dir } => format!(
+            "o='-i {KEY} -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20'\n\
+             ssh $o -p {port} -- {login} \"mkdir -p '{dir}'\" || true\n\
+             scp -q $o -P {port} -- \"$f\" \"$f.sha256\" '{login}:{dir}/'\n\
+             ssh $o -p {port} -- {login} \"cd '{dir}' && ls -1 backup-*.tar.gz | sort -r | \
+             tail -n +{} | while read -r x; do rm -f \\\"\\$x\\\" \\\"\\$x.sha256\\\"; done\" || true\n",
+            keep + 1
+        ),
+        // Old copies in a bucket are removed by its own lifecycle rules.
+        Destination::S3 { url, region } => format!(
+            "for x in \"$f\" \"$f.sha256\"; do\n  curl -fsS --retry 3 -K {S3_CONF} \
+             --aws-sigv4 'aws:amz:{region}:s3' -H 'x-amz-content-sha256: UNSIGNED-PAYLOAD' \
+             -T \"$x\" '{url}/'\"$(basename \"$x\")\"\ndone\n"
+        ),
+    };
+    format!("{send}basename \"$f\" > \"$d/sent\"\n")
+}
+
+pub fn script(paths: &[String], keep: u32, databases: bool, to: Option<&Destination>) -> String {
     let quoted: Vec<String> = paths.iter().map(|p| format!("'{p}'")).collect();
+    let (dumps, extra) = if databases {
+        (DUMPS, " -C \"$d\" dumps")
+    } else {
+        ("", "")
+    };
     format!(
         "#!/bin/sh\n# Written by Tunewright.\nset -eu\numask 077\nd={DIR}\nmkdir -p \"$d\"\n\
+         failed=0\n{dumps}\
          f=\"$d/backup-$(date -u +%Y%m%d-%H%M%S).tar.gz\"\n\
          # 1 means a file changed while it was read: the archive is still whole.\n\
-         tar -czf \"$f.part\" --one-file-system -- {} || [ $? -eq 1 ]\n\
-         mv \"$f.part\" \"$f\"\n\
+         tar -czf \"$f.part\" --one-file-system -- {}{extra} || [ $? -eq 1 ]\n\
+         mv \"$f.part\" \"$f\"\nrm -rf \"$d/dumps\"\n\
          (cd \"$d\" && sha256sum \"$(basename \"$f\")\" > \"$(basename \"$f\").sha256\")\n\
          ls -1 \"$d\"/backup-*.tar.gz | sort -r | tail -n +{} | while read -r old; do \
-         rm -f \"$old\" \"$old.sha256\"; done\necho \"$f\"\n",
+         rm -f \"$old\" \"$old.sha256\"; done\n{}echo \"$f\"\nexit $failed\n",
         quoted.join(" "),
-        keep + 1
+        keep + 1,
+        to.map(|to| upload(to, keep)).unwrap_or_default()
     )
 }
 
@@ -78,7 +202,14 @@ fn must(program: &str, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-pub fn set_up(paths: &[String], keep: u32) -> Result<String> {
+/// `secret` is `access-key:secret-key` for S3; an empty one keeps what was saved before.
+pub fn set_up(
+    paths: &[String],
+    keep: u32,
+    databases: bool,
+    to: &str,
+    secret: &str,
+) -> Result<String> {
     ensure!(!paths.is_empty(), "Choose what to back up");
     ensure!((1..=60).contains(&keep), "Keep from 1 to 60 copies");
     for p in paths {
@@ -88,11 +219,49 @@ pub fn set_up(paths: &[String], keep: u32) -> Result<String> {
     fs::create_dir_all("/usr/local/lib/tunewright")?;
     fs::create_dir_all(DIR)?;
     fs::set_permissions(DIR, fs::Permissions::from_mode(0o700))?;
-    fs::write(SCRIPT, script(paths, keep))?;
+    let target = (!to.is_empty()).then(|| destination(to)).transpose()?;
+    if let Some(target) = &target {
+        fs::create_dir_all("/etc/tunewright")?;
+        match target {
+            Destination::Ssh { .. } => {
+                if !Path::new(KEY).is_file() {
+                    let args = [
+                        "-q",
+                        "-t",
+                        "ed25519",
+                        "-N",
+                        "",
+                        "-C",
+                        "tunewright-backup",
+                        "-f",
+                        KEY,
+                    ];
+                    must("ssh-keygen", &args)?;
+                }
+            }
+            Destination::S3 { .. } => {
+                let secret = secret.trim();
+                if !secret.is_empty() {
+                    ensure!(
+                        secret.contains(':')
+                            && !secret
+                                .chars()
+                                .any(|c| c.is_control() || "\"\\ ".contains(c)),
+                        "Write the S3 keys as access-key:secret-key"
+                    );
+                    fs::write(S3_CONF, format!("user = \"{secret}\"\n"))?;
+                    fs::set_permissions(S3_CONF, fs::Permissions::from_mode(0o600))?;
+                }
+                ensure!(Path::new(S3_CONF).is_file(), "Give the S3 keys");
+            }
+        }
+    }
+    fs::write(SCRIPT, script(paths, keep, databases, target.as_ref()))?;
     fs::set_permissions(SCRIPT, fs::Permissions::from_mode(0o700))?;
     fs::write(
         format!("{DIR}/config.json"),
-        serde_json::json!({"paths": paths, "keep": keep}).to_string(),
+        serde_json::json!({"paths": paths, "keep": keep, "databases": databases, "to": to})
+            .to_string(),
     )?;
     fs::write(
         SERVICE,
@@ -108,7 +277,14 @@ pub fn set_up(paths: &[String], keep: u32) -> Result<String> {
     )?;
     must("systemctl", &["daemon-reload"])?;
     must("systemctl", &["enable", "--now", "tunewright-backup.timer"])?;
-    Ok(format!("Every night, {keep} copies are kept in {DIR}."))
+    let mut done = format!("Every night, {keep} copies are kept in {DIR}.");
+    if let Ok(public) = fs::read_to_string(format!("{KEY}.pub"))
+        && to.starts_with("ssh://")
+    {
+        done.push_str("\nAdd this line to ~/.ssh/authorized_keys on the receiving server:\n");
+        done.push_str(public.trim());
+    }
+    Ok(done)
 }
 
 /// Stops the nightly run; the archives already made stay.
@@ -166,7 +342,22 @@ pub fn status() -> Status {
             .trim()
             .to_owned()
     };
+    let to = config["to"].as_str().filter(|_| set_up).unwrap_or_default();
+    let read = |path: String| {
+        fs::read_to_string(path)
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
     Status {
+        to: to.to_owned(),
+        databases: set_up && config["databases"] == true,
+        sent: read(format!("{DIR}/sent")),
+        public_key: if to.starts_with("ssh://") {
+            read(format!("{KEY}.pub"))
+        } else {
+            String::new()
+        },
         paths: config["paths"]
             .as_array()
             .filter(|_| set_up)
@@ -269,7 +460,40 @@ mod tests {
             assert!(!valid_path(no), "{no}");
         }
         assert!(valid_path("/etc") && valid_path("/srv/my site"));
-        let text = script(&["/etc".into(), "/srv/my site".into()], 7);
+        let paths = ["/etc".into(), "/srv/my site".into()];
+        let text = script(&paths, 7, false, None);
         assert!(text.contains("-- '/etc' '/srv/my site'") && text.contains("tail -n +8"));
+        assert!(!text.contains("pg_dumpall") && !text.contains("scp"));
+    }
+
+    #[test]
+    fn destinations_are_read_and_shell_signs_refused() {
+        let ssh = destination("ssh://backup@10.0.0.2:2222/srv/copies/").unwrap();
+        assert_eq!(
+            ssh,
+            Destination::Ssh {
+                login: "backup@10.0.0.2".into(),
+                port: 2222,
+                dir: "/srv/copies".into()
+            }
+        );
+        let s3 =
+            destination("s3://s3.eu-central-1.amazonaws.com/my-bucket/web1?region=eu-central-1");
+        assert!(matches!(s3, Ok(Destination::S3 { .. })));
+        for no in [
+            "host:/dir",
+            "ssh://host/dir",
+            "ssh://a@h/",
+            "ssh://a@h/x';id;'",
+            "ssh://-oProxyCommand=x@h/dir",
+            "ssh://a@h:x/dir",
+            "s3://bucket",
+            "s3://h/b?region=$(id)",
+        ] {
+            assert!(destination(no).is_err(), "{no}");
+        }
+        let text = script(&["/etc".into()], 3, true, Some(&ssh));
+        assert!(text.contains("pg_dumpall") && text.contains("-C \"$d\" dumps"));
+        assert!(text.contains("'backup@10.0.0.2:/srv/copies/'"));
     }
 }

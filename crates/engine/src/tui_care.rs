@@ -487,7 +487,7 @@ pub fn job(tool: Tool, key: String, word: &str) -> Job {
                         .filter(|p| Path::new(p).is_dir())
                         .map(|p| (*p).to_owned())
                         .collect();
-                    backup::set_up(&paths, 7)
+                    backup::set_up(&paths, 7, false, "", "")
                 }
             },
         }),

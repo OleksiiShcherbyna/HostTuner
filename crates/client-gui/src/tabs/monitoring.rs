@@ -1,0 +1,472 @@
+use super::*;
+
+impl Twc {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn graph_card(
+        &self,
+        cx: &mut Context<Self>,
+        icon: &str,
+        color: gpui::Hsla,
+        title: String,
+        now: String,
+        legend: Vec<(gpui::Hsla, String)>,
+        chart: AnyElement,
+    ) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .min_w(px(340.))
+            .gap_3()
+            .p_4()
+            .rounded_xl()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(ui::icon_tile(icon, color, 32.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(now),
+                            ),
+                    )
+                    .children(
+                        legend
+                            .into_iter()
+                            .map(|(c, name)| ui::chip(c, name).into_any_element()),
+                    ),
+            )
+            .child(chart)
+            .into_any_element()
+    }
+
+    pub(crate) fn monitor_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (cpu_c, mem_c, net_c, io_c, conn_c, load_c) = (
+            gpui::rgb(0x60a5fa).into(),
+            gpui::rgb(0xa78bfa).into(),
+            gpui::rgb(0x22d3ee).into(),
+            gpui::rgb(0xfbbf24).into(),
+            gpui::rgb(0x34d399).into(),
+            gpui::rgb(0xf472b6).into(),
+        );
+        let paused = self.monitor_paused;
+        let window_points = self.monitor_window;
+        let head = ui::row()
+            .child(ui::chip(
+                if paused {
+                    cx.theme().warning
+                } else {
+                    cx.theme().success
+                },
+                if paused {
+                    format!("⏸ {}", self.tr("paused"))
+                } else {
+                    format!("● {}", self.tr("live"))
+                },
+            ))
+            .child(
+                ui::button("monitor-pause")
+                    .label(self.tr(if paused { "resume" } else { "pause" }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.monitor_paused = !this.monitor_paused;
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1())
+            .children(
+                [(40usize, "win2"), (100, "win5"), (200, "win10")].map(|(n, key)| {
+                    ui::button(SharedString::from(format!("monitor-win-{n}")))
+                        .label(self.tr(key))
+                        .when(window_points == n, |b| b.primary())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.monitor_window = n;
+                            cx.notify();
+                        }))
+                }),
+            );
+        let mut out = vec![head.into_any_element()];
+        if let Some(job) = self.m.failed(id, "metrics").cloned() {
+            out.push(
+                ui::banner(
+                    cx,
+                    format!("{} {}", self.tr("monitorFailed"), s(&job, "error")),
+                    true,
+                )
+                .into_any_element(),
+            );
+            out.push(
+                self.action_button(cx, id, "metrics", &self.tr("retry"), json!({}), true)
+                    .into_any_element(),
+            );
+        }
+        let Some(series) = self.series.get(&id) else {
+            out.push(ui::muted(cx, self.tr("collecting")).into_any_element());
+            out.push(ui::muted(cx, self.tr("monitorNote")).into_any_element());
+            return out;
+        };
+        let all = &series.points;
+        if all.is_empty() {
+            out.push(ui::muted(cx, self.tr("collecting")).into_any_element());
+            out.push(ui::muted(cx, self.tr("monitorNote")).into_any_element());
+            return out;
+        }
+        let skip = all.len().saturating_sub(window_points);
+        let pts: Vec<crate::monitor::Point> = all.iter().skip(skip).copied().collect();
+        let last = *pts.last().unwrap_or(&crate::monitor::Point::default());
+        let one = |f: fn(&crate::monitor::Point) -> f64| -> Vec<(usize, f64)> {
+            pts.iter().enumerate().map(|(i, p)| (i, f(p))).collect()
+        };
+        let two = |f: fn(&crate::monitor::Point) -> f64, g: fn(&crate::monitor::Point) -> f64| {
+            pts.iter()
+                .enumerate()
+                .map(|(i, p)| (i, f(p), g(p)))
+                .collect::<Vec<_>>()
+        };
+        let latest = &series.latest;
+        let mem_total = latest["memory"]["total_kib"].as_u64().unwrap_or(0);
+        let mem_free = latest["memory"]["available_kib"].as_u64().unwrap_or(0);
+        let cpus = latest["cpus"].as_u64().unwrap_or(1).max(1);
+        let load = &latest["load"];
+        let mounts = list(&latest["mounts"]);
+
+        let cards = [
+            self.graph_card(
+                cx,
+                "cpu",
+                cpu_c,
+                format!("{} · {cpus}", self.tr("mCpu")),
+                format!("{:.0}%", last.cpu),
+                vec![],
+                percent_chart(one(|p| p.cpu), "g-cpu", cpu_c, "%", Some(100.)),
+            ),
+            self.graph_card(
+                cx,
+                "memory-stick",
+                mem_c,
+                self.tr("mMem"),
+                format!(
+                    "{:.0}% · {} / {}",
+                    last.mem,
+                    gib(mem_total.saturating_sub(mem_free)),
+                    gib(mem_total)
+                ),
+                vec![],
+                percent_chart(one(|p| p.mem), "g-mem", mem_c, "%", Some(100.)),
+            ),
+            self.graph_card(
+                cx,
+                "network",
+                net_c,
+                self.tr("mNet"),
+                format!(
+                    "↓ {}  ↑ {}",
+                    crate::monitor::rate(last.rx),
+                    crate::monitor::rate(last.tx)
+                ),
+                vec![(net_c, self.tr("received")), (io_c, self.tr("sent"))],
+                duo_chart(
+                    two(|p| p.rx, |p| p.tx),
+                    "g-net",
+                    (net_c, io_c),
+                    (self.tr("received"), self.tr("sent")),
+                ),
+            ),
+            self.graph_card(
+                cx,
+                "hard-drive",
+                io_c,
+                self.tr("mDisk"),
+                format!(
+                    "R {}  W {}",
+                    crate::monitor::rate(last.read),
+                    crate::monitor::rate(last.write)
+                ),
+                vec![(io_c, self.tr("readLbl")), (cpu_c, self.tr("writeLbl"))],
+                duo_chart(
+                    two(|p| p.read, |p| p.write),
+                    "g-disk",
+                    (io_c, cpu_c),
+                    (self.tr("readLbl"), self.tr("writeLbl")),
+                ),
+            ),
+            self.graph_card(
+                cx,
+                "gauge",
+                load_c,
+                format!("{} · {}", self.tr("mLoad"), self.tr("load1")),
+                format!(
+                    "{:.2}  ·  {:.2}  ·  {:.2}",
+                    load[0].as_f64().unwrap_or(0.0),
+                    load[1].as_f64().unwrap_or(0.0),
+                    load[2].as_f64().unwrap_or(0.0)
+                ),
+                vec![],
+                percent_chart(one(|p| p.load), "g-load", load_c, "", None),
+            ),
+            self.graph_card(
+                cx,
+                "activity",
+                conn_c,
+                self.tr("mConns"),
+                format!("{}", last.conns as u64),
+                vec![],
+                percent_chart(one(|p| p.conns), "g-conns", conn_c, "", None),
+            ),
+        ];
+        out.push(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .flex_wrap()
+                .items_stretch()
+                .children(cards)
+                .into_any_element(),
+        );
+        if !mounts.is_empty() {
+            let rows: Vec<AnyElement> = mounts
+                .iter()
+                .map(|m| {
+                    let total = m["total"].as_u64().unwrap_or(1).max(1);
+                    let used = m["used"].as_u64().unwrap_or(0);
+                    let share = used as f32 / total as f32;
+                    let color = if share > 0.9 {
+                        cx.theme().danger
+                    } else if share > 0.75 {
+                        cx.theme().warning
+                    } else {
+                        cx.theme().success
+                    };
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(160.))
+                                .flex_none()
+                                .text_sm()
+                                .font_semibold()
+                                .child(s(m, "mount")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(8.))
+                                .rounded_full()
+                                .bg(cx.theme().border)
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .w(gpui::relative(share.clamp(0., 1.)))
+                                        .bg(color),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(190.))
+                                .flex_none()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{} / {} · {:.0}%",
+                                    gib(used / 1024),
+                                    gib(total / 1024),
+                                    share * 100.
+                                )),
+                        )
+                        .into_any_element()
+                })
+                .collect();
+            out.push(ui::card(cx, Some(self.tr("mSpace")), rows).into_any_element());
+        }
+        out.push(ui::muted(cx, self.tr("monitorNote")).into_any_element());
+        out
+    }
+
+    pub(crate) fn log_inputs(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<InputState>, Entity<InputState>) {
+        if let Some(pair) = self.log_inputs.get(&id) {
+            return pair.clone();
+        }
+        let hint_unit = self.tr("logUnit");
+        let hint_find = self.tr("logFind");
+        let unit = cx.new(|cx| InputState::new(window, cx).placeholder(hint_unit));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(hint_find));
+        // Typing in the search box filters what is already on the screen.
+        cx.subscribe_in(
+            &find,
+            window,
+            |_, _, event: &gpui_component::input::InputEvent, _, cx| {
+                if matches!(event, gpui_component::input::InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        self.log_inputs.insert(id, (unit.clone(), find.clone()));
+        (unit, find)
+    }
+
+    pub(crate) fn logs_tab(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (unit, find) = self.log_inputs(id, window, cx);
+        let result = self.m.result(id, "logs").cloned();
+        let level = result
+            .as_ref()
+            .map_or("err".to_owned(), |r| s(r, "priority"));
+        let period = result.as_ref().map_or("1d".to_owned(), |r| s(r, "since"));
+        let busy = self.m.is_busy(id, "logs");
+        let run = {
+            let unit = unit.clone();
+            move |this: &mut Twc,
+                  level: &str,
+                  period: &str,
+                  window: &mut Window,
+                  cx: &mut Context<Twc>| {
+                let unit = unit.read(cx).value().trim().to_owned();
+                this.act(
+                    id,
+                    "logs",
+                    json!({"priority": level, "since": period, "lines": 500, "unit": unit}),
+                    window,
+                    cx,
+                );
+            }
+        };
+        let chips = |items: [(&'static str, &'static str); 3],
+                     current: &str,
+                     is_level: bool,
+                     this: &Self,
+                     cx: &mut Context<Self>| {
+            let run = run.clone();
+            let (level, period) = (level.clone(), period.clone());
+            ui::row().gap_1().children(items.map(|(value, key)| {
+                let run = run.clone();
+                let (level, period) = (level.clone(), period.clone());
+                ui::button(SharedString::from(format!("log-{is_level}-{value}")))
+                    .label(this.tr(key))
+                    .when(current == value, |b| b.primary())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if is_level {
+                            run(this, value, &period, window, cx)
+                        } else {
+                            run(this, &level, value, window, cx)
+                        }
+                    }))
+            }))
+        };
+        let periods = [("1h", "p1h"), ("1d", "p1d"), ("7d", "p7d")];
+        let levels = [("err", "lvErr"), ("warning", "lvWarn"), ("info", "lvAll")];
+        let level_chips = chips(levels, &level, true, self, cx);
+        let period_chips = chips(periods, &period, false, self, cx);
+        let controls = ui::card(
+            cx,
+            None,
+            vec![
+                ui::row()
+                    .child(level_chips)
+                    .child(div().w(px(12.)))
+                    .child(period_chips)
+                    .into_any_element(),
+                ui::row()
+                    .items_end()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .child(Input::new(&unit).small()),
+                    )
+                    .child(
+                        ui::button(SharedString::from(format!("log-show-{id}")))
+                            .primary()
+                            .loading(busy)
+                            .disabled(busy)
+                            .label(self.tr("showLogs"))
+                            .on_click({
+                                let (level, period) = (level.clone(), period.clone());
+                                let run = run.clone();
+                                cx.listener(move |this, _, window, cx| {
+                                    run(this, &level, &period, window, cx)
+                                })
+                            }),
+                    )
+                    .into_any_element(),
+                div().child(Input::new(&find).small()).into_any_element(),
+            ],
+        );
+        let mut out = vec![controls.into_any_element()];
+        out.extend(self.status_for(cx, id, &["logs"]));
+        let Some(result) = result else {
+            return out;
+        };
+        let needle = find.read(cx).value().trim().to_lowercase();
+        use tw_client::loglevel::{Level, level as mark};
+        let found: Vec<String> = strings(&result["lines"])
+            .into_iter()
+            .filter(|l| needle.is_empty() || l.to_lowercase().contains(&needle))
+            .collect();
+        let bad = found.iter().filter(|l| mark(l) == Level::Bad).count();
+        let warn = found.iter().filter(|l| mark(l) == Level::Warn).count();
+        let only = self.log_marked.contains(&id);
+        let lines: Vec<String> = found
+            .into_iter()
+            .filter(|l| !only || mark(l) != Level::Plain)
+            .take(500)
+            .collect();
+        let summary = ui::row()
+            .child(ui::muted(
+                cx,
+                self.trf("logShown", &[("n", lines.len().to_string())]),
+            ))
+            .child(ui::badge(
+                "serious",
+                self.trf("logBad", &[("n", bad.to_string())]),
+            ))
+            .child(ui::badge(
+                "warn",
+                self.trf("logWarn", &[("n", warn.to_string())]),
+            ))
+            .child(
+                ui::button(SharedString::from(format!("log-marked-{id}")))
+                    .label(self.tr("logOnly"))
+                    .when(only, |b| b.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.log_marked.remove(&id) {
+                            this.log_marked.insert(id);
+                        }
+                        cx.notify();
+                    })),
+            );
+        let mut body = vec![summary.into_any_element()];
+        body.push(if lines.is_empty() {
+            ui::callout(cx, cx.theme().success, self.tr("logEmpty")).into_any_element()
+        } else {
+            ui::log(cx, &lines.join("\n")).into_any_element()
+        });
+        out.push(ui::card(cx, None, body).into_any_element());
+        out.push(ui::muted(cx, self.tr("logNewest")).into_any_element());
+        out
+    }
+}

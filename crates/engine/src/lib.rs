@@ -11,6 +11,7 @@ pub mod chart_view;
 pub mod cisfix;
 pub mod cleanup;
 pub mod compliance;
+pub mod compose;
 pub mod conflicts;
 pub mod containers;
 pub mod cve;
@@ -50,6 +51,7 @@ pub mod tui_updates;
 pub mod tune;
 pub mod unattended;
 pub mod updates;
+pub mod web;
 pub mod wizard;
 
 pub use profiles::{Profile, Rule};

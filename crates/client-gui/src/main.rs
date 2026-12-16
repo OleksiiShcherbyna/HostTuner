@@ -3,6 +3,7 @@
 // Without this Windows opens a console beside the window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod alerts_tab;
+mod compose_tab;
 mod dialogs;
 mod files_tab;
 mod menus;
@@ -10,11 +11,14 @@ mod monitor;
 mod notify;
 mod procs_tab;
 mod settings_window;
+#[cfg(feature = "shots")]
+mod shots;
 mod tabs;
 mod terminal_tab;
 mod themes;
 mod ui;
 mod updater;
+mod web_tab;
 mod welcome;
 
 use dialogs::{Block, Command, Done, Palette, Panel, ServerForm};
@@ -77,6 +81,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
             "services",
             "processes",
             "containers",
+            "web",
             "programs",
         ],
     ),
@@ -106,7 +111,7 @@ const PRELOAD: [(&str, &str); 15] = [
 /// Read in the background without holding the bar: these can take half a minute.
 const PRELOAD_LATER: [&str; 2] = ["disk", "docker-usage"];
 
-pub const TABS: [&str; 20] = [
+pub const TABS: [&str; 21] = [
     "overview",
     "diagnose",
     "updates",
@@ -127,6 +132,7 @@ pub const TABS: [&str; 20] = [
     "terminal",
     "alerts",
     "processes",
+    "web",
 ];
 
 /// A watched site that turned for the worse: what, which address, and a number (days left).
@@ -218,6 +224,12 @@ pub struct Twc {
     icon_fonts: Option<Vec<String>>,
     terminal_errors: HashMap<u64, String>,
     alert_forms: HashMap<u64, alerts_tab::Form>,
+    /// Destination, S3 keys and the database tick of the backup tab.
+    /// The compose file being edited on a server: its project and, once read, the editor.
+    compose_edit: HashMap<u64, (String, Option<Entity<gpui_component::input::EditorState>>)>,
+    /// Domain, target and e-mail of a new site.
+    web_forms: HashMap<u64, [Entity<InputState>; 3]>,
+    backup_forms: HashMap<u64, (Entity<InputState>, Entity<InputState>, bool)>,
     /// The menu inside the window, where the system has no bar for it.
     menu_bar: Option<Entity<gpui_component::menu::AppMenuBar>>,
     /// The edge of the server list is being dragged.
@@ -413,6 +425,9 @@ impl Twc {
             icon_fonts: None,
             terminal_errors: HashMap::new(),
             alert_forms: HashMap::new(),
+            backup_forms: HashMap::new(),
+            web_forms: HashMap::new(),
+            compose_edit: HashMap::new(),
             menu_bar: None,
             resizing: false,
             auto_tried: HashMap::new(),
@@ -436,6 +451,8 @@ impl Twc {
         };
         window.focus(&this.focus, cx);
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
+        #[cfg(feature = "shots")]
+        this.show_for_picture(window, cx);
         // The jobs run on their own threads; the window looks at them often while something
         // runs, so that an answer shows at once, and twice a second otherwise.
         cx.spawn_in(window, async move |view, cx| {
@@ -850,6 +867,12 @@ impl Twc {
             .unwrap_or_default();
         let key = format!("{server}:{}", fingerprints.join(","));
         if !self.host_asked.insert(key.clone()) {
+            return;
+        }
+        // The server of the pictures is the container itself.
+        #[cfg(feature = "shots")]
+        if self.m.app.trust(server, &fingerprints).is_ok() {
+            self.act(server, "overview", json!({}), window, cx);
             return;
         }
         let blocks = vec![
@@ -1943,6 +1966,7 @@ impl Twc {
             "kernel" => Some("kernel-check"),
             "alerts" => Some("alerts"),
             "processes" => Some("system"),
+            "web" => Some("web"),
             _ => None,
         };
         if let Some(action) = auto

@@ -209,6 +209,19 @@ fn public_key(params: &Value) -> Result<String, String> {
 }
 
 /// A full path without tricks; the server applies its own, stricter rules.
+/// One argument with no spaces that cannot be taken for an option.
+fn word_of(params: &Value, key: &str) -> Result<String, String> {
+    let value = text(params, key);
+    if value.is_empty()
+        || value.len() > 253
+        || value.starts_with('-')
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(format!("Fill in {key}, without spaces"));
+    }
+    Ok(value.to_owned())
+}
+
 fn folder_path(params: &Value) -> Result<&str, String> {
     let path = text(params, "path");
     let plain = path.starts_with('/')
@@ -276,6 +289,13 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "backup-setup" | "backup-off" => vec!["BACKUP"],
         "alerts-set" | "alerts-off" => vec!["ALERTS"],
         "proc-stop" => vec!["STOP"],
+        "cert-renew" => vec!["RENEW"],
+        "site-add" | "site-remove" => vec!["SITE"],
+        "compose-save" => vec!["SAVE"],
+        "compose-apply" => vec!["APPLY"],
+        "compose-update" => vec!["UPDATE"],
+        "compose-restart" => vec!["RESTART"],
+        "compose-back" => vec!["BACK"],
         "backup-restore" => vec!["RESTORE"],
         "repo-keys" => vec!["KEY"],
         "file-put" => vec!["UPLOAD"],
@@ -596,6 +616,20 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             }
             let keep = params["keep"].as_u64().unwrap_or(7).clamp(1, 60);
             args.extend(["--keep".to_owned(), keep.to_string()]);
+            if params["databases"] == true {
+                args.push("--databases".to_owned());
+            }
+            let to = text(params, "to");
+            if !to.is_empty() {
+                if to.len() > 300 || to.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                    return Err("The destination has spaces in it".into());
+                }
+                args.extend(["--to".to_owned(), to.to_owned()]);
+                // The keys go on standard input, not into a list of processes.
+                if to.starts_with("s3://") {
+                    expect = Some(text(params, "secret").replace(['\r', '\n'], ""));
+                }
+            }
             args
         }
         "backup-run" | "backup-verify" => {
@@ -605,6 +639,47 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         }
         "alerts" => list(&["alerts", "status", "--json"]),
         "system" => list(&["system", "list", "--json"]),
+        "web" => list(&["web", "list", "--json"]),
+        "cert-renew" => {
+            output = Output::Text;
+            minutes = 10;
+            let mut args = list(&["web", "renew", &word_of(params, "name")?]);
+            if params["force"] == true {
+                args.push("--force".to_owned());
+            }
+            args
+        }
+        "site-add" => {
+            output = Output::Text;
+            minutes = 10;
+            let domain = word_of(params, "domain")?;
+            let mut args = list(&["web", "add", &domain, &word_of(params, "to")?]);
+            if !text(params, "email").is_empty() {
+                args.extend(["--email".to_owned(), word_of(params, "email")?]);
+            }
+            args
+        }
+        "site-remove" => {
+            output = Output::Text;
+            list(&["web", "remove", &word_of(params, "domain")?])
+        }
+        "compose" => list(&["compose", "list", "--json"]),
+        "compose-show" => {
+            output = Output::Text;
+            list(&["compose", "show", &container(params)?])
+        }
+        "compose-save" | "compose-apply" | "compose-update" | "compose-restart"
+        | "compose-back" => {
+            output = Output::Text;
+            minutes = 30;
+            if action == "compose-save" {
+                let content = text(params, "content");
+                // One line of JSON: the file's own line breaks are escaped in it.
+                expect = Some(serde_json::json!({ "content": content }).to_string());
+            }
+            let verb = action.trim_start_matches("compose-");
+            list(&["compose", verb, &container(params)?])
+        }
         "proc-stop" => {
             output = Output::Text;
             let pid = params["pid"].as_u64().ok_or("which process")?;
@@ -930,7 +1005,9 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
         | "account-group" | "account-lock" | "account-perms" | "repo-keys" | "file-put"
         | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner"
-        | "alerts-set" | "alerts-off" | "proc-stop" => words,
+        | "alerts-set" | "alerts-off" | "proc-stop" | "compose-save" | "compose-apply"
+        | "compose-update" | "compose-restart" | "compose-back" | "cert-renew" | "site-add"
+        | "site-remove" => words,
         _ => Vec::new(),
     };
     Ok(Step {

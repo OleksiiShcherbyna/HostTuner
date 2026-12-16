@@ -12,6 +12,10 @@ license = "MIT"
 name = "twc"
 path = "src/main.rs"
 
+[features]
+# Builds for the pictures in packaging/screens.
+shots = []
+
 [dependencies]
 tw-client = { path = "../client" }
 gpui = "0.3.0"

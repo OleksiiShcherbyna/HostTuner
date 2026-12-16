@@ -321,6 +321,13 @@ pub enum BackupAction {
         path: Vec<String>,
         #[arg(long, default_value_t = 7)]
         keep: u32,
+        /// Dump PostgreSQL and MySQL databases into each archive.
+        #[arg(long)]
+        databases: bool,
+        /// Send a copy to ssh://user@host/folder or s3://endpoint/bucket/folder. For S3 the
+        /// keys, as access-key:secret-key, are the first line of standard input.
+        #[arg(long, default_value = "")]
+        to: String,
     },
     /// Make an archive now.
     Run,
@@ -330,6 +337,140 @@ pub enum BackupAction {
     Restore { name: String },
     /// Stop the nightly run; the archives stay (word BACKUP).
     Off,
+}
+
+#[derive(clap::Subcommand)]
+pub enum ComposeAction {
+    /// The projects Docker knows of.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// The file of a project.
+    Show { name: String },
+    /// Replace the file (word SAVE). The first line of standard input is {"content": "..."}.
+    Save { name: String },
+    /// Start what the file says (word APPLY); what ran before comes back if it fails.
+    Apply { name: String },
+    /// Pull newer images and start them (word UPDATE); goes back if they fail.
+    Update { name: String },
+    /// Restart every container of a project (word RESTART).
+    Restart { name: String },
+    /// Put back the file and images of before the last change (word BACK).
+    Back { name: String },
+}
+
+pub fn compose_command(action: ComposeAction) -> Result<()> {
+    use tw_engine::compose;
+    crate::require_root()?;
+    match action {
+        ComposeAction::List { json } => {
+            let projects = compose::list()?;
+            if json {
+                print_json(&json!({"projects": projects}));
+            } else {
+                for p in projects {
+                    println!("{} {} {}", p.name, p.status, p.files.join(","));
+                }
+            }
+            Ok(())
+        }
+        ComposeAction::Show { name } => {
+            print!("{}", compose::show(&name)?);
+            Ok(())
+        }
+        ComposeAction::Save { name } => {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            let sent: serde_json::Value = serde_json::from_str(&line)?;
+            let content = sent["content"].as_str().unwrap_or_default().to_owned();
+            confirmed("SAVE", &format!("Replace the file of {name}?"), || {
+                compose::save(&name, &content)
+            })
+        }
+        ComposeAction::Apply { name } => {
+            confirmed("APPLY", &format!("Start {name} as its file says?"), || {
+                compose::apply(&name)
+            })
+        }
+        ComposeAction::Update { name } => {
+            confirmed("UPDATE", &format!("Pull newer images for {name}?"), || {
+                compose::update(&name)
+            })
+        }
+        ComposeAction::Restart { name } => {
+            confirmed("RESTART", &format!("Restart {name}?"), || {
+                compose::restart(&name)
+            })
+        }
+        ComposeAction::Back { name } => {
+            confirmed("BACK", &format!("Put {name} back as it was?"), || {
+                compose::roll_back(&name)
+            })
+        }
+    }
+}
+
+#[derive(clap::Subcommand)]
+pub enum WebAction {
+    /// The sites of Nginx and Caddy and the certificates.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Renew one certificate (word RENEW).
+    Renew {
+        name: String,
+        /// Even when more than thirty days are left.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Add a site to Nginx (word SITE). `to` is http://host:port or a folder.
+    Add {
+        domain: String,
+        to: String,
+        /// Get a certificate from Let's Encrypt for this address, accepting its terms.
+        #[arg(long, default_value = "")]
+        email: String,
+    },
+    /// Remove a site made here (word SITE).
+    Remove { domain: String },
+}
+
+pub fn web_command(action: WebAction) -> Result<()> {
+    use tw_engine::web;
+    crate::require_root()?;
+    match action {
+        WebAction::List { json } => {
+            let report = web::report();
+            if json {
+                print_json(&json!(report));
+            } else {
+                for s in &report.sites {
+                    println!("{} {} -> {}", s.server, s.domains.join(" "), s.target);
+                }
+                for c in &report.certs {
+                    println!("certificate {}: {} days", c.name, c.days_left);
+                }
+            }
+            Ok(())
+        }
+        WebAction::Renew { name, force } => confirmed(
+            "RENEW",
+            &format!("Renew the certificate of {name}?"),
+            || web::renew(&name, force),
+        ),
+        WebAction::Add { domain, to, email } => {
+            confirmed("SITE", &format!("Serve {domain} from {to}?"), || {
+                web::add(&domain, &to, &email)
+            })
+        }
+        WebAction::Remove { domain } => {
+            confirmed("SITE", &format!("Stop serving {domain}?"), || {
+                web::remove(&domain)
+            })
+        }
+    }
 }
 
 #[derive(clap::Subcommand)]
@@ -448,11 +589,21 @@ pub fn backup_command(action: BackupAction) -> Result<()> {
             }
             Ok(())
         }
-        BackupAction::Setup { path, keep } => confirmed(
-            "BACKUP",
-            &format!("Archive {} every night, keeping {keep}?", path.join(", ")),
-            || backup::set_up(&path, keep),
-        ),
+        BackupAction::Setup {
+            path,
+            keep,
+            databases,
+            to,
+        } => {
+            let mut secret = String::new();
+            if to.starts_with("s3://") {
+                std::io::stdin().read_line(&mut secret)?;
+            }
+            let question = format!("Archive {} every night, keeping {keep}?", path.join(", "));
+            confirmed("BACKUP", &question, || {
+                backup::set_up(&path, keep, databases, &to, &secret)
+            })
+        }
         BackupAction::Run => {
             crate::require_root()?;
             println!("{}", backup::run()?);

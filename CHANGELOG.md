@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- The window code of the tabs is split into one file per subject.
+- New "Sites and certificates" tab and `tw web`: the sites of Nginx and Caddy, days left on certificates, renewing one, adding a site with its certificate.
+- Docker Compose: restart a project, update its images, edit its file; a change that does not come up is taken back. Also `tw compose`.
+- Backups can send a copy to another server over SSH or to an S3 bucket, and put dumps of PostgreSQL and MySQL (containers too) into each archive.
 - New "Processes and ports" tab and `tw system`: the busiest processes, listening ports with a mark for those open to the network, and stopping a process.
 - Buttons and boxes of one height on every tab.
 - Faster window: it no longer looks for the server programs on disk and copies all its data many times a second.
