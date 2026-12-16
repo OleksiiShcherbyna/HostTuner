@@ -254,6 +254,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "cis-fix" => vec!["FIX"],
         "backup-setup" | "backup-off" => vec!["BACKUP"],
         "backup-restore" => vec!["RESTORE"],
+        "repo-keys" => vec!["KEY"],
         "svc-start" => vec!["START"],
         "svc-stop" => vec!["STOP"],
         "svc-restart" => vec!["RESTART"],
@@ -410,6 +411,11 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             list(&["compliance", flag, fix])
         }
         "health" => list(&["health", "--json"]),
+        "repo-keys" => {
+            output = Output::Text;
+            minutes = 15;
+            list(&["updates", "fix-keys"])
+        }
         "svc-list" => list(&["service", "list", "--json"]),
         "svc-log" => {
             output = Output::Text;
@@ -787,7 +793,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "firewall" | "delete" | "rotate-add" | "rotate-remove" | "cis-fix" | "cis-undo"
         | "backup-setup" | "backup-off" | "backup-restore" | "svc-start" | "svc-stop"
         | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
-        | "account-group" | "account-lock" | "account-perms" => words,
+        | "account-group" | "account-lock" | "account-perms" | "repo-keys" => words,
         _ => Vec::new(),
     };
     Ok(Step {

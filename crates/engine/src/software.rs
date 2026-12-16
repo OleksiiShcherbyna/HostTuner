@@ -195,6 +195,14 @@ fn load_custom() -> Result<Vec<Vendor>> {
 }
 
 /// The built-in makers and the administrator's own repositories, read once.
+/// The maker whose repository serves this address.
+pub fn known_vendor(url: &str) -> Option<&'static Vendor> {
+    vendors().0.iter().copied().find(|v| {
+        url.strip_prefix(v.url)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 fn vendors() -> &'static (Vec<&'static Vendor>, Option<String>) {
     static ALL: OnceLock<(Vec<&'static Vendor>, Option<String>)> = OnceLock::new();
     ALL.get_or_init(|| {

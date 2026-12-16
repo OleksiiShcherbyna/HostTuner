@@ -34,6 +34,8 @@ pub enum UpdatesAction {
         #[arg(long)]
         json: bool,
     },
+    /// Renew the signing key of a repository apt can no longer check (word KEY).
+    FixKeys,
     /// `apt-get update`: fetch the package lists, change no package.
     Refresh {
         /// Report progress as `@progress SHARE TEXT` lines.
@@ -794,6 +796,19 @@ fn follow(action: &updates::Action, progress: bool) -> Result<()> {
                 running.log.display(),
                 updates::tail(&running.log, 14)
             );
+            if *action == updates::Action::Refresh {
+                let text = std::fs::read_to_string(&running.log).unwrap_or_default();
+                let unread = updates::unread_repositories(&text);
+                // The last line is what the window shows.
+                if unread.is_empty() {
+                    println!("The package lists are up to date.");
+                } else {
+                    if unread.iter().any(|u| u.contains("signing key")) {
+                        println!("Renew it with: sudo tw updates fix-keys");
+                        println!("Updated, except for {}", unread.join("; "));
+                    }
+                }
+            }
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -859,6 +874,11 @@ pub fn updates_command(action: UpdatesAction) -> Result<()> {
                 println!("{} source package(s).", found.advisories.len());
             }
         }
+        UpdatesAction::FixKeys => confirmed(
+            "KEY",
+            "Fetch the new signing keys from their makers and replace the old ones?",
+            tw_engine::repokeys::repair,
+        )?,
         UpdatesAction::Refresh { progress } => {
             crate::require_root()?;
             follow(&updates::Action::Refresh, progress)?;

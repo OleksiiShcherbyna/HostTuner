@@ -1309,7 +1309,7 @@ impl Twc {
                         Button::new("add-server")
                             .ghost()
                             .xsmall()
-                            .label("＋")
+                            .label("+")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 ServerForm::open(this, None, window, cx)
                             })),

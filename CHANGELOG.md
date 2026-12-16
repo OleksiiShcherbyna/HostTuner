@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.6
+- Removing a program takes only it and what became unused because of it. Before, every unused package went with it (old kernels too), and the removal was refused.
+- Refreshing the package lists no longer fails over one third-party repository: it is named, and an out-of-date signing key can be renewed (`sudo tw updates fix-keys`, or a button).
 - Services: every system service with start, stop, restart, start at boot and its log. SSH and the network cannot be stopped.
 - People: users and groups, new users with an SSH key (which can be made on your computer), switching off, folder permissions. TUI screen N.
 - Every tab and TUI screen says what it is for.

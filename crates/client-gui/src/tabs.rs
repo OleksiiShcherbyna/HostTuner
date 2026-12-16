@@ -1666,6 +1666,7 @@ impl Twc {
             id,
             &["updates", "refresh", "preview-upgrade", "upgrade", "cve"],
         ));
+        out.extend(self.repo_keys_card(id, cx));
         if let Some(done) = self.m.result(id, "upgrade").cloned() {
             let hint = (done["reboot_required"] == true).then(|| self.tr("reboot"));
             out.push(self.result_card(
@@ -2582,6 +2583,7 @@ impl Twc {
                 "remove",
             ],
         ));
+        out.extend(self.repo_keys_card(id, cx));
         if let Some(done) = self.m.result(id, "install").cloned() {
             out.push(self.result_card(
                 cx,
@@ -5832,8 +5834,8 @@ impl Twc {
                 .into_any_element(),
         ];
         out.extend(self.status_for(cx, id, &["access", "firewall"]));
-        out.extend(self.people_cards(id, window, cx));
         let Some(a) = self.m.result(id, "access").cloned() else {
+            out.extend(self.people_cards(id, window, cx));
             return out;
         };
         let theme = cx.theme().clone();
@@ -5954,6 +5956,7 @@ impl Twc {
             );
         }
         out.push(self.firewall_card(id, &a["firewall"], window, cx));
+        out.extend(self.people_cards(id, window, cx));
         out
     }
 
@@ -6647,6 +6650,39 @@ impl Twc {
             cx,
         );
         Some(div().child(button).into_any_element())
+    }
+
+    /// Shown after a refresh that could not check a repository because of its key.
+    fn repo_keys_card(&mut self, id: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let note = self
+            .m
+            .result(id, "refresh")
+            .and_then(|r| r["text"].as_str())
+            .and_then(|t| {
+                t.lines()
+                    .rev()
+                    .find(|l| l.starts_with("Updated, except for"))
+            })
+            .filter(|l| l.contains("signing key"))?
+            .to_owned();
+        let mut body = vec![
+            ui::banner(cx, self.tr("repoKeysNote"), false).into_any_element(),
+            ui::muted(cx, note).into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["repo-keys"]));
+        let button = self.ask_button(
+            format!("repo-keys-{id}"),
+            self.tr("repoKeysBtn"),
+            id,
+            "repo-keys",
+            "KEY",
+            json!({}),
+            self.tr("repoKeysAsk"),
+            "refresh",
+            cx,
+        );
+        body.push(div().child(button).into_any_element());
+        Some(ui::card(cx, None, body).into_any_element())
     }
 
     fn health_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {

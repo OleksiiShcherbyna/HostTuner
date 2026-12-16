@@ -38,7 +38,17 @@ fn last_lines(text: &str) -> Vec<String> {
 /// `systemctl list-units --state=failed --plain --no-legend`.
 pub fn parse_failed(text: &str) -> Vec<String> {
     text.lines()
-        .filter_map(|l| l.split_whitespace().find(|w| w.contains('.')))
+        .filter_map(|l| {
+            l.split_whitespace().find(|w| {
+                // Only unit names: without systemd the command answers with an error text.
+                [
+                    ".service", ".timer", ".socket", ".mount", ".path", ".target", ".scope",
+                    ".swap",
+                ]
+                .iter()
+                .any(|end| w.ends_with(end))
+            })
+        })
         .map(str::to_owned)
         .collect()
 }
@@ -119,6 +129,7 @@ mod tests {
             parse_failed("nginx.service loaded failed failed A web server\n"),
             ["nginx.service"]
         );
+        assert!(parse_failed("System has not been booted with systemd (PID 1).\n").is_empty());
         let ps = "a|Up 3 hours\nb|Up 2 days (unhealthy)\nc|Exited (0) 1 day ago\nd|Exited (137) 1 hour ago\ne|Restarting (1) 5 seconds ago\n";
         let names: Vec<String> = parse_containers(ps).into_iter().map(|c| c.0).collect();
         assert_eq!(names, ["b", "d", "e"]);

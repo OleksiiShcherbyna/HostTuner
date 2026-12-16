@@ -31,6 +31,7 @@ pub mod network_guard;
 pub mod node;
 pub mod ops;
 pub mod profiles;
+pub mod repokeys;
 pub mod report;
 pub mod rollback;
 pub mod scan;

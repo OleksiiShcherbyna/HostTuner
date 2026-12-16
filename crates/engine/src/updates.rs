@@ -132,11 +132,15 @@ pub fn arguments(action: &Action) -> Result<Vec<String>> {
     const STATUS: [&str; 2] = ["-o", "APT::Status-Fd=1"];
     let mut args: Vec<String> = KEEP.iter().map(|s| (*s).to_owned()).collect();
     let words: &[&str] = match action {
-        Action::Refresh => &["update", "--error-on=any"],
+        // One broken third-party repository must not make the whole refresh fail; what could
+        // not be read is named afterwards (`unread_repositories`).
+        Action::Refresh => &["update"],
         Action::All => &["upgrade", "--no-remove", "-y"],
         Action::Only(_) => &["install", "--only-upgrade", "--no-remove", "-y"],
         Action::Install(_) => &["install", "--no-remove", "-y"],
-        Action::Remove(_) => &["purge", "--auto-remove", "-y"],
+        // Never `--auto-remove`: it sweeps out every package on the server that looks unused,
+        // old kernels included. The list is worked out first and only that is removed.
+        Action::Remove(_) => &["-o", "APT::Get::AutomaticRemove=false", "purge", "-y"],
     };
     args.extend(STATUS.iter().map(|s| (*s).to_owned()));
     args.extend(words.iter().map(|s| (*s).to_owned()));
@@ -155,6 +159,62 @@ fn simulate_args(action: &Action) -> Result<Vec<String>> {
     args.retain(|a| a != "-y");
     args.insert(0, "-s".into());
     Ok(args)
+}
+
+/// Of all that apt would take with `--auto-remove`, what goes because of this removal: the
+/// programs themselves and what needs them (`direct`), and what only became unused now. What
+/// was unused already (`before`) stays.
+fn own_removals(direct: &[Package], with_unused: Vec<Package>, before: &[Package]) -> Vec<Package> {
+    let named = |list: &[Package], name: &str| list.iter().any(|p| p.name == name);
+    with_unused
+        .into_iter()
+        .filter(|p| named(direct, &p.name) || !named(before, &p.name))
+        .collect()
+}
+
+fn simulated_removals(args: &[String]) -> Result<Vec<Package>> {
+    let out = Command::new("apt-get")
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .context("apt-get is not available")?;
+    anyhow::ensure!(
+        out.status.success(),
+        "apt-get could not work out the removal: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(parse_removals(&String::from_utf8_lossy(&out.stdout)))
+}
+
+fn removal_plan(action: &Action) -> Result<Vec<Package>> {
+    let direct = simulated_removals(&simulate_args(action)?)?;
+    let mut sweeping = simulate_args(action)?;
+    sweeping.push("--auto-remove".into());
+    let with_unused = simulated_removals(&sweeping)?;
+    let before = simulated_removals(&["-s".into(), "autoremove".into(), "--purge".into()])?;
+    Ok(own_removals(&direct, with_unused, &before))
+}
+
+/// The repositories `apt-get update` could not read, from its output: address and reason.
+pub fn unread_repositories(log: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in log.lines() {
+        let Some(rest) = line.strip_prefix("W: Failed to fetch ") else {
+            continue;
+        };
+        let (url, reason) = rest.split_once("  ").unwrap_or((rest, ""));
+        let why = if reason.contains("NO_PUBKEY") || reason.contains("EXPKEYSIG") {
+            "its signing key on this server is missing or out of date"
+        } else {
+            reason.trim()
+        };
+        let entry = format!("{url}: {why}");
+        if !found.contains(&entry) {
+            found.push(entry);
+        }
+    }
+    found
 }
 
 /// What the action would install, without changing anything. Works without root.
@@ -176,6 +236,9 @@ pub fn simulate(action: &Action) -> Result<Vec<Package>> {
             })
             .collect());
     }
+    if matches!(action, Action::Remove(_)) {
+        return removal_plan(action);
+    }
     let out = Command::new("apt-get")
         .args(simulate_args(action)?)
         .env("LC_ALL", "C")
@@ -188,11 +251,7 @@ pub fn simulate(action: &Action) -> Result<Vec<Package>> {
         String::from_utf8_lossy(&out.stderr).trim()
     );
     let text = String::from_utf8_lossy(&out.stdout);
-    Ok(if matches!(action, Action::Remove(_)) {
-        parse_removals(&text)
-    } else {
-        parse_simulation(&text)
-    })
+    Ok(parse_simulation(&text))
 }
 
 /// `name/suite[,suite] new arch [upgradable from: old]` lines of `apt list --upgradable`.
@@ -276,8 +335,19 @@ pub fn start(action: &Action) -> Result<Running> {
                     .status()
                     .context("could not start snap")?;
                 anyhow::ensure!(status.success(), "snap could not remove; see the log");
-                args = arguments(&Action::Remove(packages))?;
+                args = arguments(&Action::Remove(packages.clone()))?;
             }
+        }
+        if !packages.is_empty() {
+            let plan = removal_plan(&Action::Remove(packages))?;
+            let protected = protected_in(&plan);
+            anyhow::ensure!(
+                protected.is_empty(),
+                "Refused: this would also remove {}",
+                protected.join(", ")
+            );
+            let all = plan.into_iter().map(|p| p.name).collect();
+            args = arguments(&Action::Remove(all))?;
         }
     }
     if let Action::Install(names) = action {
@@ -389,7 +459,30 @@ mod tests {
         let kernel = parse_removals("Remv linux-image-6.8.0-1-generic [6.8]\n");
         assert_eq!(protected_in(&kernel).len(), 1);
         let args = arguments(&Action::Remove(vec!["nginx".into()])).unwrap();
-        assert!(args.contains(&"purge".to_owned()) && args.contains(&"--auto-remove".to_owned()));
+        assert!(args.contains(&"purge".to_owned()) && !args.contains(&"--auto-remove".to_owned()));
+        // An old kernel that was already unused is not part of removing mc.
+        let p = |names: &str| {
+            parse_removals(
+                &names
+                    .split_whitespace()
+                    .map(|n| format!("Remv {n} [1]\n"))
+                    .collect::<String>(),
+            )
+        };
+        let own = own_removals(
+            &p("mc"),
+            p("mc mc-data linux-image-6.8.0-1-generic"),
+            &p("linux-image-6.8.0-1-generic"),
+        );
+        assert_eq!(own, p("mc mc-data"));
+        assert_eq!(
+            unread_repositories(
+                "W: Failed to fetch https://x.example/InRelease  The following signatures couldn't be verified: NO_PUBKEY AB\n"
+            ),
+            [
+                "https://x.example/InRelease: its signing key on this server is missing or out of date"
+            ]
+        );
         assert!(!args.contains(&"--no-remove".to_owned()));
         assert!(arguments(&Action::Remove(vec!["--force".into()])).is_err());
     }
