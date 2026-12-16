@@ -17,7 +17,7 @@ Taken by `tests/screenshots.py` in a throwaway Ubuntu 24.04 container.
 
 ## Install (released binary)
 
-Everything is on one page: **Releases** of this repository. Download for your platform: `tw-*-x86_64-linux-musl` or `tw-*-aarch64-linux-musl` for a server, `Tunewright-*-macos-arm64.dmg` for the Mac window. Then, for a server:
+Everything is on one page: **Releases** of this repository. Download for your platform: `tw-*-x86_64-linux-musl` or `tw-*-aarch64-linux-musl` for a server, `Tunewright-*-macos-arm64.dmg` for the Mac window, `Tunewright-*-linux-x86_64.tar.gz` for the Linux window. Then, for a server:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS   # must print: OK
@@ -29,16 +29,22 @@ The binary is static: no Rust, no libraries. A SHA256 sum proves the file was no
 
 ## Client for your own computer
 
-`twc` is a native window for macOS (Apple Silicon), built on GPUI, the toolkit of the Zed editor. It manages one or several servers over your own SSH, and installs nothing on them.
+`twc` is a native window for macOS (Apple Silicon) and Linux (x86-64), built on GPUI, the toolkit of the Zed editor. It manages one or several servers over your own SSH. Nothing has to be installed on them: `tw` is copied there for the duration of a task.
 
-- **Overview** of a server in one look: problems, warnings, waiting updates, services to restart, the system.
-- **Updates**: pick packages, see the exact list first, confirm by typing a word; progress and a short summary of the result.
-- **Programs**: a catalogue of common tools to install, and a clean **uninstall** with the dependencies nothing else needs.
-- **Security**: fixes one at a time, with what changes, the risk and an automatic undo unless you confirm from a new session.
-- **Tuning** with a before/after measurement, services, containers, history with rollback, a report.
-- A server tree with groups, a command palette (⌘K), shortcuts (⌘1…⌘0, ⌘R), and **self-update**: a button appears in the header when a newer release exists.
+The tabs of a server, in four groups:
 
-Download `Tunewright-*-macos-arm64.dmg` from Releases. The build is not signed by Apple; if macOS refuses to open it, run `xattr -dr com.apple.quarantine /Applications/Tunewright.app` once. More in [docs/client.md](docs/client.md) (in Russian).
+- **State**: overview with a list of what to do, diagnosis and network tools, live graphs, the journal, history with rollback, a report (HTML or PDF).
+- **Security**: audit fixes with automatic undo, a selection of CIS recommendations with "Fix" and "Put back", accounts, SSH keys and the firewall, updates with the CVEs of the security ones (those already used in attacks first).
+- **Maintenance**: disk cleanup, the folder tree, log rotation, nightly backups with a check and a restore, services and what has failed, containers grouped by application, programs.
+- **Tuning**: templates with a before/after measurement, the kernel checks.
+
+Also: a server tree with groups, a summary of all servers and watched websites, background checks with notifications, a command palette (⌘K or Ctrl+K). Every change asks you to type a word first.
+
+**macOS.** Download `Tunewright-*-macos-arm64.dmg` from Releases when there is one, or build it: `packaging/macos/build-app.sh`. The build is not signed by Apple; if macOS refuses to open it, run `xattr -dr com.apple.quarantine /Applications/Tunewright.app` once. The Mac copy updates itself.
+
+**Linux.** Unpack `Tunewright-*-linux-x86_64.tar.gz` and run `./twc` from that folder (Ubuntu 24.04, Debian 13 or newer, a graphical desktop with Vulkan), or build it: `packaging/linux/build.sh`.
+
+More in [docs/client.md](docs/client.md) (in Russian).
 
 ## First commands (nothing changes yet)
 
@@ -71,6 +77,9 @@ Tunewright tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there 
 | `D` | what is slow right now, and advice about Docker containers |
 | `w` | save the full report as HTML |
 | `m`, `a` | measure; review and apply the plan |
+| `C` / `T` / `L` | disk cleanup, folder tree (delete data), large logs and their rotation |
+| `B` / `V` | CIS check with fixes that can be undone, security updates by CVE |
+| `X` / `K` | failed services and containers, nightly backups |
 | `v` | switch between the chart views |
 | `?` | all keys |
 
@@ -278,7 +287,12 @@ tw report --full --profile web -o report.md          # one Markdown file with ev
 tw report --full -o report.html                      # the same as a self-contained HTML page
 tw profile check my-profile.toml                     # validate a custom profile and see what it does here
 tw updates cve                  # waiting security updates by CVE, those already used in attacks first; --json
-sudo tw compliance              # a selection of common CIS recommendations (not the full benchmark); --json
+sudo tw disk --json             # what can be cleaned; sudo tw clean apt-cache journal (word CLEAN)
+tw tree /var                    # sizes inside a folder; sudo tw delete PATH removes data (word DELETE)
+sudo tw logrotate list          # large logs and whether anything rotates them; add PATH (word ROTATE)
+tw health                       # failed services and containers, with their last lines
+sudo tw backup setup --path /etc --path /srv   # nightly archives on this server; verify, restore, off
+sudo tw compliance              # a selection of common CIS recommendations (not the full benchmark); --fix ID, --undo ID
 ```
 
 `tw latency` never changes anything. Boot parameters (`isolcpus`, `nohz_full`, `rcu_nocbs`, `irqaffinity`) are only printed: a wrong choice can stop the machine from booting, so you apply them by hand, with console access and the old boot entry kept. It reports idle states, turbo, huge pages, NUMA balancing, KSM, the clock source, chrony/PTP, the network card's interrupt coalescing, offloads and queues, the open-file limit, access-time mounts and TCP congestion control, each as a candidate to measure, not as a promise. On a virtual machine the hardware advice is withheld.

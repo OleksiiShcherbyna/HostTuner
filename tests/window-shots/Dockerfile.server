@@ -1,0 +1,5 @@
+# A throwaway "server" for the window screenshots: nothing of the host is in it.
+FROM ubuntu:24.04
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server sudo >/dev/null
+RUN useradd -m -s /bin/bash demo && echo 'demo ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/demo && mkdir -p /run/sshd /home/demo/.ssh
+CMD ["sh", "-c", "cp /keys/id.pub /home/demo/.ssh/authorized_keys; chown -R demo:demo /home/demo/.ssh; chmod 600 /home/demo/.ssh/authorized_keys; exec /usr/sbin/sshd -D"]
