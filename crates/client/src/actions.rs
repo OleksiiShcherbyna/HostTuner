@@ -220,6 +220,27 @@ fn folder_path(params: &Value) -> Result<&str, String> {
         .ok_or_else(|| "Unexpected path".into())
 }
 
+/// Several files or folders, each a full path.
+fn paths(params: &Value) -> Result<Vec<String>, String> {
+    let paths = strings(params, "paths")?;
+    if paths.is_empty() || paths.len() > 500 {
+        return Err("Choose what to do this with".into());
+    }
+    paths
+        .iter()
+        .map(|p| folder_path(&serde_json::json!({ "path": p })).map(str::to_owned))
+        .collect()
+}
+
+/// The contents of a file as base64, on their way to the server.
+fn contents(params: &Value) -> Result<String, String> {
+    let data = text(params, "data");
+    data.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+        .then(|| data.to_owned())
+        .ok_or_else(|| "Unexpected file contents".into())
+}
+
 /// A container name as Docker allows it: nothing that could be read as an option.
 fn container(params: &Value) -> Result<String, String> {
     let name = text(params, "name");
@@ -256,6 +277,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "backup-restore" => vec!["RESTORE"],
         "repo-keys" => vec!["KEY"],
         "file-put" => vec!["UPLOAD"],
+        "file-save" => vec!["SAVE"],
         "file-mkdir" => vec!["CREATE"],
         "file-move" => vec!["MOVE"],
         "file-copy" => vec!["COPY"],
@@ -396,7 +418,9 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             output = Output::Text;
             vec!["delete".into(), folder_path(params)?.into()]
         }
+        // Browsing answers a click: it waits for nothing.
         "files" => {
+            urgent = true;
             let path = if text(params, "path").is_empty() {
                 "/"
             } else {
@@ -404,41 +428,46 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             };
             list(&["files", "list", "--json", "--", path])
         }
-        "file-view" => list(&["files", "view", "--json", "--", folder_path(params)?]),
+        "file-view" => {
+            urgent = true;
+            list(&["files", "view", "--json", "--", folder_path(params)?])
+        }
         "file-get" => {
             minutes = 15;
-            list(&["files", "get", "--", folder_path(params)?])
+            let mut args = list(&["files", "get", "--"]);
+            args.extend(paths(params)?);
+            args
         }
         "file-put" => {
             output = Output::Text;
             minutes = 15;
-            let data = text(params, "data");
-            if !data
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
-            {
-                return Err("Unexpected file contents".into());
-            }
-            expect = Some(data.to_owned());
+            expect = Some(contents(params)?);
             list(&["files", "put", "--", folder_path(params)?])
         }
-        "file-mkdir" | "file-delete" => {
+        "file-mkdir" => {
             output = Output::Text;
-            let verb = action.trim_start_matches("file-");
-            list(&["files", verb, "--", folder_path(params)?])
+            list(&["files", "mkdir", "--", folder_path(params)?])
+        }
+        "file-delete" => {
+            output = Output::Text;
+            let mut args = list(&["files", "delete", "--"]);
+            args.extend(paths(params)?);
+            args
+        }
+        "file-save" => {
+            output = Output::Text;
+            expect = Some(contents(params)?);
+            list(&["files", "save", "--", folder_path(params)?])
         }
         "file-move" | "file-copy" => {
             output = Output::Text;
             minutes = 30;
             let verb = action.trim_start_matches("file-");
             let to = folder_path(&serde_json::json!({ "path": text(params, "to") }))?.to_owned();
-            vec![
-                "files".into(),
-                verb.into(),
-                "--".into(),
-                folder_path(params)?.into(),
-                to,
-            ]
+            let mut args = list(&["files", verb, "--"]);
+            args.extend(paths(params)?);
+            args.push(to);
+            args
         }
         "file-mode" => {
             output = Output::Text;

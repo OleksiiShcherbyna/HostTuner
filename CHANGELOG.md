@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Files tab: download, edit, copy, move and delete buttons on every row; tick several to do them together (a folder or several files download as `.tar.gz`); text files can be edited, the version before is kept in `/var/backups/tunewright/edits`; search in the folder, new file. Folders already seen open at once, and nothing jumps under the pointer.
+- Much faster: what only reads now runs side by side on a server (before, everything waited in one line), answers show as soon as they arrive, and the SSH connection is kept for ten idle minutes.
 - Fixed: cleanup, folder deletion, firewall rules and container removal reported "the server's answer could not be read" although they had worked.
 - New Files tab in the window, `tw files` and the F screen of `sudo tw`: browse folders, view, upload, download, move, copy, delete, permissions and owner. System files are shown only; every change asks for its typed word.
 - Opening a server reads all its tabs at once behind one progress bar.

@@ -320,7 +320,12 @@ impl Twc {
     }
 
     /// The error of the last run of an action, with a way to trust a new host key.
-    fn failure(&self, cx: &mut Context<Self>, id: u64, action: &str) -> Option<AnyElement> {
+    pub(crate) fn failure(
+        &self,
+        cx: &mut Context<Self>,
+        id: u64,
+        action: &str,
+    ) -> Option<AnyElement> {
         let job = self.m.failed(id, action)?;
         let mut text = s(job, "error");
         if job["kind"] == "hostkey-changed" {

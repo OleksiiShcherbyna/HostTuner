@@ -234,7 +234,7 @@ fn control_dir() -> Option<&'static Path> {
 }
 
 /// Connection sharing: the first command of a server logs in, the next ones for two minutes
-/// use that connection and start at once. It is not used where a new login is the point:
+/// use that connection and start at once (kept for ten idle minutes). It is not used where a new login is the point:
 /// "confirm from a new session" must prove that a new login works.
 fn sharing(command: &mut Command, share: bool) {
     #[cfg(unix)]
@@ -245,7 +245,7 @@ fn sharing(command: &mut Command, share: bool) {
                 // `tw` is sent with every task; compressed it takes less than half the time.
                 "Compression=yes",
                 "ControlMaster=auto",
-                "ControlPersist=120",
+                "ControlPersist=600",
                 &format!("ControlPath={}/%C", dir.display()),
             ],
         );

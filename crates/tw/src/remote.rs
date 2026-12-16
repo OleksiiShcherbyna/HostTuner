@@ -406,18 +406,32 @@ pub enum FilesAction {
         #[arg(long)]
         json: bool,
     },
-    /// The whole file as base64, for the window to save.
-    Get { path: String },
+    /// A file, or several things packed as `.tar.gz`, as base64 for the window to save.
+    Get {
+        #[arg(required = true)]
+        paths: Vec<String>,
+    },
+    /// New contents of a text file from a base64 line on the input (word SAVE).
+    Save { path: String },
     /// Creates a file from a base64 line on the input (word UPLOAD).
     Put { path: String },
     /// A new folder (word CREATE).
     Mkdir { path: String },
-    /// Move or rename (word MOVE).
-    Move { from: String, to: String },
-    /// A copy (word COPY).
-    Copy { from: String, to: String },
+    /// Move or rename; the last path is where to (word MOVE).
+    Move {
+        #[arg(required = true, num_args = 2..)]
+        paths: Vec<String>,
+    },
+    /// Copy; the last path is where to (word COPY).
+    Copy {
+        #[arg(required = true, num_args = 2..)]
+        paths: Vec<String>,
+    },
     /// Delete for good (word DELETE).
-    Delete { path: String },
+    Delete {
+        #[arg(required = true)]
+        paths: Vec<String>,
+    },
     /// Permissions as three digits (word CHANGE).
     Mode { path: String, mode: String },
     /// Owner as `user` or `user:group` (word CHANGE).
@@ -457,11 +471,29 @@ pub fn files_command(action: FilesAction) -> Result<()> {
                 print!("{}", found.text);
             }
         }
-        FilesAction::Get { path } => {
+        FilesAction::Get { paths } => {
             crate::require_root()?;
-            let data = files::encode(&files::read(&path)?);
-            let name = path.rsplit('/').next().unwrap_or_default();
-            print_json(&json!({ "name": name, "data": data }));
+            let single = match paths.as_slice() {
+                [one] if std::path::Path::new(one).is_file() => Some(one),
+                _ => None,
+            };
+            let (name, data) = match single {
+                Some(path) => (
+                    path.rsplit('/').next().unwrap_or_default().to_owned(),
+                    files::read(path)?,
+                ),
+                None => files::pack(&paths)?,
+            };
+            print_json(&json!({ "name": name, "data": files::encode(&data) }));
+        }
+        FilesAction::Save { path } => {
+            crate::require_root()?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            let content = files::decode(&line)?;
+            confirmed("SAVE", &format!("Save {path}?"), || {
+                files::save(&path, &content)
+            })?;
         }
         FilesAction::Put { path } => {
             crate::require_root()?;
@@ -477,19 +509,19 @@ pub fn files_command(action: FilesAction) -> Result<()> {
                 files::make_folder(&path)
             })?;
         }
-        FilesAction::Move { from, to } => {
-            confirmed("MOVE", &format!("Move {from} to {to}?"), || {
-                files::transfer(&from, &to, false)
-            })?;
-        }
-        FilesAction::Copy { from, to } => {
-            confirmed("COPY", &format!("Copy {from} to {to}?"), || {
-                files::transfer(&from, &to, true)
-            })?;
-        }
-        FilesAction::Delete { path } => {
-            confirmed("DELETE", &format!("Delete {path} for good?"), || {
-                files::delete(&path)
+        FilesAction::Move { paths } => transfer_files(&paths, false)?,
+        FilesAction::Copy { paths } => transfer_files(&paths, true)?,
+        FilesAction::Delete { paths } => {
+            let what = match paths.as_slice() {
+                [one] => one.clone(),
+                _ => format!("{} things", paths.len()),
+            };
+            confirmed("DELETE", &format!("Delete {what} for good?"), || {
+                let done = paths
+                    .iter()
+                    .map(|p| files::delete(p))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(done.join("\n"))
             })?;
         }
         FilesAction::Mode { path, mode } => {
@@ -504,6 +536,31 @@ pub fn files_command(action: FilesAction) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The last path is the destination; with several sources it has to be a folder.
+fn transfer_files(paths: &[String], copy: bool) -> Result<()> {
+    let (to, sources) = paths.split_last().context("Where to?")?;
+    anyhow::ensure!(
+        sources.len() == 1 || std::path::Path::new(to).is_dir(),
+        "{to} is not a folder"
+    );
+    let (word, verb) = if copy {
+        ("COPY", "Copy")
+    } else {
+        ("MOVE", "Move")
+    };
+    let what = match sources {
+        [one] => one.clone(),
+        _ => format!("{} things", sources.len()),
+    };
+    confirmed(word, &format!("{verb} {what} to {to}?"), || {
+        let done = sources
+            .iter()
+            .map(|from| tw_engine::files::transfer(from, to, copy))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(done.join("\n"))
+    })
 }
 
 #[derive(clap::Subcommand)]

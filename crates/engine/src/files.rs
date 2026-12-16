@@ -7,8 +7,8 @@ use serde::Serialize;
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, chown, lchown},
+    io::{Read, Seek, Write},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, chown, lchown},
     path::{Path, PathBuf},
 };
 
@@ -47,6 +47,8 @@ pub struct View {
     pub size: u64,
     pub binary: bool,
     pub truncated: bool,
+    /// The whole file is here as it is, and it may be changed.
+    pub editable: bool,
     pub text: String,
 }
 
@@ -171,6 +173,10 @@ pub fn view(path: &str) -> Result<View> {
         size,
         binary,
         truncated: size > MAX_VIEW,
+        editable: !binary
+            && size <= MAX_VIEW
+            && std::str::from_utf8(&bytes).is_ok()
+            && changeable(path).is_ok_and(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file())),
         text: if binary {
             String::new()
         } else {
@@ -269,7 +275,12 @@ pub fn transfer(from: &str, to: &str, copy: bool) -> Result<String> {
     } else {
         changeable(from)?
     };
-    let target = changeable(to)?;
+    // Onto a folder means into it, as in any file manager.
+    let into = Path::new(to).is_dir();
+    let target = match source.file_name() {
+        Some(name) if into => changeable(&Path::new(to).join(name).to_string_lossy())?,
+        _ => changeable(to)?,
+    };
     free(&target)?;
     ensure!(
         !target.starts_with(&source),
@@ -297,6 +308,105 @@ pub fn transfer(from: &str, to: &str, copy: bool) -> Result<String> {
 pub fn delete(path: &str) -> Result<String> {
     let real = changeable(path)?;
     disktree::remove(real.to_str().context("unexpected path")?)
+}
+
+/// Writes new contents into an existing file. Owner and permissions stay; the old version is
+/// kept in `/var/backups/tunewright/edits`, where only root can read it (never beside the
+/// file: a web server would hand out a copy of a configuration as plain text).
+pub fn save(path: &str, content: &[u8]) -> Result<String> {
+    ensure!(content.len() as u64 <= MAX_VIEW, "The file is too large");
+    let path = changeable(path)?;
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+        .with_context(|| format!("could not open {}", path.display()))?;
+    ensure!(
+        file.metadata()?.is_file(),
+        "{} is not a file",
+        path.display()
+    );
+    let mut old = Vec::new();
+    file.read_to_end(&mut old)?;
+    let kept = keep(&path, &old)?;
+    file.set_len(0)?;
+    file.rewind()?;
+    file.write_all(content)?;
+    Ok(format!(
+        "Saved {}. The version before is in {}",
+        path.display(),
+        kept.display()
+    ))
+}
+
+fn keep(path: &Path, old: &[u8]) -> Result<PathBuf> {
+    let dir = Path::new("/var/backups/tunewright/edits");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let name = path.file_name().context("no name")?.to_string_lossy();
+    let kept = dir.join(format!("{stamp}-{name}"));
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&kept)?
+        .write_all(old)?;
+    Ok(kept)
+}
+
+/// Several files, or folders, of one folder as a `.tar.gz`; links stay links.
+pub fn pack(paths: &[String]) -> Result<(String, Vec<u8>)> {
+    let mut folder = None;
+    let mut names = Vec::new();
+    for path in paths {
+        let p = plain(path)?;
+        let (Some(parent), Some(name)) = (p.parent(), p.file_name()) else {
+            bail!("{path} cannot be packed");
+        };
+        ensure!(
+            folder.is_none_or(|f| f == parent),
+            "Choose things from one folder"
+        );
+        folder = Some(parent);
+        names.push(name);
+    }
+    let mut child = std::process::Command::new("tar")
+        .args(["-czf", "-", "-C"])
+        .arg(folder.context("Nothing is chosen")?)
+        .arg("--")
+        .args(&names)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .context("tar is not available")?;
+    let mut bytes = Vec::new();
+    child
+        .stdout
+        .take()
+        .context("no output")?
+        .take(MAX_TRANSFER + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_TRANSFER {
+        let _ = child.kill();
+        let _ = child.wait();
+        bail!(
+            "This is larger than {} MB even packed: copy it with scp",
+            MAX_TRANSFER / 1024 / 1024
+        );
+    }
+    ensure!(child.wait()?.success(), "tar could not read everything");
+    let name = match names.as_slice() {
+        [one] => format!("{}.tar.gz", one.to_string_lossy()),
+        _ => "files.tar.gz".to_owned(),
+    };
+    Ok((name, bytes))
 }
 
 /// `755`, `640`: three octal digits, without the special bits.

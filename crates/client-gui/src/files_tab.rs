@@ -13,28 +13,51 @@ use gpui::{
 use gpui_component::{
     ActiveTheme, Disableable, Sizable, StyledExt,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     h_flex,
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     notification::NotificationType,
     v_flex,
 };
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::{Path, PathBuf},
+};
 
 const PLACES: [&str; 9] = [
     "/", "/home", "/var/www", "/var/log", "/etc", "/opt", "/srv", "/root", "/tmp",
 ];
 const PAGE: usize = 200;
 const MAX_UPLOAD: u64 = 20 * 1024 * 1024;
+/// Width of the column with the buttons of a row.
+const ACTIONS: f32 = 150.;
+
+/// What takes the place of the list.
+#[derive(Clone, PartialEq)]
+pub enum Panel {
+    List,
+    /// One file or folder: contents, name, permissions, owner.
+    Edit(String),
+    /// Where to copy or move these.
+    Transfer(Vec<String>, bool),
+}
 
 #[derive(Clone)]
 pub struct Browser {
-    /// Path, name of a new folder, destination, permissions, owner.
-    inputs: [Entity<InputState>; 5],
+    /// Path, name of something new, destination, permissions, owner, filter, new name.
+    inputs: [Entity<InputState>; 7],
+    editor: Entity<TextareaState>,
+    /// The file whose text is in the editor.
+    loaded: Option<String>,
     /// The listing on screen: it stays while the next one is read.
     shown: Value,
+    /// Folders already seen: they open at once and are read again behind.
+    cache: HashMap<String, Value>,
+    wanted: String,
     back: Vec<String>,
-    selected: Option<String>,
+    checked: BTreeSet<String>,
+    panel: Panel,
     /// 0 name, 1 size, 2 changed; `true` turns the order round.
     sort: (u8, bool),
     hidden: bool,
@@ -89,12 +112,54 @@ fn download_path(name: &str) -> PathBuf {
     path
 }
 
+/// `rwxr-x---` as `750`.
+fn octal(mode: &str) -> String {
+    mode.as_bytes()
+        .chunks(3)
+        .map(|c| {
+            let bits = c.iter().enumerate().fold(0u8, |n, (i, letter)| {
+                if matches!(letter, b'-' | b'S' | b'T') {
+                    n
+                } else {
+                    n | (4 >> i)
+                }
+            });
+            char::from(b'0' + bits)
+        })
+        .collect()
+}
+
+fn entry(shown: &Value, name: &str) -> Option<Value> {
+    shown["entries"]
+        .as_array()?
+        .iter()
+        .find(|e| e["name"] == name)
+        .cloned()
+}
+
+fn icon_button(key: String, icon: &str, tip: String, color: gpui::Hsla) -> Button {
+    Button::new(SharedString::from(key))
+        .xsmall()
+        .ghost()
+        .icon(ui::icon(icon, 14., color))
+        .tooltip(tip)
+}
+
 impl Twc {
     fn browser(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) -> Browser {
         if let Some(found) = self.file_views.get(&id) {
             return found.clone();
         }
-        let inputs = ["", "fmNewName", "fmTarget", "fmMode", "fmOwnerNew"].map(|hint| {
+        let inputs = [
+            "",
+            "fmNewName",
+            "fmTarget",
+            "fmMode",
+            "fmOwnerNew",
+            "fmFilter",
+            "fmNewNameShort",
+        ]
+        .map(|hint| {
             let hint = if hint.is_empty() {
                 "/".to_owned()
             } else {
@@ -102,11 +167,35 @@ impl Twc {
             };
             cx.new(|cx| InputState::new(window, cx).placeholder(hint))
         });
+        // The list follows the filter as it is typed, and Enter in the path goes there.
+        cx.subscribe(&inputs[5], |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe_in(
+            &inputs[0],
+            window,
+            move |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let path = input.read(cx).value().trim().to_owned();
+                    this.files_open(id, path, true, window, cx);
+                }
+            },
+        )
+        .detach();
+        let editor = cx.new(|cx| TextareaState::new(window, cx));
         let browser = Browser {
             inputs,
+            editor,
+            loaded: None,
             shown: Value::Null,
+            cache: HashMap::new(),
+            wanted: String::new(),
             back: Vec::new(),
-            selected: None,
+            checked: BTreeSet::new(),
+            panel: Panel::List,
             sort: (0, false),
             hidden: false,
             rows: PAGE,
@@ -126,12 +215,22 @@ impl Twc {
         if let Some(browser) = self.file_views.get_mut(&id) {
             let here = text(&browser.shown, "path");
             if remember && !here.is_empty() && here != path {
-                browser.back.push(here);
+                browser.back.push(here.clone());
             }
-            browser.selected = None;
-            browser.rows = PAGE;
+            if here != path {
+                browser.checked.clear();
+                browser.rows = PAGE;
+                browser.inputs[5].update(cx, |i, cx| i.set_value("", window, cx));
+            }
+            browser.panel = Panel::List;
+            browser.wanted = path.clone();
+            if let Some(seen) = browser.cache.get(&path) {
+                browser.shown = seen.clone();
+                browser.inputs[0].update(cx, |i, cx| i.set_value(path.clone(), window, cx));
+            }
         }
         self.act(id, "files", json!({ "path": path }), window, cx);
+        cx.notify();
     }
 
     /// Asks for the typed word, does the change and reads the folder again.
@@ -148,15 +247,25 @@ impl Twc {
     ) {
         let done: Done = Box::new(move |twc, words, window, cx| {
             let then: Cont = Box::new(move |twc, jobs, window, cx| {
-                if let Some(job) = jobs.first().filter(|j| j["state"] == "done") {
+                let ok = jobs.first().filter(|j| j["state"] == "done");
+                if let Some(job) = ok {
                     twc.toast(NotificationType::Success, outcome(job), window, cx);
                 }
-                let here = twc
-                    .file_views
-                    .get(&id)
-                    .map(|b| text(&b.shown, "path"))
-                    .unwrap_or_default();
+                let Some(browser) = twc.file_views.get_mut(&id) else {
+                    return;
+                };
+                let here = text(&browser.shown, "path");
+                browser.cache.clear();
+                // A saved file stays open; anything else goes back to the list.
+                let stay = action == "file-save" || ok.is_none();
+                let panel = browser.panel.clone();
+                if !stay {
+                    browser.checked.clear();
+                }
                 twc.files_open(id, here, false, window, cx);
+                if stay && let Some(browser) = twc.file_views.get_mut(&id) {
+                    browser.panel = panel;
+                }
             });
             twc.run(action, &[id], params, &words, window, cx, Some(then));
         });
@@ -175,7 +284,7 @@ impl Twc {
     fn files_download(
         &mut self,
         id: u64,
-        path: String,
+        paths: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -209,7 +318,7 @@ impl Twc {
         self.run(
             "file-get",
             &[id],
-            json!({ "path": path }),
+            json!({ "paths": paths }),
             &[],
             window,
             cx,
@@ -286,6 +395,78 @@ impl Twc {
             }))
     }
 
+    fn files_delete(
+        &mut self,
+        id: u64,
+        paths: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let what = match paths.as_slice() {
+            [one] => one.clone(),
+            many => format!("\n{}", many.join("\n")),
+        };
+        let question = self.trf("fmAskDelete", &[("path", what)]);
+        self.files_change(
+            id,
+            "file-delete",
+            "DELETE",
+            json!({ "paths": paths }),
+            question,
+            window,
+            cx,
+        );
+    }
+
+    /// Opens one entry: a folder is entered, a file is shown with what can be done with it.
+    fn files_edit(&mut self, id: u64, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(browser) = self.file_views.get_mut(&id) else {
+            return;
+        };
+        let Some(found) = entry(&browser.shown, &name) else {
+            return;
+        };
+        let path = join(&text(&browser.shown, "path"), &name);
+        let values = [
+            (3, octal(&text(&found, "mode"))),
+            (
+                4,
+                format!("{}:{}", text(&found, "owner"), text(&found, "group")),
+            ),
+            (6, name.clone()),
+        ];
+        for (at, value) in values {
+            browser.inputs[at].update(cx, |i, cx| i.set_value(value, window, cx));
+        }
+        browser.panel = Panel::Edit(name);
+        browser.loaded = None;
+        if found["folder"] != true {
+            self.act(id, "file-view", json!({ "path": path }), window, cx);
+        }
+        cx.notify();
+    }
+
+    fn files_transfer(
+        &mut self,
+        id: u64,
+        names: Vec<String>,
+        copy: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(browser) = self.file_views.get_mut(&id) else {
+            return;
+        };
+        let here = text(&browser.shown, "path");
+        let start = match names.as_slice() {
+            [one] => join(&here, one),
+            _ => join(&here, ""),
+        };
+        browser.inputs[2].update(cx, |i, cx| i.set_value(start, window, cx));
+        browser.panel = Panel::Transfer(names, copy);
+        cx.notify();
+    }
+
     pub fn files_tab(
         &mut self,
         id: u64,
@@ -297,75 +478,66 @@ impl Twc {
             && found != browser.shown
         {
             let path = text(&found, "path");
-            if path != text(&browser.shown, "path") {
-                let value = path.clone();
-                browser.inputs[0].update(cx, |input, cx| input.set_value(value, window, cx));
+            // An answer for a folder already left does not replace the one on screen.
+            if path == browser.wanted || !browser.cache.contains_key(&browser.wanted) {
+                if path != text(&browser.shown, "path") {
+                    let value = path.clone();
+                    browser.inputs[0].update(cx, |i, cx| i.set_value(value, window, cx));
+                }
+                browser.cache.insert(path, found.clone());
+                if !browser.wanted.is_empty() {
+                    browser.cache.insert(browser.wanted.clone(), found.clone());
+                }
+                browser.shown = found;
+                self.file_views.insert(id, browser.clone());
             }
-            browser.shown = found;
-            self.file_views.insert(id, browser.clone());
         }
-        let here = text(&browser.shown, "path");
+        // The text of the file being edited goes into the editor once.
+        if let Panel::Edit(name) = &browser.panel {
+            let path = join(&text(&browser.shown, "path"), name);
+            if browser.loaded.as_deref() != Some(path.as_str())
+                && let Some(view) = self.m.result(id, "file-view")
+                && view["path"] == path.as_str()
+            {
+                let content = text(view, "text");
+                browser
+                    .editor
+                    .update(cx, |e, cx| e.set_value(content, window, cx));
+                browser.loaded = Some(path);
+                self.file_views.insert(id, browser.clone());
+            }
+        }
         let mut out = vec![self.files_toolbar(id, &browser, cx)];
-        out.extend(self.status_for(
-            cx,
-            id,
-            &[
-                "files",
-                "file-view",
-                "file-get",
-                "file-put",
-                "file-mkdir",
-                "file-move",
-                "file-copy",
-                "file-delete",
-                "file-mode",
-                "file-owner",
-            ],
-        ));
-        if here.is_empty() {
+        // Only failures take room of their own: nothing on screen moves while work runs.
+        for action in [
+            "files",
+            "file-view",
+            "file-get",
+            "file-put",
+            "file-save",
+            "file-mkdir",
+            "file-move",
+            "file-copy",
+            "file-delete",
+            "file-mode",
+            "file-owner",
+        ] {
+            out.extend(self.failure(cx, id, action));
+        }
+        if browser.shown.is_null() {
+            out.push(ui::muted(cx, self.tr("fmReading")).into_any_element());
             return out;
         }
-        if let Some(card) = self.files_selection(id, &browser, cx) {
-            out.push(card);
-        }
-        if let Some(view) = self.m.result(id, "file-view").cloned()
-            && browser.selected.is_some()
-            && text(&view, "path") == join(&here, browser.selected.as_deref().unwrap_or_default())
-        {
-            let mut body = Vec::new();
-            if view["binary"] == true {
-                body.push(ui::muted(cx, self.tr("fmBinary")).into_any_element());
-            } else {
-                if view["truncated"] == true {
-                    body.push(ui::muted(cx, self.tr("fmCut")).into_any_element());
-                }
-                // A very long text is cut to what a window can lay out.
-                let lines: Vec<String> = text(&view, "text")
-                    .lines()
-                    .take(400)
-                    .map(str::to_owned)
-                    .collect();
-                body.push(
-                    div()
-                        .w_full()
-                        .p_2()
-                        .rounded_md()
-                        .bg(cx.theme().muted)
-                        .text_xs()
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .children(lines.into_iter().map(|l| {
-                            div().min_h(px(16.)).child(if l.is_empty() {
-                                " ".to_owned()
-                            } else {
-                                l
-                            })
-                        }))
-                        .into_any_element(),
-                );
+        match browser.panel.clone() {
+            Panel::List => {
+                out.push(self.files_selected(id, &browser, cx));
+                out.push(self.files_table(id, &browser, cx));
             }
-            out.push(ui::card(cx, Some(text(&view, "path")), body).into_any_element());
+            Panel::Edit(name) => out.push(self.files_editor(id, &browser, &name, cx)),
+            Panel::Transfer(names, copy) => {
+                out.push(self.files_destination(id, &browser, names, copy, cx))
+            }
         }
-        out.push(self.files_table(id, &browser, cx));
         out
     }
 
@@ -442,10 +614,49 @@ impl Twc {
         }));
         let hidden = self.checkbox_hidden(id, browser.hidden, cx);
         let folder = here.clone();
-        let mut actions = ui::row().child(hidden);
+        let filter = browser.inputs[5].clone();
+        let busy = [
+            "files",
+            "file-view",
+            "file-get",
+            "file-put",
+            "file-save",
+            "file-move",
+            "file-copy",
+            "file-delete",
+        ]
+        .iter()
+        .any(|a| self.m.is_busy(id, a));
+        let mut actions = ui::row()
+            .child(div().w(px(180.)).child(Input::new(&filter)))
+            .child(hidden);
         if writable {
+            let (new_file, in_folder) = (name_input.clone(), folder.clone());
             actions = actions
                 .child(div().w(px(220.)).child(Input::new(&name_input)))
+                .child(
+                    ui::button(SharedString::from(format!("fm-newfile-{id}")))
+                        .xsmall()
+                        .label(self.tr("fmNewFile"))
+                        .icon(ui::icon("file-plus", 14., cx.theme().foreground))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let name = new_file.read(cx).value().trim().to_owned();
+                            if name.is_empty() || name.contains('/') {
+                                return;
+                            }
+                            let path = join(&in_folder, &name);
+                            let question = this.trf("fmAskFile", &[("path", path.clone())]);
+                            this.files_change(
+                                id,
+                                "file-put",
+                                "UPLOAD",
+                                json!({ "path": path, "data": "" }),
+                                question,
+                                window,
+                                cx,
+                            );
+                        })),
+                )
                 .child(
                     ui::button(SharedString::from(format!("fm-mkdir-{id}")))
                         .xsmall()
@@ -482,6 +693,9 @@ impl Twc {
         } else if !here.is_empty() {
             actions = actions.child(ui::muted(cx, self.tr("fmReadOnly")));
         }
+        if busy {
+            actions = actions.child(ui::muted(cx, self.tr("fmReading")));
+        }
         v_flex()
             .w_full()
             .gap_2()
@@ -505,128 +719,264 @@ impl Twc {
             .into_any_element()
     }
 
-    /// What can be done with the chosen entry.
-    fn files_selection(
+    /// The bar over the list, for everything that is ticked. It is always there, so that
+    /// ticking does not move the list.
+    fn files_selected(&mut self, id: u64, browser: &Browser, cx: &mut Context<Self>) -> AnyElement {
+        let here = text(&browser.shown, "path");
+        let names: Vec<String> = browser.checked.iter().cloned().collect();
+        let paths: Vec<String> = names.iter().map(|n| join(&here, n)).collect();
+        let none = names.is_empty();
+        let writable = browser.shown["writable"] == true;
+        let button = |key: &str, label: String, icon: &str, cx: &mut Context<Self>| {
+            ui::button(SharedString::from(format!("fm-all-{key}-{id}")))
+                .xsmall()
+                .label(label)
+                .icon(ui::icon(icon, 14., cx.theme().foreground))
+                .disabled(none)
+        };
+        let get = paths.clone();
+        let (copy_names, move_names) = (names.clone(), names.clone());
+        let delete = paths.clone();
+        ui::row()
+            .w_full()
+            .child(
+                div()
+                    .min_w(px(110.))
+                    .text_sm()
+                    .child(self.trf("fmChosen", &[("n", names.len().to_string())])),
+            )
+            .child(
+                button("get", self.tr("fmDownload"), "download", cx).on_click(cx.listener(
+                    move |this, _, window, cx| this.files_download(id, get.clone(), window, cx),
+                )),
+            )
+            .child(
+                button("copy", self.tr("fmCopy"), "copy", cx).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.files_transfer(id, copy_names.clone(), true, window, cx)
+                    },
+                )),
+            )
+            .child(
+                button("move", self.tr("fmMove"), "folder-input", cx)
+                    .disabled(none || !writable)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.files_transfer(id, move_names.clone(), false, window, cx)
+                    })),
+            )
+            .child(
+                button("delete", self.tr("fmDelete"), "trash", cx)
+                    .danger()
+                    .disabled(none || !writable)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.files_delete(id, delete.clone(), window, cx)
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Where to copy or move: typed, or picked among the folders at hand.
+    fn files_destination(
         &mut self,
         id: u64,
         browser: &Browser,
+        names: Vec<String>,
+        copy: bool,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let name = browser.selected.clone()?;
+    ) -> AnyElement {
         let here = text(&browser.shown, "path");
-        let entry = browser.shown["entries"]
-            .as_array()?
-            .iter()
-            .find(|e| e["name"] == name.as_str())?
-            .clone();
-        let path = join(&here, &name);
-        let folder = entry["folder"] == true;
-        let writable = browser.shown["writable"] == true;
-        let small = |key: &str, label: String| {
-            ui::button(SharedString::from(format!("fm-{key}-{id}")))
+        let input = browser.inputs[2].clone();
+        let folders: Vec<String> = std::iter::once(parent(&here))
+            .chain(
+                browser.shown["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|e| e["folder"] == true && !names.contains(&text(e, "name")))
+                    .map(|e| join(&here, &text(e, "name"))),
+            )
+            .chain(PLACES.iter().map(|p| (*p).to_owned()))
+            .take(24)
+            .collect();
+        let chips = ui::row().children(folders.into_iter().enumerate().map(|(at, folder)| {
+            let input = browser.inputs[2].clone();
+            ui::button(SharedString::from(format!("fm-to-{id}-{at}")))
                 .xsmall()
-                .label(label)
-        };
-        let mut first = ui::row();
-        if folder {
-            first = first.child(self.go_button(
-                id,
-                format!("fm-open-{id}"),
-                self.tr("fmOpen"),
-                path.clone(),
-                cx,
-            ));
+                .ghost()
+                .label(folder.clone())
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    let folder = folder.clone();
+                    input.update(cx, |i, cx| i.set_value(folder, window, cx));
+                }))
+        }));
+        let paths: Vec<String> = names.iter().map(|n| join(&here, n)).collect();
+        let base = here.clone();
+        let (action, word, ask) = if copy {
+            ("file-copy", "COPY", "fmAskCopy")
         } else {
-            let view = path.clone();
-            let get = path.clone();
-            first = first
-                .child(small("view", self.tr("fmView")).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.act(id, "file-view", json!({ "path": view }), window, cx);
-                    },
-                )))
-                .child(
-                    small("get", self.tr("fmDownload"))
-                        .icon(ui::icon("download", 14., cx.theme().foreground))
-                        .disabled(self.m.is_busy(id, "file-get"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.files_download(id, get.clone(), window, cx);
-                        })),
-                );
-        }
-        let mut body = Vec::new();
-        // Copying only reads the original, so it is offered for system files too.
-        let target_input = browser.inputs[2].clone();
-        let (from, base) = (path.clone(), here.clone());
-        let ask_transfer = |action: &'static str, word: &'static str, key: &'static str| {
-            let (target_input, from, base) = (target_input.clone(), from.clone(), base.clone());
-            move |this: &mut Twc, _: &ClickEvent, window: &mut Window, cx: &mut Context<Twc>| {
-                let to = target_input.read(cx).value().trim().to_owned();
-                if to.is_empty() {
-                    return;
-                }
-                // A bare name means this folder.
-                let to = if to.starts_with('/') {
-                    to
-                } else {
-                    join(&base, &to)
-                };
-                let question = this.trf(key, &[("from", from.clone()), ("to", to.clone())]);
-                this.files_change(
-                    id,
-                    action,
-                    word,
-                    json!({ "path": from, "to": to }),
-                    question,
-                    window,
-                    cx,
-                );
-            }
+            ("file-move", "MOVE", "fmAskMove")
         };
-        let mut transfer = ui::row().child(div().w(px(320.)).child(Input::new(&browser.inputs[2])));
-        if writable {
-            transfer = transfer.child(
-                small("move", self.tr("fmRename")).on_click(cx.listener(ask_transfer(
-                    "file-move",
-                    "MOVE",
-                    "fmAskMove",
-                ))),
+        let what = names.join(", ");
+        let title = format!(
+            "{}: {what}",
+            self.tr(if copy { "fmCopy" } else { "fmMove" })
+        );
+        let buttons = ui::row()
+            .child(
+                ui::button(SharedString::from(format!("fm-ok-{id}")))
+                    .small()
+                    .primary()
+                    .label(self.tr(if copy { "fmCopy" } else { "fmMove" }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let to = input.read(cx).value().trim().to_owned();
+                        if to.is_empty() {
+                            return;
+                        }
+                        // A bare name means this folder.
+                        let to = if to.starts_with('/') {
+                            to
+                        } else {
+                            join(&base, &to)
+                        };
+                        let question =
+                            this.trf(ask, &[("from", paths.join("\n")), ("to", to.clone())]);
+                        this.files_change(
+                            id,
+                            action,
+                            word,
+                            json!({ "paths": paths, "to": to }),
+                            question,
+                            window,
+                            cx,
+                        );
+                    })),
+            )
+            .child(self.close_button(id, self.tr("fmCancel"), cx));
+        let body = vec![
+            ui::muted(cx, self.tr("fmTo")).into_any_element(),
+            div()
+                .w_full()
+                .child(Input::new(&browser.inputs[2]))
+                .into_any_element(),
+            chips.into_any_element(),
+            buttons.into_any_element(),
+        ];
+        ui::card(cx, Some(title), body).into_any_element()
+    }
+
+    fn close_button(&self, id: u64, label: String, cx: &mut Context<Self>) -> Button {
+        ui::button(SharedString::from(format!("fm-close-{id}")))
+            .small()
+            .label(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(b) = this.file_views.get_mut(&id) {
+                    b.panel = Panel::List;
+                }
+                cx.notify();
+            }))
+    }
+
+    /// One file or folder: its text, name, permissions and owner.
+    fn files_editor(
+        &mut self,
+        id: u64,
+        browser: &Browser,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let here = text(&browser.shown, "path");
+        let path = join(&here, name);
+        let Some(found) = entry(&browser.shown, name) else {
+            return ui::row()
+                .child(self.close_button(id, self.tr("fmClose"), cx))
+                .into_any_element();
+        };
+        let writable = browser.shown["writable"] == true;
+        let folder = found["folder"] == true;
+        let view = self
+            .m
+            .result(id, "file-view")
+            .filter(|v| v["path"] == path.as_str())
+            .cloned();
+        let editable = view.as_ref().is_some_and(|v| v["editable"] == true);
+        let get = path.clone();
+        let mut top = ui::row()
+            .child(self.close_button(id, self.tr("fmClose"), cx))
+            .child(
+                ui::button(SharedString::from(format!("fm-get-{id}")))
+                    .small()
+                    .label(self.tr("fmDownload"))
+                    .icon(ui::icon("download", 14., cx.theme().foreground))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.files_download(id, vec![get.clone()], window, cx)
+                    })),
+            );
+        if editable && browser.loaded.as_deref() == Some(path.as_str()) {
+            let (editor, target) = (browser.editor.clone(), path.clone());
+            top = top.child(
+                ui::button(SharedString::from(format!("fm-save-{id}")))
+                    .small()
+                    .primary()
+                    .label(self.tr("fmSave"))
+                    .icon(ui::icon("save", 14., cx.theme().primary_foreground))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let content = editor.read(cx).value().to_string();
+                        let question = this.trf("fmAskSave", &[("path", target.clone())]);
+                        this.files_change(
+                            id,
+                            "file-save",
+                            "SAVE",
+                            json!({ "path": target, "data": STANDARD.encode(content) }),
+                            question,
+                            window,
+                            cx,
+                        );
+                    })),
             );
         }
-        transfer = transfer.child(
-            small("copy", self.tr("fmCopy")).on_click(cx.listener(ask_transfer(
-                "file-copy",
-                "COPY",
-                "fmAskCopy",
-            ))),
-        );
-        if writable {
-            let delete = path.clone();
-            first = first.child(small("delete", self.tr("fmDelete")).danger().on_click(
-                cx.listener(move |this, _, window, cx| {
-                    let question = this.trf("fmAskDelete", &[("path", delete.clone())]);
-                    this.files_change(
-                        id,
-                        "file-delete",
-                        "DELETE",
-                        json!({ "path": delete }),
-                        question,
-                        window,
-                        cx,
-                    );
-                }),
-            ));
-        }
-        body.push(first.into_any_element());
-        body.push(transfer.into_any_element());
-        if writable && entry["kind"] != "link" {
-            let mode_input = browser.inputs[3].clone();
-            let owner_input = browser.inputs[4].clone();
+        let mut body = vec![top.into_any_element()];
+        if writable && found["kind"] != "link" {
+            let change = |key: &str, label: String| {
+                ui::button(SharedString::from(format!("fm-{key}-{id}")))
+                    .xsmall()
+                    .label(label)
+            };
+            let (rename_input, mode_input, owner_input) = (
+                browser.inputs[6].clone(),
+                browser.inputs[3].clone(),
+                browser.inputs[4].clone(),
+            );
+            let (from, base) = (path.clone(), here.clone());
             let (for_mode, for_owner) = (path.clone(), path.clone());
             body.push(
                 ui::row()
-                    .child(div().w(px(200.)).child(Input::new(&browser.inputs[3])))
-                    .child(small("mode", self.tr("fmChange")).on_click(cx.listener(
+                    .child(div().w(px(220.)).child(Input::new(&browser.inputs[6])))
+                    .child(
+                        change("rename", self.tr("fmRenameOnly")).on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                let new = rename_input.read(cx).value().trim().to_owned();
+                                if new.is_empty() || new.contains('/') {
+                                    return;
+                                }
+                                let to = join(&base, &new);
+                                let question = this.trf(
+                                    "fmAskMove",
+                                    &[("from", from.clone()), ("to", to.clone())],
+                                );
+                                this.files_change(
+                                    id,
+                                    "file-move",
+                                    "MOVE",
+                                    json!({ "paths": [from], "to": to }),
+                                    question,
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )),
+                    )
+                    .child(div().w(px(90.)).child(Input::new(&browser.inputs[3])))
+                    .child(change("mode", self.tr("fmSetMode")).on_click(cx.listener(
                         move |this, _, window, cx| {
                             let mode = mode_input.read(cx).value().trim().to_owned();
                             if mode.is_empty() {
@@ -647,8 +997,8 @@ impl Twc {
                             );
                         },
                     )))
-                    .child(div().w(px(260.)).child(Input::new(&browser.inputs[4])))
-                    .child(small("owner", self.tr("fmChange")).on_click(cx.listener(
+                    .child(div().w(px(200.)).child(Input::new(&browser.inputs[4])))
+                    .child(change("owner", self.tr("fmSetOwner")).on_click(cx.listener(
                         move |this, _, window, cx| {
                             let owner = owner_input.read(cx).value().trim().to_owned();
                             if owner.is_empty() {
@@ -672,17 +1022,66 @@ impl Twc {
                     .into_any_element(),
             );
         }
-        Some(ui::card(cx, Some(path), body).into_any_element())
+        if !folder {
+            match view {
+                None => body.push(ui::muted(cx, self.tr("fmReading")).into_any_element()),
+                Some(v) if v["binary"] == true => {
+                    body.push(ui::muted(cx, self.tr("fmBinary")).into_any_element())
+                }
+                Some(_) if editable => body.push(
+                    Textarea::new(&browser.editor)
+                        .h(px(460.))
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .into_any_element(),
+                ),
+                Some(v) => {
+                    let note = if v["truncated"] == true {
+                        "fmCut"
+                    } else {
+                        "fmReadOnly"
+                    };
+                    body.push(ui::muted(cx, self.tr(note)).into_any_element());
+                    // A very long text is cut to what a window can lay out.
+                    let lines: Vec<String> = text(&v, "text")
+                        .lines()
+                        .take(400)
+                        .map(str::to_owned)
+                        .collect();
+                    body.push(
+                        div()
+                            .w_full()
+                            .p_2()
+                            .rounded_md()
+                            .bg(cx.theme().muted)
+                            .text_xs()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .children(lines.into_iter().map(|l| {
+                                div().min_h(px(16.)).child(if l.is_empty() {
+                                    " ".to_owned()
+                                } else {
+                                    l
+                                })
+                            }))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        ui::card(cx, Some(path), body).into_any_element()
     }
 
     fn files_table(&mut self, id: u64, browser: &Browser, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let (key, reverse) = browser.sort;
+        let needle = browser.inputs[5].read(cx).value().trim().to_lowercase();
+        let writable = browser.shown["writable"] == true;
+        let here = text(&browser.shown, "path");
         let mut entries: Vec<&Value> = browser.shown["entries"]
             .as_array()
             .map(|a| {
                 a.iter()
                     .filter(|e| browser.hidden || !text(e, "name").starts_with('.'))
+                    .filter(|e| text(e, "name").to_lowercase().contains(&needle))
                     .collect()
             })
             .unwrap_or_default();
@@ -718,6 +1117,8 @@ impl Twc {
                     cx.notify();
                 }))
         };
+        let all: Vec<String> = entries.iter().map(|e| text(e, "name")).collect();
+        let every = !all.is_empty() && all.iter().all(|n| browser.checked.contains(n));
         let header = h_flex()
             .w_full()
             .gap_2()
@@ -729,6 +1130,20 @@ impl Twc {
             .border_b_1()
             .border_color(theme.border)
             .child(
+                Checkbox::new(SharedString::from(format!("fm-tick-all-{id}")))
+                    .checked(every)
+                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                        if let Some(b) = this.file_views.get_mut(&id) {
+                            b.checked = if *on {
+                                all.iter().cloned().collect()
+                            } else {
+                                BTreeSet::new()
+                            };
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -737,94 +1152,192 @@ impl Twc {
             .child(div().w(px(90.)).child(head(1, self.tr("fmSize"), cx)))
             .child(div().w(px(140.)).child(head(2, self.tr("fmChanged"), cx)))
             .child(div().w(px(140.)).child(self.tr("fmOwner")))
-            .child(div().w(px(90.)).child(self.tr("fmRights")));
-        let rows = entries.into_iter().take(browser.rows).map(|e| {
-            let name = text(e, "name");
-            let folder = e["folder"] == true;
-            let link = e["kind"] == "link";
-            let chosen = browser.selected.as_deref() == Some(name.as_str());
-            let (icon, color) = if folder {
-                ("folder", gpui::rgb(0xfcd34d).into())
-            } else if link {
-                ("link", theme.muted_foreground)
-            } else {
-                ("file", theme.muted_foreground)
-            };
-            let when = e["modified"]
-                .as_i64()
-                .and_then(|t| u64::try_from(t).ok())
-                .map(crate::tabs::stamp)
-                .unwrap_or_default();
-            let size = if folder {
-                String::new()
-            } else {
-                size_text(e["size"].as_u64().unwrap_or(0))
-            };
-            let click = name.clone();
-            h_flex()
-                .id(SharedString::from(format!("fm-row-{id}-{name}")))
-                .w_full()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .text_sm()
-                .cursor_pointer()
-                .rounded_sm()
-                .when(chosen, |r| r.bg(theme.accent))
-                .hover(|r| r.bg(theme.accent))
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_2()
-                        .items_center()
-                        .child(ui::icon(icon, 15., color))
-                        .child(div().min_w_0().truncate().child(name)),
-                )
-                .child(
-                    div()
-                        .w(px(90.))
-                        .text_color(theme.muted_foreground)
-                        .child(size),
-                )
-                .child(
-                    div()
-                        .w(px(140.))
-                        .text_color(theme.muted_foreground)
-                        .child(when),
-                )
-                .child(
-                    div()
-                        .w(px(140.))
-                        .truncate()
-                        .text_color(theme.muted_foreground)
-                        .child(format!("{}:{}", text(e, "owner"), text(e, "group"))),
-                )
-                .child(
-                    div()
-                        .w(px(90.))
-                        .font_family(theme.mono_font_family.clone())
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(text(e, "mode")),
-                )
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    let Some(b) = this.file_views.get_mut(&id) else {
-                        return;
-                    };
-                    b.selected = Some(click.clone());
-                    let path = join(&text(&b.shown, "path"), &click);
-                    if event.click_count() > 1 {
-                        if folder {
-                            this.files_open(id, path, true, window, cx);
-                        } else {
-                            this.act(id, "file-view", json!({ "path": path }), window, cx);
-                        }
-                    }
-                    cx.notify();
-                }))
-                .into_any_element()
-        });
+            .child(div().w(px(90.)).child(self.tr("fmRights")))
+            .child(div().w(px(ACTIONS)));
+        let tips: [String; 5] = [
+            self.tr("fmDownload"),
+            self.tr("fmEdit"),
+            self.tr("fmCopy"),
+            self.tr("fmMove"),
+            self.tr("fmDelete"),
+        ];
+        let rows: Vec<AnyElement> = entries
+            .into_iter()
+            .take(browser.rows)
+            .map(|e| {
+                let name = text(e, "name");
+                let folder = e["folder"] == true;
+                let link = e["kind"] == "link";
+                let chosen = browser.checked.contains(&name);
+                let (icon, color) = if folder {
+                    ("folder", gpui::rgb(0xfcd34d).into())
+                } else if link {
+                    ("link", theme.muted_foreground)
+                } else {
+                    ("file", theme.muted_foreground)
+                };
+                let when = e["modified"]
+                    .as_i64()
+                    .and_then(|t| u64::try_from(t).ok())
+                    .map(crate::tabs::stamp)
+                    .unwrap_or_default();
+                let size = if folder {
+                    String::new()
+                } else {
+                    size_text(e["size"].as_u64().unwrap_or(0))
+                };
+                let path = join(&here, &name);
+                let (tick, open, edit) = (name.clone(), name.clone(), name.clone());
+                let (copy, moved) = (name.clone(), name.clone());
+                let (get, delete, into) = (path.clone(), path.clone(), path.clone());
+                let color_of = theme.muted_foreground;
+                let actions = h_flex()
+                    .w(px(ACTIONS))
+                    .flex_none()
+                    .justify_end()
+                    .child(
+                        icon_button(
+                            format!("fm-r-get-{id}-{name}"),
+                            "download",
+                            tips[0].clone(),
+                            color_of,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.files_download(id, vec![get.clone()], window, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        icon_button(
+                            format!("fm-r-edit-{id}-{name}"),
+                            "pencil",
+                            tips[1].clone(),
+                            color_of,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.files_edit(id, edit.clone(), window, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        icon_button(
+                            format!("fm-r-copy-{id}-{name}"),
+                            "copy",
+                            tips[2].clone(),
+                            color_of,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.files_transfer(id, vec![copy.clone()], true, window, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        icon_button(
+                            format!("fm-r-move-{id}-{name}"),
+                            "folder-input",
+                            tips[3].clone(),
+                            color_of,
+                        )
+                        .disabled(!writable)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.files_transfer(id, vec![moved.clone()], false, window, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        icon_button(
+                            format!("fm-r-del-{id}-{name}"),
+                            "trash",
+                            tips[4].clone(),
+                            if writable { theme.danger } else { color_of },
+                        )
+                        .disabled(!writable)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.files_delete(id, vec![delete.clone()], window, cx)
+                            },
+                        )),
+                    );
+                h_flex()
+                    .id(SharedString::from(format!("fm-row-{id}-{name}")))
+                    .w_full()
+                    .h(px(30.))
+                    .flex_none()
+                    .gap_2()
+                    .px_2()
+                    .items_center()
+                    .text_sm()
+                    .rounded_sm()
+                    .when(chosen, |r| r.bg(theme.accent))
+                    .hover(|r| r.bg(theme.accent))
+                    .child(
+                        Checkbox::new(SharedString::from(format!("fm-tick-{id}-{name}")))
+                            .checked(chosen)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                if let Some(b) = this.file_views.get_mut(&id) {
+                                    if *on {
+                                        b.checked.insert(tick.clone());
+                                    } else {
+                                        b.checked.remove(&tick);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!("fm-name-{id}-{name}")))
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .items_center()
+                            .cursor_pointer()
+                            .child(ui::icon(icon, 15., color))
+                            .child(div().min_w_0().truncate().child(name))
+                            // One click: into a folder, or open a file.
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                if folder {
+                                    this.files_open(id, into.clone(), true, window, cx);
+                                } else {
+                                    this.files_edit(id, open.clone(), window, cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .w(px(90.))
+                            .text_color(theme.muted_foreground)
+                            .child(size),
+                    )
+                    .child(
+                        div()
+                            .w(px(140.))
+                            .text_color(theme.muted_foreground)
+                            .child(when),
+                    )
+                    .child(
+                        div()
+                            .w(px(140.))
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .child(format!("{}:{}", text(e, "owner"), text(e, "group"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(90.))
+                            .font_family(theme.mono_font_family.clone())
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(text(e, "mode")),
+                    )
+                    .child(actions)
+                    .into_any_element()
+            })
+            .collect();
         let mut body = vec![header.into_any_element()];
         body.extend(rows);
         if total == 0 {
@@ -853,7 +1366,6 @@ impl Twc {
                     .into_any_element(),
             );
         }
-        let writable = browser.shown["writable"] == true;
         div()
             .id(SharedString::from(format!("fm-table-{id}")))
             .w_full()

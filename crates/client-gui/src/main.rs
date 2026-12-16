@@ -439,17 +439,24 @@ impl Twc {
         };
         window.focus(&this.focus, cx);
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
-        // The jobs run on their own threads; the window looks at them twice a second.
+        // The jobs run on their own threads; the window looks at them often while something
+        // runs, so that an answer shows at once, and twice a second otherwise.
         cx.spawn_in(window, async move |view, cx| {
+            let mut wait = 500;
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(500))
+                    .timer(Duration::from_millis(wait))
                     .await;
-                if view
-                    .update_in(cx, |this, window, cx| this.tick(window, cx))
-                    .is_err()
-                {
-                    break;
+                let seen = view.update_in(cx, |this, window, cx| {
+                    this.tick(window, cx);
+                    this.m.data["jobs"].as_array().is_some_and(|jobs| {
+                        jobs.iter()
+                            .any(|j| matches!(j["state"].as_str(), Some("queued" | "running")))
+                    })
+                });
+                match seen {
+                    Ok(busy) => wait = if busy { 60 } else { 500 },
+                    Err(_) => break,
                 }
             }
         })

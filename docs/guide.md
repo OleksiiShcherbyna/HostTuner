@@ -42,8 +42,8 @@ telegram_chat = "123456789"
 
 ## Files
 
-The **Files** tab of the window browses the server like a file manager: double-click opens a
-folder or a file, a file can be dragged in from the desktop to upload it. Anything can be looked
+The **Files** tab of the window browses the server like a file manager: a click on a name opens a
+folder or a file, the icons of a row download, edit, copy, move and delete it, ticked entries are handled together, and a file can be dragged in from the desktop to upload it. Anything can be looked
 at; changes are limited to places that hold data (`/home`, `/var/www`, `/srv`, `/opt`, `/tmp`,
 `/var/log`, `/var/backups`), nothing is overwritten, and each change asks for its typed word.
 Up to 20 MB moves through the window; use `scp` for more. In a terminal:

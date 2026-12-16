@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -265,7 +265,7 @@ struct Inner {
     jobs: Vec<Job>,
     pending: Vec<Pending>,
     host_keys: HashMap<u64, HostKey>,
-    locks: HashMap<u64, Arc<Mutex<()>>>,
+    locks: HashMap<u64, Arc<RwLock<()>>>,
     next: u64,
 }
 
@@ -689,9 +689,15 @@ impl App {
         };
         let urgent = step.as_ref().is_some_and(|s| s.urgent);
         let lock = Arc::clone(locked(&self.inner).locks.entry(job.server).or_default());
-        // One thing at a time per server, a few servers at a time. A confirmation waits for
-        // neither: its timer is running.
-        let _server = (!urgent).then(|| locked(&lock));
+        // Reading runs side by side; a change has the server to itself. A confirmation waits
+        // for neither: its timer is running.
+        let changes = step
+            .as_ref()
+            .is_some_and(|s| !s.words.is_empty() || s.expect.is_some());
+        let _reading =
+            (!urgent && !changes).then(|| lock.read().unwrap_or_else(|e| e.into_inner()));
+        let _changing =
+            (!urgent && changes).then(|| lock.write().unwrap_or_else(|e| e.into_inner()));
         let _slot = (!urgent).then(|| Slot::take(&self.slots));
         // It may have been cancelled while it waited.
         let mut start = false;
@@ -1443,7 +1449,7 @@ mod tests {
             app.put_server(&entry).unwrap();
             // Holding the server's lock keeps the job waiting while the entry is edited.
             let lock = Arc::clone(locked(&app.inner).locks.entry(id).or_default());
-            let held = locked(&lock);
+            let held = lock.write().unwrap_or_else(|e| e.into_inner());
             let job = app
                 .start(&json!({"action":"connect","servers":[id]}))
                 .unwrap()[0];
@@ -1539,7 +1545,7 @@ mod tests {
             .put_server(&json!({"host":"web1.invalid","auth":"agent"}))
             .unwrap();
         let lock = Arc::clone(locked(&app.inner).locks.entry(id).or_default());
-        let held = locked(&lock);
+        let held = lock.write().unwrap_or_else(|e| e.into_inner());
         let request = json!({"action":"connect","servers":[id]});
         let job = app.start(&request).unwrap()[0];
         assert_eq!(app.start(&request).unwrap(), [job], "a second click");
