@@ -66,6 +66,23 @@ const GROUPS: [(&str, &[&str]); 4] = [
 ];
 
 /// The tabs of one server, in order.
+/// What is read ahead for a server, with the name to show while it is read.
+const PRELOAD: [(&str, &str); 13] = [
+    ("fixes", "t_security"),
+    ("access", "t_access"),
+    ("accounts", "ppTitle"),
+    ("services", "t_services"),
+    ("svc-list", "svTitle"),
+    ("health", "hlTitle"),
+    ("docker", "t_containers"),
+    ("programs", "t_programs"),
+    ("backup", "t_backup"),
+    ("history", "t_history"),
+    ("logs", "t_logs"),
+    ("kernel-check", "t_kernel"),
+    ("disk", "t_disk"),
+];
+
 pub const TABS: [&str; 16] = [
     "overview",
     "diagnose",
@@ -138,6 +155,9 @@ pub struct Twc {
     resizing: bool,
     /// When each server was last checked by the timer, so a failing server is not hammered.
     pub auto_tried: HashMap<u64, u64>,
+    /// Servers whose tabs are being read all at once, and those where that was already done.
+    pub preload: HashSet<u64>,
+    pub preloaded: HashSet<u64>,
     /// Websites watched from this computer, their last answers, and the work in the background.
     pub sites: Vec<String>,
     pub site_input: Entity<InputState>,
@@ -382,6 +402,8 @@ impl Twc {
             prefs: tw_client::watch::Prefs::load(&state::config_dir()),
             resizing: false,
             auto_tried: HashMap::new(),
+            preload: HashSet::new(),
+            preloaded: HashSet::new(),
             sites: tw_client::sites::load(&state::config_dir()),
             site_input: cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com")),
             site_results: Arc::default(),
@@ -474,6 +496,7 @@ impl Twc {
         self.update_seen = shown;
         self.poll_metrics(window, cx);
         self.auto_check(window, cx);
+        self.preload_tabs(window, cx);
         self.announce_sites(window, cx);
         let rev = self.site_rev.load(Ordering::SeqCst);
         if rev != self.site_seen {
@@ -542,6 +565,84 @@ impl Twc {
         }
         self.last_metrics = Some(std::time::Instant::now());
         self.act(id, "metrics", json!({}), window, cx);
+    }
+
+    /// Once a server has answered its first check, every tab that only reads is filled at once,
+    /// so that opening one later shows it without waiting.
+    fn preload_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.filter(|_| self.signed_in) else {
+            return;
+        };
+        if self.preload.contains(&id) {
+            if PRELOAD
+                .iter()
+                .all(|(action, _)| !self.m.is_busy(id, action))
+            {
+                self.preload.remove(&id);
+                cx.notify();
+            }
+            return;
+        }
+        let ready = self
+            .m
+            .server(id)
+            .is_some_and(|s| s["state"] == "ok" && s["checked"].as_u64().unwrap_or(0) > 0);
+        if !ready || !self.preloaded.insert(id) {
+            return;
+        }
+        for (action, _) in PRELOAD {
+            if self.m.result(id, action).is_none() && !self.m.is_busy(id, action) {
+                self.auto.insert((id, action));
+                let params = if action == "logs" {
+                    json!({"priority": "err", "since": "1d", "lines": 300})
+                } else {
+                    json!({})
+                };
+                self.act(id, action, params, window, cx);
+            }
+        }
+        self.preload.insert(id);
+        self.m.poll();
+        cx.notify();
+    }
+
+    /// Shown in place of a tab while the server is read for the first time.
+    fn loading_card(&self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let waiting: Vec<String> = PRELOAD
+            .iter()
+            .filter(|(action, _)| !self.preload.contains(&id) || self.m.is_busy(id, action))
+            .map(|(_, name)| self.tr(name))
+            .collect();
+        // The first check is one step of its own.
+        let total = PRELOAD.len() + 1;
+        let done = if self.preload.contains(&id) {
+            total - waiting.len()
+        } else {
+            0
+        };
+        let share = done as f32 / total as f32;
+        let body = vec![
+            div()
+                .text_lg()
+                .font_semibold()
+                .child(self.tr("plTitle"))
+                .into_any_element(),
+            ui::meter(cx, share.max(0.03), cx.theme().primary).into_any_element(),
+            ui::muted(cx, format!("{done} / {total} · {}", waiting.join(", "))).into_any_element(),
+            ui::row()
+                .child(
+                    Button::new("preload-skip")
+                        .small()
+                        .label(self.tr("plSkip"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.preload.remove(&id);
+                            this.preloaded.insert(id);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        ];
+        ui::card(cx, None, body).into_any_element()
     }
 
     /// The background check: a server not looked at for the chosen time is checked again.
@@ -1610,6 +1711,11 @@ impl Twc {
                 json!({})
             };
             self.act(id, action, params, window, cx);
+        }
+        // The first opening of a server waits behind one bar, not tab by tab.
+        let first = server["checked"].as_u64().unwrap_or(0) == 0 && self.m.is_busy(id, "overview");
+        if first || self.preload.contains(&id) {
+            return body.child(self.loading_card(id, cx)).into_any_element();
         }
         body.children(self.tab_content(&server, window, cx))
             .into_any_element()

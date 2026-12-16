@@ -242,6 +242,8 @@ fn sharing(command: &mut Command, share: bool) {
         options(
             command,
             &[
+                // `tw` is sent with every task; compressed it takes less than half the time.
+                "Compression=yes",
                 "ControlMaster=auto",
                 "ControlPersist=120",
                 &format!("ControlPath={}/%C", dir.display()),
@@ -250,7 +252,10 @@ fn sharing(command: &mut Command, share: bool) {
         return;
     }
     let _ = share;
-    options(command, &["ControlMaster=no", "ControlPath=none"]);
+    options(
+        command,
+        &["Compression=yes", "ControlMaster=no", "ControlPath=none"],
+    );
 }
 
 /// An `ssh` command for one connection, without the remote command.

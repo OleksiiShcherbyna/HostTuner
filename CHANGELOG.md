@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Opening a server reads all its tabs at once behind one progress bar.
+- Faster tasks: what is sent to the server is compressed.
+
 ## 0.2.6
 - Removing a program takes only it and what became unused because of it. Before, every unused package went with it (old kernels too), and the removal was refused.
 - Refreshing the package lists no longer fails over one third-party repository: it is named, and an out-of-date signing key can be renewed (`sudo tw updates fix-keys`, or a button).
