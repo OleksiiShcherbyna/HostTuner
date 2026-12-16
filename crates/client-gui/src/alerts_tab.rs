@@ -5,6 +5,7 @@ use gpui::{
     Styled as _, Window, div, px,
 };
 use gpui_component::{
+    Sizable as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     input::{Input, InputState},
@@ -94,7 +95,7 @@ impl Twc {
                 .flex_1()
                 .min_w_0()
                 .child(ui::muted(cx, this.tr(FIELDS[i].0)))
-                .child(Input::new(&inputs[i]))
+                .child(Input::new(&inputs[i]).small())
         };
         let destination = vec![
             ui::muted(cx, self.tr("alHow")).into_any_element(),

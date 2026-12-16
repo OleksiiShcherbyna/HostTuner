@@ -32,6 +32,7 @@ pub mod nettools;
 pub mod network_guard;
 pub mod node;
 pub mod ops;
+pub mod procs;
 pub mod profiles;
 pub mod repokeys;
 pub mod report;

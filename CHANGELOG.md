@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- New "Processes and ports" tab and `tw system`: the busiest processes, listening ports with a mark for those open to the network, and stopping a process.
+- Buttons and boxes of one height on every tab.
+- Faster window: it no longer looks for the server programs on disk and copies all its data many times a second.
 - Terminal: drawn cell by cell (coloured prompt segments join without gaps, icons come from an installed Nerd Font), a proper tab strip with titles, and expanding over the whole window with ⌘⏎.
 - Terminal: several tabs, text marked with the mouse and copied, your own commands as buttons, size with ⌘+ and ⌘−. Fixed: it showed the usage of `ssh` instead of connecting.
 - Alerts: an Alerts tab and `tw alerts`: the server checks disk, memory, failed services, certificates and SSH logins every few minutes and writes to Telegram or e-mail, also when things are back to normal.

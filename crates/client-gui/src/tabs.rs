@@ -145,6 +145,7 @@ pub fn tab_look(tab: &str) -> (&'static str, u32) {
         "files" => ("folder-open", 0xfcd34d),
         "terminal" => ("square-terminal", 0x86efac),
         "alerts" => ("bell-ring", 0xfca5a5),
+        "processes" => ("activity", 0x67e8f9),
         "kernel" => ("cpu", 0xa3e635),
         "history" => ("clock", 0x94a3b8),
         _ => ("file-text", 0xc4b5fd),
@@ -184,6 +185,7 @@ impl Twc {
             "files" => self.files_tab(id, window, cx),
             "terminal" => self.terminal_tab(id, window, cx),
             "alerts" => self.alerts_tab(id, window, cx),
+            "processes" => self.processes_tab(id, cx),
             "kernel" => self.kernel_tab(id, cx),
             "tune" => self.tune_tab(id, cx),
             "services" => self.services_tab(id, cx),
@@ -307,7 +309,6 @@ impl Twc {
         let toggle_key = key.to_owned();
         body.push(
             ui::button(SharedString::from(format!("log-{key}")))
-                .xsmall()
                 .ghost()
                 .label(if open {
                     self.tr("hideLog")
@@ -387,7 +388,6 @@ impl Twc {
         {
             row = row.child(
                 ui::button(SharedString::from(format!("cancel-{job_id}")))
-                    .xsmall()
                     .label(self.tr("cancelJob"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Err(e) = this.m.app.cancel(job_id) {
@@ -460,7 +460,6 @@ impl Twc {
             .children(PROFILES.iter().map(|p| {
                 let key = (*p).to_owned();
                 ui::button(SharedString::from(format!("profile-{id}-{p}")))
-                    .xsmall()
                     .label(self.tr(&format!("p_{p}")))
                     .disabled(locked)
                     .when(current == *p, |b| b.primary())
@@ -875,7 +874,6 @@ impl Twc {
             .map(|a| {
                 let action = (a["fix"].as_str().is_some() || a["fix"] == true).then(|| {
                     ui::button(SharedString::from(format!("fix-{id}-{}", s(a, "text"))))
-                        .xsmall()
                         .primary()
                         .label(self.tr("fix"))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -898,7 +896,6 @@ impl Twc {
         if noted > 0 {
             findings.push(
                 ui::button(SharedString::from(format!("notes-toggle-{id}")))
-                    .xsmall()
                     .ghost()
                     .label(if notes_open {
                         self.tr("hideNotes")
@@ -1007,7 +1004,6 @@ impl Twc {
         if by_port.len() > 12 {
             system.push(
                 ui::button(SharedString::from(format!("ports-toggle-{id}")))
-                    .xsmall()
                     .ghost()
                     .label(if ports_open {
                         self.tr("collapse")
@@ -1285,14 +1281,14 @@ impl Twc {
                             .gap_1()
                             .w(px(150.))
                             .child(ui::muted(cx, self.tr("seconds")))
-                            .child(Input::new(&seconds)),
+                            .child(Input::new(&seconds).small()),
                     )
                     .child(
                         v_flex()
                             .gap_1()
                             .flex_1()
                             .child(ui::muted(cx, self.tr("peer")))
-                            .child(Input::new(&peer)),
+                            .child(Input::new(&peer).small()),
                     )
                     .child(run)
                     .into_any_element(),
@@ -1806,7 +1802,6 @@ impl Twc {
             .child({
                 let sec = security.clone();
                 ui::button(SharedString::from(format!("tick-sec-{id}")))
-                    .xsmall()
                     .label(self.tr("selectSecurity"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.m.form(id).chosen = sec.iter().cloned().collect();
@@ -1815,7 +1810,6 @@ impl Twc {
             })
             .child(
                 ui::button(SharedString::from(format!("clear-{id}")))
-                    .xsmall()
                     .label(self.tr("clear"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.m.form(id).chosen.clear();
@@ -2342,7 +2336,6 @@ impl Twc {
                 };
                 let none_missing = missing.is_empty();
                 let tick = ui::button(SharedString::from(format!("{prefix}tickcat-{category}")))
-                    .xsmall()
                     .label(self.tr("tickCategory"))
                     .disabled(none_missing)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -2406,7 +2399,6 @@ impl Twc {
                         let remove = (installed && managed && !bulk).then(|| {
                             let n = name.clone();
                             ui::button(SharedString::from(format!("rm-{prefix}{name}")))
-                                .xsmall()
                                 .ghost()
                                 .danger()
                                 .label(self.tr("uninstall"))
@@ -2418,7 +2410,6 @@ impl Twc {
                         let install_one = (!installed && !bulk).then(|| {
                             let n = name.clone();
                             ui::button(SharedString::from(format!("in-{prefix}{name}")))
-                                .xsmall()
                                 .primary()
                                 .label(self.tr("install"))
                                 .disabled(
@@ -2541,7 +2532,6 @@ impl Twc {
                     .child(div().flex_1())
                     .child(
                         ui::button(SharedString::from(format!("clear-programs-{bulk}-{id}")))
-                            .xsmall()
                             .label(self.tr("clear"))
                             .disabled(chosen.is_empty())
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -2885,7 +2875,6 @@ impl Twc {
                 );
                 body.push(
                     ui::button(SharedString::from(format!("fix-preview-{id}-{fix_id}")))
-                        .xsmall()
                         .ghost()
                         .label(if open {
                             self.tr("collapse")
@@ -3019,7 +3008,6 @@ impl Twc {
             let open = self.open.contains(&key);
             body.push(
                 ui::button(SharedString::from(format!("plan-text-btn-{id}")))
-                    .xsmall()
                     .ghost()
                     .label(if open {
                         self.tr("collapse")
@@ -3572,7 +3560,6 @@ impl Twc {
                     .when(undoable, |d| {
                         d.child(
                             ui::button(SharedString::from(format!("undo-{id}-{change}")))
-                                .xsmall()
                                 .danger()
                                 .label(self.tr("undo"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -3645,7 +3632,6 @@ impl Twc {
                 .child(div().flex_1())
                 .child(
                     ui::button(SharedString::from(format!("report-fold-{id}")))
-                        .xsmall()
                         .ghost()
                         .label(self.tr(if hidden { "reportShow" } else { "reportHide" }))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -3789,7 +3775,6 @@ impl Twc {
             let targets = ids.clone();
             fix_buttons = fix_buttons.child(
                 ui::button(SharedString::from(format!("bulk-fix-{fix}")))
-                    .xsmall()
                     .label(fix)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.bulk_fix(targets.clone(), fix.to_owned(), window, cx)
@@ -3904,7 +3889,6 @@ impl Twc {
                     .child({
                         let id = *id;
                         ui::button(SharedString::from(format!("open-{id}")))
-                            .xsmall()
                             .label(self.tr("open"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.selected = Some(id);
@@ -4253,7 +4237,6 @@ impl Twc {
             ))
             .child(
                 ui::button("monitor-pause")
-                    .xsmall()
                     .label(self.tr(if paused { "resume" } else { "pause" }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.monitor_paused = !this.monitor_paused;
@@ -4264,7 +4247,6 @@ impl Twc {
             .children(
                 [(40usize, "win2"), (100, "win5"), (200, "win10")].map(|(n, key)| {
                     ui::button(SharedString::from(format!("monitor-win-{n}")))
-                        .xsmall()
                         .label(self.tr(key))
                         .when(window_points == n, |b| b.primary())
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -4587,7 +4569,6 @@ impl Twc {
         ];
         let tabs = ui::row().gap_1().children(counts.map(|(key, label, n)| {
             ui::button(SharedString::from(format!("cf-{id}-{key}")))
-                .xsmall()
                 .label(format!("{} · {n}", self.tr(label)))
                 .when(filter == key, |b| b.primary())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -4598,7 +4579,12 @@ impl Twc {
         out.push(
             ui::row()
                 .child(tabs)
-                .child(div().flex_1().min_w(px(200.)).child(Input::new(&search)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(200.))
+                        .child(Input::new(&search).small()),
+                )
                 .into_any_element(),
         );
         let usage = self
@@ -4658,7 +4644,6 @@ impl Twc {
                 .flex_none()
                 .child(
                     ui::button(SharedString::from(format!("c-logs-{id}-{name}")))
-                        .xsmall()
                         .ghost()
                         .when(logs_open, |b| b.primary())
                         .label(self.tr("logsBtn"))
@@ -4680,7 +4665,6 @@ impl Twc {
                 )
                 .child(
                     ui::button(SharedString::from(format!("c-restart-{id}-{name}")))
-                        .xsmall()
                         .ghost()
                         .label(self.tr("cRestart"))
                         .disabled(busy)
@@ -4691,7 +4675,6 @@ impl Twc {
                 .child({
                     let n5 = name.clone();
                     ui::button(SharedString::from(format!("c-del-{id}-{name}")))
-                        .xsmall()
                         .ghost()
                         .danger()
                         .label(self.tr("cDelete"))
@@ -4703,7 +4686,6 @@ impl Twc {
                 })
                 .child(if running {
                     ui::button(SharedString::from(format!("c-stop-{id}-{name}")))
-                        .xsmall()
                         .ghost()
                         .danger()
                         .label(self.tr("cStop"))
@@ -4713,7 +4695,6 @@ impl Twc {
                         }))
                 } else {
                     ui::button(SharedString::from(format!("c-start-{id}-{name}")))
-                        .xsmall()
                         .primary()
                         .label(self.tr("cStart"))
                         .disabled(busy)
@@ -4828,7 +4809,6 @@ impl Twc {
                                                 ui::button(SharedString::from(format!(
                                                     "c-lr-{id}-{r1}"
                                                 )))
-                                                .xsmall()
                                                 .ghost()
                                                 .label(self.tr("refresh"))
                                                 .on_click(cx.listener(
@@ -4847,7 +4827,6 @@ impl Twc {
                                                 ui::button(SharedString::from(format!(
                                                     "c-lc-{id}-{r2}"
                                                 )))
-                                                .xsmall()
                                                 .ghost()
                                                 .label(self.tr("collapse"))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -5032,7 +5011,6 @@ impl Twc {
                 let run = run.clone();
                 let (level, period) = (level.clone(), period.clone());
                 ui::button(SharedString::from(format!("log-{is_level}-{value}")))
-                    .xsmall()
                     .label(this.tr(key))
                     .when(current == value, |b| b.primary())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -5059,7 +5037,12 @@ impl Twc {
                     .into_any_element(),
                 ui::row()
                     .items_end()
-                    .child(div().flex_1().min_w(px(220.)).child(Input::new(&unit)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .child(Input::new(&unit).small()),
+                    )
                     .child(
                         ui::button(SharedString::from(format!("log-show-{id}")))
                             .primary()
@@ -5075,7 +5058,7 @@ impl Twc {
                             }),
                     )
                     .into_any_element(),
-                div().child(Input::new(&find)).into_any_element(),
+                div().child(Input::new(&find).small()).into_any_element(),
             ],
         );
         let mut out = vec![controls.into_any_element()];
@@ -5112,7 +5095,6 @@ impl Twc {
             ))
             .child(
                 ui::button(SharedString::from(format!("log-marked-{id}")))
-                    .xsmall()
                     .label(self.tr("logOnly"))
                     .when(only, |b| b.primary())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -5440,7 +5422,6 @@ impl Twc {
                     .child(ui::chip(color, text))
                     .child(
                         ui::button(SharedString::from(format!("site-del-{url}")))
-                            .xsmall()
                             .ghost()
                             .label(self.tr("siteRemove"))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -5462,7 +5443,7 @@ impl Twc {
                     div()
                         .flex_1()
                         .min_w(px(220.))
-                        .child(Input::new(&self.site_input)),
+                        .child(Input::new(&self.site_input).small()),
                 )
                 .child(
                     ui::button("site-add")
@@ -5547,7 +5528,6 @@ impl Twc {
         let busy = self.m.is_busy(id, "nettool");
         let chips = ui::row().gap_1().children(TOOLS.map(|name| {
             ui::button(SharedString::from(format!("tool-{id}-{name}")))
-                .xsmall()
                 .label(self.tr(&format!("tool_{name}")))
                 .when(tool == name, |b| b.primary())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -5558,14 +5538,18 @@ impl Twc {
         let needs_port = matches!(tool, "port" | "tls" | "iperf3");
         let mut inputs = ui::row()
             .items_end()
-            .child(div().flex_1().min_w(px(220.)).child(Input::new(&target)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(220.))
+                    .child(Input::new(&target).small()),
+            )
             .when(needs_port, |r| {
-                r.child(div().w(px(100.)).child(Input::new(&port)))
+                r.child(div().w(px(100.)).child(Input::new(&port).small()))
             });
         if tool == "dig" {
             inputs = inputs.children(RECORDS.map(|rec| {
                 ui::button(SharedString::from(format!("rec-{id}-{rec}")))
-                    .xsmall()
                     .label(rec)
                     .when(record == rec, |b| b.primary())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -6059,7 +6043,6 @@ impl Twc {
                     .map(|(a, b)| (a.to_owned(), b.to_owned()))
                     .unwrap_or_default();
                 ui::button(SharedString::from(format!("fw-del-{id}-{n}")))
-                    .xsmall()
                     .ghost()
                     .danger()
                     .label(self.tr("fwRuleDel"))
@@ -6101,10 +6084,9 @@ impl Twc {
             body.push(
                 ui::row()
                     .items_center()
-                    .child(div().w(px(110.)).child(Input::new(&port)))
+                    .child(div().w(px(110.)).child(Input::new(&port).small()))
                     .children(["tcp", "udp"].map(|p| {
                         ui::button(SharedString::from(format!("fw-proto-{id}-{p}")))
-                            .xsmall()
                             .label(p)
                             .when(proto == p, |b| b.primary())
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -6306,7 +6288,6 @@ impl Twc {
                             .items_center()
                             .children((!items.is_empty()).then(|| {
                                 ui::button(SharedString::from(format!("clean-show-{id}-{what}")))
-                                    .xsmall()
                                     .ghost()
                                     .label(if open {
                                         self.tr("dkHide")
@@ -6543,7 +6524,6 @@ impl Twc {
                 ))
                 .child(
                     ui::button(SharedString::from(format!("sched-toggle-{id}")))
-                        .xsmall()
                         .ghost()
                         .label(self.tr(if open { "collapse" } else { "whatChanges" }))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -6610,7 +6590,6 @@ impl Twc {
             .gap_1()
             .children(tw_client::actions::PROFILES.map(|p| {
                 ui::button(SharedString::from(format!("kr-prof-{id}-{p}")))
-                    .xsmall()
                     .label(self.tr(&format!("p_{p}")))
                     .when(profile == p, |b| b.primary())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -6656,7 +6635,6 @@ impl Twc {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         ui::button(SharedString::from(key))
-            .xsmall()
             .label(label)
             .disabled(self.m.is_busy(id, action))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -6792,12 +6770,9 @@ impl Twc {
 
     fn tree_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
         let go = |key: String, label: String, path: String, cx: &mut Context<Self>| {
-            ui::button(SharedString::from(key))
-                .xsmall()
-                .label(label)
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.open_folder(id, &path, window, cx)),
-                )
+            ui::button(SharedString::from(key)).label(label).on_click(
+                cx.listener(move |this, _, window, cx| this.open_folder(id, &path, window, cx)),
+            )
         };
         let mut roots = ui::row().gap_1();
         for root in ["/var", "/home", "/opt", "/srv", "/root", "/tmp"] {
@@ -6849,7 +6824,6 @@ impl Twc {
                 let delete = removable.then(|| {
                     let params = json!({"path": path});
                     ui::button(SharedString::from(format!("del-{id}-{path}")))
-                        .xsmall()
                         .ghost()
                         .danger()
                         .label(label)
@@ -7186,7 +7160,6 @@ impl Twc {
         ] {
             let (all, failed) = (all.clone(), failed.clone());
             let mut button = ui::button(SharedString::from(format!("sv-{wanted}-{id}")))
-                .xsmall()
                 .label(self.tr(label))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.open.remove(&all);
@@ -7271,7 +7244,6 @@ impl Twc {
             }
             let target = name.clone();
             let log_button = ui::button(SharedString::from(format!("sv-log-{id}-{name}")))
-                .xsmall()
                 .ghost()
                 .label(self.tr(if log_of == name { "dkHide" } else { "svLog" }))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -7411,7 +7383,6 @@ impl Twc {
                         );
                         let mut button =
                             ui::button(SharedString::from(format!("pp-g-{id}-{name}-{group}")))
-                                .xsmall()
                                 .label(group.clone());
                         button = if member {
                             button.primary()
@@ -7528,10 +7499,10 @@ impl Twc {
         let add_key = send(self, "account-key", "ppAddKey", cx);
         let body = vec![
             ui::muted(cx, self.tr("ppNewNote")).into_any_element(),
-            Input::new(&name_box).into_any_element(),
-            Input::new(&key_box).into_any_element(),
+            Input::new(&name_box).small().into_any_element(),
+            Input::new(&key_box).small().into_any_element(),
             ui::row()
-                .child(div().w(px(260.)).child(Input::new(&phrase_box)))
+                .child(div().w(px(260.)).child(Input::new(&phrase_box).small()))
                 .child(generate)
                 .into_any_element(),
             ui::row()
@@ -7593,10 +7564,10 @@ impl Twc {
         }
         let mut body = vec![
             ui::muted(cx, self.tr("ppPermsNote")).into_any_element(),
-            Input::new(&folder_box).into_any_element(),
+            Input::new(&folder_box).small().into_any_element(),
             ui::row()
-                .child(div().w(px(200.)).child(Input::new(&owner_box)))
-                .child(div().w(px(200.)).child(Input::new(&group_box)))
+                .child(div().w(px(200.)).child(Input::new(&owner_box).small()))
+                .child(div().w(px(200.)).child(Input::new(&group_box).small()))
                 .into_any_element(),
             buttons.into_any_element(),
         ];

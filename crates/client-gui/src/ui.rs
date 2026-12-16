@@ -5,7 +5,8 @@ use gpui::{
     Stateful, Styled, div, px, relative,
 };
 use gpui_component::{
-    ActiveTheme, StyledExt, button::Button, h_flex, scroll::ScrollableElement, tag::Tag, v_flex,
+    ActiveTheme, Sizable as _, StyledExt, button::Button, h_flex, scroll::ScrollableElement,
+    tag::Tag, v_flex,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use tw_client::digest::{Kind, classify};
@@ -14,7 +15,7 @@ use tw_client::loglevel::Level;
 /// A button that is as wide as its label, wherever it stands. In a column a plain button
 /// would stretch across the whole window.
 pub fn button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).self_start()
+    Button::new(id).small().self_start()
 }
 
 pub fn text(cx: &App, value: impl Into<SharedString>) -> Div {

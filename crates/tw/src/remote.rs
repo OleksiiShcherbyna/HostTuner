@@ -333,6 +333,53 @@ pub enum BackupAction {
 }
 
 #[derive(clap::Subcommand)]
+pub enum SystemAction {
+    /// The busiest processes and the listening ports.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask a process to end, after the word STOP. The name must match the number.
+    Stop { pid: u32, name: String },
+}
+
+pub fn system_command(action: SystemAction) -> Result<()> {
+    use tw_engine::procs;
+    crate::require_root()?;
+    match action {
+        SystemAction::List { json } => {
+            let report = procs::report()?;
+            if json {
+                print_json(&json!(report));
+            } else {
+                for p in &report.ports {
+                    let reach = if p.open { "open" } else { "local" };
+                    println!(
+                        "{:>5} {:4} {reach:5} {} {}",
+                        p.port, p.protocol, p.address, p.process
+                    );
+                }
+                for p in &report.processes {
+                    println!(
+                        "{:>7} {:>5.1}% {:>6} MB {}",
+                        p.pid,
+                        p.cpu,
+                        p.memory >> 20,
+                        p.name
+                    );
+                }
+            }
+            Ok(())
+        }
+        SystemAction::Stop { pid, name } => {
+            confirmed("STOP", &format!("Stop {name} ({pid})?"), || {
+                procs::stop(pid, &name)
+            })
+        }
+    }
+}
+
+#[derive(clap::Subcommand)]
 pub enum AlertsAction {
     /// What is watched and where messages go. The token is never shown.
     Status {

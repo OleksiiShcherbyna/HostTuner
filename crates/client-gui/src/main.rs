@@ -8,6 +8,7 @@ mod files_tab;
 mod menus;
 mod monitor;
 mod notify;
+mod procs_tab;
 mod settings_window;
 mod tabs;
 mod terminal_tab;
@@ -74,6 +75,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
             "disk",
             "backup",
             "services",
+            "processes",
             "containers",
             "programs",
         ],
@@ -104,7 +106,7 @@ const PRELOAD: [(&str, &str); 15] = [
 /// Read in the background without holding the bar: these can take half a minute.
 const PRELOAD_LATER: [&str; 2] = ["disk", "docker-usage"];
 
-pub const TABS: [&str; 19] = [
+pub const TABS: [&str; 20] = [
     "overview",
     "diagnose",
     "updates",
@@ -124,6 +126,7 @@ pub const TABS: [&str; 19] = [
     "files",
     "terminal",
     "alerts",
+    "processes",
 ];
 
 /// A watched site that turned for the worse: what, which address, and a number (days left).
@@ -515,7 +518,8 @@ impl Twc {
             self.site_seen = rev;
             cx.notify();
         }
-        let before = self.m.data.clone();
+        // Taken, not copied: polling replaces it anyway.
+        let before = std::mem::take(&mut self.m.data);
         let finished = self.m.poll();
         changed |= !finished.is_empty() || self.m.data != before;
         for job in &finished {
@@ -1938,6 +1942,7 @@ impl Twc {
             "files" => Some("files"),
             "kernel" => Some("kernel-check"),
             "alerts" => Some("alerts"),
+            "processes" => Some("system"),
             _ => None,
         };
         if let Some(action) = auto

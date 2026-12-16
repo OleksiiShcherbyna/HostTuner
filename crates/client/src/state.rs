@@ -283,6 +283,8 @@ pub struct App {
     config_dir: PathBuf,
     /// From the command line only.
     bin_dir: Option<PathBuf>,
+    /// The last look for the server programs, and when.
+    found: Mutex<Option<(std::time::Instant, Vec<Value>)>>,
 }
 
 struct Failure {
@@ -348,6 +350,7 @@ impl App {
             slots: (Mutex::new(0), Condvar::new()),
             config_dir,
             bin_dir,
+            found: Mutex::new(None),
         }
     }
 
@@ -606,6 +609,26 @@ impl App {
     }
 
     /// The state shown by the page. Job results are fetched one at a time.
+    /// Where the server programs are. Looked up on disk at most every few seconds: the window
+    /// asks for a snapshot many times a second.
+    fn binaries(&self) -> Vec<Value> {
+        let mut kept = locked(&self.found);
+        if let Some((at, list)) = kept.as_ref()
+            && at.elapsed() < std::time::Duration::from_secs(5)
+        {
+            return list.clone();
+        }
+        let list: Vec<Value> = ["x86_64", "aarch64"]
+            .iter()
+            .map(|arch| match find_binary(self.bin_dir.as_deref(), arch) {
+                Ok(found) => json!({"arch": arch, "path": found.map(|p| p.display().to_string())}),
+                Err(error) => json!({"arch": arch, "path": null, "error": error}),
+            })
+            .collect();
+        *kept = Some((std::time::Instant::now(), list.clone()));
+        list
+    }
+
     pub fn snapshot(&self) -> Value {
         let mut inner = locked(&self.inner);
         let time = now();
@@ -624,13 +647,7 @@ impl App {
                 })
             })
             .collect();
-        let binaries: Vec<Value> = ["x86_64", "aarch64"]
-            .iter()
-            .map(|arch| match find_binary(self.bin_dir.as_deref(), arch) {
-                Ok(found) => json!({"arch": arch, "path": found.map(|p| p.display().to_string())}),
-                Err(error) => json!({"arch": arch, "path": null, "error": error}),
-            })
-            .collect();
+        let binaries = self.binaries();
         let servers: Vec<Value> = inner
             .servers
             .iter()

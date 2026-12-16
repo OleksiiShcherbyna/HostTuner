@@ -32,6 +32,11 @@ enum Command {
         #[command(subcommand)]
         action: remote::AlertsAction,
     },
+    /// What uses the processor and memory, and what listens on the network (needs sudo).
+    System {
+        #[command(subcommand)]
+        action: remote::SystemAction,
+    },
     /// Read-only advice about running Docker containers.
     Containers {
         #[arg(long)]
@@ -453,6 +458,7 @@ fn main() -> anyhow::Result<()> {
         Command::Logrotate { action } => remote::rotate_command(action)?,
         Command::Backup { action } => remote::backup_command(action)?,
         Command::Alerts { action } => remote::alerts_command(action)?,
+        Command::System { action } => remote::system_command(action)?,
         Command::Tree { path } => remote::tree_command(&path)?,
         Command::Delete { path } => remote::delete_command(&path)?,
         Command::Files { action } => remote::files_command(action)?,

@@ -275,6 +275,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "cis-fix" => vec!["FIX"],
         "backup-setup" | "backup-off" => vec!["BACKUP"],
         "alerts-set" | "alerts-off" => vec!["ALERTS"],
+        "proc-stop" => vec!["STOP"],
         "backup-restore" => vec!["RESTORE"],
         "repo-keys" => vec!["KEY"],
         "file-put" => vec!["UPLOAD"],
@@ -603,6 +604,21 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             list(&["backup", action.trim_start_matches("backup-")])
         }
         "alerts" => list(&["alerts", "status", "--json"]),
+        "system" => list(&["system", "list", "--json"]),
+        "proc-stop" => {
+            output = Output::Text;
+            let pid = params["pid"].as_u64().ok_or("which process")?;
+            let name = text(params, "name");
+            // It goes to the server as one argument; the shell there must not read into it.
+            if name.is_empty()
+                || name.len() > 64
+                || name.starts_with('-')
+                || name.chars().any(char::is_control)
+            {
+                return Err("unexpected process name".into());
+            }
+            list(&["system", "stop", &pid.to_string(), name])
+        }
         "alerts-set" => {
             output = Output::Text;
             // One line on standard input, so that the token is in no list of processes.
@@ -914,7 +930,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
         | "account-group" | "account-lock" | "account-perms" | "repo-keys" | "file-put"
         | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner"
-        | "alerts-set" | "alerts-off" => words,
+        | "alerts-set" | "alerts-off" | "proc-stop" => words,
         _ => Vec::new(),
     };
     Ok(Step {
