@@ -176,7 +176,7 @@ pub fn script(paths: &[String], keep: u32, databases: bool, to: Option<&Destinat
          failed=0\n{dumps}\
          f=\"$d/backup-$(date -u +%Y%m%d-%H%M%S).tar.gz\"\n\
          # 1 means a file changed while it was read: the archive is still whole.\n\
-         tar -czf \"$f.part\" --one-file-system -- {}{extra} || [ $? -eq 1 ]\n\
+         tar -czf \"$f.part\" --one-file-system {}{extra} || [ $? -eq 1 ]\n\
          mv \"$f.part\" \"$f\"\nrm -rf \"$d/dumps\"\n\
          (cd \"$d\" && sha256sum \"$(basename \"$f\")\" > \"$(basename \"$f\").sha256\")\n\
          ls -1 \"$d\"/backup-*.tar.gz | sort -r | tail -n +{} | while read -r old; do \
@@ -462,7 +462,7 @@ mod tests {
         assert!(valid_path("/etc") && valid_path("/srv/my site"));
         let paths = ["/etc".into(), "/srv/my site".into()];
         let text = script(&paths, 7, false, None);
-        assert!(text.contains("-- '/etc' '/srv/my site'") && text.contains("tail -n +8"));
+        assert!(text.contains("system '/etc' '/srv/my site' ||") && text.contains("tail -n +8"));
         assert!(!text.contains("pg_dumpall") && !text.contains("scp"));
     }
 
