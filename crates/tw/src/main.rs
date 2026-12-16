@@ -129,6 +129,11 @@ enum Command {
     Delete {
         path: String,
     },
+    /// Browse and change files: list, view, get, put, mkdir, move, copy, delete, mode, owner.
+    Files {
+        #[command(subcommand)]
+        action: remote::FilesAction,
+    },
     /// Failed services and containers that are not well, with their last lines.
     Health {
         #[arg(long)]
@@ -444,6 +449,7 @@ fn main() -> anyhow::Result<()> {
         Command::Backup { action } => remote::backup_command(action)?,
         Command::Tree { path } => remote::tree_command(&path)?,
         Command::Delete { path } => remote::delete_command(&path)?,
+        Command::Files { action } => remote::files_command(action)?,
         Command::Health { json } => remote::health_command(json),
         Command::Service { action } => remote::service_command(action)?,
         Command::Account { action } => remote::account_command(action)?,

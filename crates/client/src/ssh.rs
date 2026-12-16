@@ -331,7 +331,8 @@ pub struct Outcome {
     pub stderr: String,
 }
 
-const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
+// Room for a downloaded file of 20 MB as base64.
+const OUTPUT_LIMIT: usize = 32 * 1024 * 1024;
 
 /// Runs `remote` on the target, feeding it `input`. `progress` sees output as it arrives;
 /// its first argument is true for the error stream.

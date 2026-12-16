@@ -6416,6 +6416,7 @@ dependencies = [
 name = "twc-gui"
 version = "0.2.6"
 dependencies = [
+ "base64 0.22.1",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",

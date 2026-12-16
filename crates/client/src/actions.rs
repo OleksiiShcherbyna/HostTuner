@@ -255,6 +255,12 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "backup-setup" | "backup-off" => vec!["BACKUP"],
         "backup-restore" => vec!["RESTORE"],
         "repo-keys" => vec!["KEY"],
+        "file-put" => vec!["UPLOAD"],
+        "file-mkdir" => vec!["CREATE"],
+        "file-move" => vec!["MOVE"],
+        "file-copy" => vec!["COPY"],
+        "file-delete" => vec!["DELETE"],
+        "file-mode" | "file-owner" => vec!["CHANGE"],
         "svc-start" => vec!["START"],
         "svc-stop" => vec!["STOP"],
         "svc-restart" => vec!["RESTART"],
@@ -387,6 +393,71 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             list(&["tree", folder_path(params)?])
         }
         "delete" => vec!["delete".into(), folder_path(params)?.into()],
+        "files" => {
+            let path = if text(params, "path").is_empty() {
+                "/"
+            } else {
+                folder_path(params)?
+            };
+            list(&["files", "list", "--json", "--", path])
+        }
+        "file-view" => list(&["files", "view", "--json", "--", folder_path(params)?]),
+        "file-get" => {
+            minutes = 15;
+            list(&["files", "get", "--", folder_path(params)?])
+        }
+        "file-put" => {
+            output = Output::Text;
+            minutes = 15;
+            let data = text(params, "data");
+            if !data
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+            {
+                return Err("Unexpected file contents".into());
+            }
+            expect = Some(data.to_owned());
+            list(&["files", "put", "--", folder_path(params)?])
+        }
+        "file-mkdir" | "file-delete" => {
+            output = Output::Text;
+            let verb = action.trim_start_matches("file-");
+            list(&["files", verb, "--", folder_path(params)?])
+        }
+        "file-move" | "file-copy" => {
+            output = Output::Text;
+            minutes = 30;
+            let verb = action.trim_start_matches("file-");
+            let to = folder_path(&serde_json::json!({ "path": text(params, "to") }))?.to_owned();
+            vec![
+                "files".into(),
+                verb.into(),
+                "--".into(),
+                folder_path(params)?.into(),
+                to,
+            ]
+        }
+        "file-mode" => {
+            output = Output::Text;
+            let mode = text(params, "mode");
+            if mode.len() != 3 || !mode.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+                return Err("Permissions are three digits, such as 644 or 755".into());
+            }
+            list(&["files", "mode", "--", folder_path(params)?, mode])
+        }
+        "file-owner" => {
+            output = Output::Text;
+            let owner = text(params, "owner");
+            if owner.is_empty()
+                || owner.starts_with('-')
+                || !owner
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-.:".contains(&b))
+            {
+                return Err("A user, or user:group".into());
+            }
+            list(&["files", "owner", "--", folder_path(params)?, owner])
+        }
         "rotate-list" => list(&["logrotate", "list", "--json"]),
         "rotate-add" | "rotate-remove" => {
             output = Output::Text;
@@ -794,7 +865,10 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "firewall" | "delete" | "rotate-add" | "rotate-remove" | "cis-fix" | "cis-undo"
         | "backup-setup" | "backup-off" | "backup-restore" | "svc-start" | "svc-stop"
         | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
-        | "account-group" | "account-lock" | "account-perms" | "repo-keys" => words,
+        | "account-group" | "account-lock" | "account-perms" | "repo-keys" | "file-put"
+        | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner" => {
+            words
+        }
         _ => Vec::new(),
     };
     Ok(Step {

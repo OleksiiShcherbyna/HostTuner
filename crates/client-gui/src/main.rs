@@ -1,6 +1,7 @@
 //! `twc`: the Tunewright client as a window of its own (GPUI, the toolkit of the Zed editor).
 //! It drives Tunewright on servers over the system `ssh`; the part that does this is `tw-client`.
 mod dialogs;
+mod files_tab;
 mod monitor;
 mod notify;
 mod tabs;
@@ -60,14 +61,22 @@ const GROUPS: [(&str, &[&str]); 4] = [
     ("g_security", &["security", "access", "updates"]),
     (
         "g_care",
-        &["disk", "backup", "services", "containers", "programs"],
+        &[
+            "files",
+            "disk",
+            "backup",
+            "services",
+            "containers",
+            "programs",
+        ],
     ),
     ("g_tune", &["tune", "kernel"]),
 ];
 
 /// The tabs of one server, in order.
 /// What is read ahead for a server, with the name to show while it is read.
-const PRELOAD: [(&str, &str); 14] = [
+const PRELOAD: [(&str, &str); 15] = [
+    ("files", "t_files"),
     ("fixes", "t_security"),
     ("access", "t_access"),
     ("accounts", "ppTitle"),
@@ -87,7 +96,7 @@ const PRELOAD: [(&str, &str); 14] = [
 /// Read in the background without holding the bar: these can take half a minute.
 const PRELOAD_LATER: [&str; 2] = ["disk", "docker-usage"];
 
-pub const TABS: [&str; 16] = [
+pub const TABS: [&str; 17] = [
     "overview",
     "diagnose",
     "updates",
@@ -104,6 +113,7 @@ pub const TABS: [&str; 16] = [
     "kernel",
     "history",
     "report",
+    "files",
 ];
 
 /// A watched site that turned for the worse: what, which address, and a number (days left).
@@ -151,6 +161,8 @@ pub struct Twc {
     pub log_inputs: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
     /// The boxes of the people card, and the service whose log is open.
     pub people_inputs: HashMap<u64, Vec<Entity<InputState>>>,
+    /// Where the file browser of each server is.
+    pub file_views: HashMap<u64, files_tab::Browser>,
     pub shown_log: HashMap<u64, String>,
     /// The summary of all servers is shown while this server is the selected one.
     pub fleet: Option<Option<u64>>,
@@ -401,6 +413,7 @@ impl Twc {
             logs_for: HashMap::new(),
             log_inputs: HashMap::new(),
             people_inputs: HashMap::new(),
+            file_views: HashMap::new(),
             shown_log: HashMap::new(),
             fleet: None,
             prefs: tw_client::watch::Prefs::load(&state::config_dir()),
@@ -1700,6 +1713,7 @@ impl Twc {
             "access" => Some("access"),
             "disk" => Some("disk"),
             "backup" => Some("backup"),
+            "files" => Some("files"),
             "kernel" => Some("kernel-check"),
             _ => None,
         };

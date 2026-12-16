@@ -392,6 +392,121 @@ pub fn delete_command(path: &str) -> Result<()> {
 }
 
 #[derive(clap::Subcommand)]
+pub enum FilesAction {
+    /// What a folder holds.
+    List {
+        #[arg(default_value = "/")]
+        path: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The beginning of a text file.
+    View {
+        path: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The whole file as base64, for the window to save.
+    Get { path: String },
+    /// Creates a file from a base64 line on the input (word UPLOAD).
+    Put { path: String },
+    /// A new folder (word CREATE).
+    Mkdir { path: String },
+    /// Move or rename (word MOVE).
+    Move { from: String, to: String },
+    /// A copy (word COPY).
+    Copy { from: String, to: String },
+    /// Delete for good (word DELETE).
+    Delete { path: String },
+    /// Permissions as three digits (word CHANGE).
+    Mode { path: String, mode: String },
+    /// Owner as `user` or `user:group` (word CHANGE).
+    Owner { path: String, owner: String },
+}
+
+pub fn files_command(action: FilesAction) -> Result<()> {
+    use tw_engine::files;
+    match action {
+        FilesAction::List { path, json } => {
+            crate::require_root()?;
+            let found = files::list(&path)?;
+            if json {
+                print_json(&json!(found));
+            } else {
+                for e in found.entries {
+                    println!(
+                        "{} {:>12} {}:{} {}{}",
+                        e.mode,
+                        e.size,
+                        e.owner,
+                        e.group,
+                        e.name,
+                        if e.folder { "/" } else { "" }
+                    );
+                }
+            }
+        }
+        FilesAction::View { path, json } => {
+            crate::require_root()?;
+            let found = files::view(&path)?;
+            if json {
+                print_json(&json!(found));
+            } else if found.binary {
+                println!("Not a text file, {} bytes.", found.size);
+            } else {
+                print!("{}", found.text);
+            }
+        }
+        FilesAction::Get { path } => {
+            crate::require_root()?;
+            let data = files::encode(&files::read(&path)?);
+            let name = path.rsplit('/').next().unwrap_or_default();
+            print_json(&json!({ "name": name, "data": data }));
+        }
+        FilesAction::Put { path } => {
+            crate::require_root()?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            let content = files::decode(&line)?;
+            confirmed("UPLOAD", &format!("Create {path}?"), || {
+                files::put(&path, &content)
+            })?;
+        }
+        FilesAction::Mkdir { path } => {
+            confirmed("CREATE", &format!("Create the folder {path}?"), || {
+                files::make_folder(&path)
+            })?;
+        }
+        FilesAction::Move { from, to } => {
+            confirmed("MOVE", &format!("Move {from} to {to}?"), || {
+                files::transfer(&from, &to, false)
+            })?;
+        }
+        FilesAction::Copy { from, to } => {
+            confirmed("COPY", &format!("Copy {from} to {to}?"), || {
+                files::transfer(&from, &to, true)
+            })?;
+        }
+        FilesAction::Delete { path } => {
+            confirmed("DELETE", &format!("Delete {path} for good?"), || {
+                files::delete(&path)
+            })?;
+        }
+        FilesAction::Mode { path, mode } => {
+            confirmed("CHANGE", &format!("Set {path} to {mode}?"), || {
+                files::set_mode(&path, &mode)
+            })?;
+        }
+        FilesAction::Owner { path, owner } => {
+            confirmed("CHANGE", &format!("Give {path} to {owner}?"), || {
+                files::set_owner(&path, &owner)
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(clap::Subcommand)]
 pub enum ServiceAction {
     /// Every service, the failed and running first.
     List {

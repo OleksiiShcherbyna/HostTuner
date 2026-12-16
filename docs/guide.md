@@ -40,6 +40,20 @@ telegram_chat = "123456789"
 # email = "admin@example.org"   # needs a working sendmail
 ```
 
+## Files
+
+The **Files** tab of the window browses the server like a file manager: double-click opens a
+folder or a file, a file can be dragged in from the desktop to upload it. Anything can be looked
+at; changes are limited to places that hold data (`/home`, `/var/www`, `/srv`, `/opt`, `/tmp`,
+`/var/log`, `/var/backups`), nothing is overwritten, and each change asks for its typed word.
+Up to 20 MB moves through the window; use `scp` for more. In a terminal:
+
+```sh
+sudo tw files list /var/www
+sudo tw files view /var/www/site/index.html
+sudo tw files mode /var/www/site/index.html 644
+```
+
 ## Security audit and fixes
 
 `tw audit` is read-only. It checks SSH settings, the firewall, automatic updates, pending security updates, file permissions, open ports and risky services. Where an automatic fix exists it prints the command.

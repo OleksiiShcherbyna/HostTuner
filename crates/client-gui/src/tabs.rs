@@ -142,6 +142,7 @@ pub fn tab_look(tab: &str) -> (&'static str, u32) {
         "access" => ("key-round", 0xfb7185),
         "disk" => ("hard-drive", 0x2dd4bf),
         "backup" => ("archive", 0xfdba74),
+        "files" => ("folder-open", 0xfcd34d),
         "kernel" => ("cpu", 0xa3e635),
         "history" => ("clock", 0x94a3b8),
         _ => ("file-text", 0xc4b5fd),
@@ -178,6 +179,7 @@ impl Twc {
             "access" => self.access_tab(id, window, cx),
             "disk" => self.disk_tab(id, cx),
             "backup" => self.backup_tab(id, cx),
+            "files" => self.files_tab(id, window, cx),
             "kernel" => self.kernel_tab(id, cx),
             "tune" => self.tune_tab(id, cx),
             "services" => self.services_tab(id, cx),
@@ -401,7 +403,12 @@ impl Twc {
         Some(ui::card(cx, None, vec![col.into_any_element()]).into_any_element())
     }
 
-    fn status_for(&self, cx: &mut Context<Self>, id: u64, actions: &[&str]) -> Vec<AnyElement> {
+    pub(crate) fn status_for(
+        &self,
+        cx: &mut Context<Self>,
+        id: u64,
+        actions: &[&str],
+    ) -> Vec<AnyElement> {
         let mut out = Vec::new();
         for a in actions {
             out.extend(self.failure(cx, id, a));

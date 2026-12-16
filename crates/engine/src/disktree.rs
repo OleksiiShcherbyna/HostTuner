@@ -53,7 +53,7 @@ pub fn allowed(path: &str) -> bool {
         // Not the home itself, and not the hidden settings at its top.
         ["home", _, first, ..] => !first.starts_with('.') || *first == ".cache" || p.len() > 3,
         ["root", first, ..] => !first.starts_with('.') || *first == ".cache" || p.len() > 2,
-        ["srv" | "opt" | "tmp", _, ..] => true,
+        ["srv" | "opt" | "tmp", _, ..] | ["var", "www", _, ..] => true,
         _ => false,
     }
 }

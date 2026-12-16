@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- New Files tab in the window and `tw files`: browse folders, view, upload, download, move, copy, delete, permissions and owner. System files are shown only; every change asks for its typed word.
 - Opening a server reads all its tabs at once behind one progress bar.
 - Faster tasks: what is sent to the server is compressed, and `tw` is sent once per version, not before every task (a root-only copy stays in `/var/lib/tunewright/bin`).
 - Checks that waited for each other now run side by side: removal preview, disk analysis, containers, access.

@@ -32,6 +32,7 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 | | |
 |---|---|
 | **Check** | diagnostics of CPU, memory, disk and network · live graphs · the system journal · failed services and containers · a report in HTML or PDF |
+| **Files** | a file browser for the server: folders, viewing, upload, download, move, copy, delete, permissions and owner; system files are shown only |
 | **Secure** | audit with one-at-a-time fixes and automatic undo · a selection of CIS recommendations · security updates sorted by CVE, attacked ones first · SSH keys, firewall, login attempts |
 | **Maintain** | package updates · install and remove programs · disk cleanup and "what ate the disk" · log rotation · nightly backups · services · containers grouped by application |
 | **People** | users and groups · new users with an SSH key · switching an account off · folder permissions |
