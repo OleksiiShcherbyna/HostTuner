@@ -176,6 +176,12 @@ Tunewright tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there 
 - Updates, services, history, the daily check, cleanup, log rotation, CIS fixes, backups and deleting have unit tests only. Try them in a VM first.
 - Not covered yet: other bootloaders than GRUB and non-Debian-family systems.
 
+## Support the project
+
+Tunewright is free and open source. If it saves you time, you can
+[support its development on Patreon](https://patreon.com/Tunewright): it pays for new
+features, testing on real servers and fixes.
+
 ## License
 
 [MIT](LICENSE). Found a problem or have an idea? [Open an issue](https://github.com/OleksiiShcherbyna/tunewright/issues).
