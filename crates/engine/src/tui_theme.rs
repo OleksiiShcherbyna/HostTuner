@@ -537,7 +537,7 @@ fn highlight_line(line: &str) -> Line<'static> {
         return Line::from(Span::styled(line.to_owned(), Style::default().fg(DIM)));
     }
     // A line of a log starts with its time.
-    let logged = trimmed.starts_with(|c: char| c.is_ascii_digit())
+    let logged = !trimmed.contains(" │ ") && trimmed.starts_with(|c: char| c.is_ascii_digit())
         || [
             "Jan ", "Feb ", "Mar ", "Apr ", "May ", "Jun ", "Jul ", "Aug ", "Sep ", "Oct ", "Nov ",
             "Dec ",

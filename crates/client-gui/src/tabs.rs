@@ -203,7 +203,10 @@ impl Twc {
             .pb_1()
             .child(ui::icon_tile(icon, gpui::rgb(color).into(), 40.))
             .child(
+                // Takes what is left of the width and no more: long lines wrap.
                 v_flex()
+                    .flex_1()
+                    .min_w_0()
                     .child(
                         div()
                             .text_size(px(20.))
@@ -4792,7 +4795,7 @@ impl Twc {
                                 (None, Some(job)) => {
                                     ui::banner(cx, s(job, "error"), true).into_any_element()
                                 }
-                                _ => ui::muted(cx, self.tr("loading")).into_any_element(),
+                                _ => ui::muted(cx, self.tr("fmReading")).into_any_element(),
                             };
                             let (r1, r2) = (name.clone(), name.clone());
                             d.child(

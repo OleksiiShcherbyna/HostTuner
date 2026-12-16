@@ -15,7 +15,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     notification::NotificationType,
     v_flex,
 };
@@ -47,9 +47,8 @@ pub enum Panel {
 pub struct Browser {
     /// Path, name of something new, destination, permissions, owner, filter, new name.
     inputs: [Entity<InputState>; 7],
-    editor: Entity<TextareaState>,
-    /// The file whose text is in the editor.
-    loaded: Option<String>,
+    /// The open file and its editor: each file gets its own, for its language.
+    editor: Option<(String, Entity<EditorState>)>,
     /// The listing on screen: it stays while the next one is read.
     shown: Value,
     /// Folders already seen: they open at once and are read again behind.
@@ -129,6 +128,38 @@ fn octal(mode: &str) -> String {
         .collect()
 }
 
+/// The grammar for a file, by its name and, for scripts without an ending, its first line.
+fn language(name: &str, content: &str) -> &'static str {
+    let name = name.to_lowercase();
+    let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
+    match ending {
+        "sh" | "bash" | "zsh" | "env" | "bashrc" | "profile" => "bash",
+        "json" => "json",
+        "yml" | "yaml" => "yaml",
+        "toml" | "ini" | "conf" | "cfg" | "cnf" | "service" | "timer" | "socket" | "list" => "toml",
+        "py" => "python",
+        "rs" => "rust",
+        "js" | "mjs" | "cjs" => "javascript",
+        "ts" => "typescript",
+        "tsx" | "jsx" => "tsx",
+        "html" | "htm" | "xml" | "vue" => "html",
+        "css" => "css",
+        "md" => "markdown",
+        "sql" => "sql",
+        "php" => "php",
+        "go" => "go",
+        "c" | "h" => "c",
+        "diff" | "patch" => "diff",
+        _ if name == "makefile" => "make",
+        _ if name.starts_with(".env") => "bash",
+        _ => match content.lines().next() {
+            Some(first) if first.starts_with("#!") && first.contains("python") => "python",
+            Some(first) if first.starts_with("#!") => "bash",
+            _ => "text",
+        },
+    }
+}
+
 fn entry(shown: &Value, name: &str) -> Option<Value> {
     shown["entries"]
         .as_array()?
@@ -185,11 +216,9 @@ impl Twc {
             },
         )
         .detach();
-        let editor = cx.new(|cx| TextareaState::new(window, cx));
         let browser = Browser {
             inputs,
-            editor,
-            loaded: None,
+            editor: None,
             shown: Value::Null,
             cache: HashMap::new(),
             wanted: String::new(),
@@ -439,7 +468,7 @@ impl Twc {
             browser.inputs[at].update(cx, |i, cx| i.set_value(value, window, cx));
         }
         browser.panel = Panel::Edit(name);
-        browser.loaded = None;
+        browser.editor = None;
         if found["folder"] != true {
             self.act(id, "file-view", json!({ "path": path }), window, cx);
         }
@@ -492,18 +521,24 @@ impl Twc {
                 self.file_views.insert(id, browser.clone());
             }
         }
-        // The text of the file being edited goes into the editor once.
+        // The text of the file being looked at goes into an editor once.
         if let Panel::Edit(name) = &browser.panel {
             let path = join(&text(&browser.shown, "path"), name);
-            if browser.loaded.as_deref() != Some(path.as_str())
+            if browser.editor.as_ref().is_none_or(|(of, _)| *of != path)
                 && let Some(view) = self.m.result(id, "file-view")
                 && view["path"] == path.as_str()
+                && view["binary"] != true
             {
                 let content = text(view, "text");
-                browser
-                    .editor
-                    .update(cx, |e, cx| e.set_value(content, window, cx));
-                browser.loaded = Some(path);
+                let language = language(name, &content);
+                let editor = cx.new(|cx| {
+                    EditorState::new(window, cx)
+                        .language(language)
+                        .line_number(true)
+                        .searchable(true)
+                });
+                editor.update(cx, |e, cx| e.set_value(content, window, cx));
+                browser.editor = Some((path, editor));
                 self.file_views.insert(id, browser.clone());
             }
         }
@@ -911,8 +946,13 @@ impl Twc {
                         this.files_download(id, vec![get.clone()], window, cx)
                     })),
             );
-        if editable && browser.loaded.as_deref() == Some(path.as_str()) {
-            let (editor, target) = (browser.editor.clone(), path.clone());
+        let opened = browser
+            .editor
+            .as_ref()
+            .filter(|(of, _)| *of == path)
+            .map(|(_, editor)| editor.clone());
+        if editable && let Some(editor) = opened.clone() {
+            let target = path.clone();
             top = top.child(
                 ui::button(SharedString::from(format!("fm-save-{id}")))
                     .small()
@@ -938,7 +978,7 @@ impl Twc {
         if writable && found["kind"] != "link" {
             let change = |key: &str, label: String| {
                 ui::button(SharedString::from(format!("fm-{key}-{id}")))
-                    .xsmall()
+                    .small()
                     .label(label)
             };
             let (rename_input, mode_input, owner_input) = (
@@ -1024,47 +1064,25 @@ impl Twc {
         }
         if !folder {
             match view {
-                None => body.push(ui::muted(cx, self.tr("fmReading")).into_any_element()),
                 Some(v) if v["binary"] == true => {
                     body.push(ui::muted(cx, self.tr("fmBinary")).into_any_element())
                 }
-                Some(_) if editable => body.push(
-                    Textarea::new(&browser.editor)
-                        .h(px(460.))
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .into_any_element(),
-                ),
-                Some(v) => {
-                    let note = if v["truncated"] == true {
-                        "fmCut"
-                    } else {
-                        "fmReadOnly"
-                    };
-                    body.push(ui::muted(cx, self.tr(note)).into_any_element());
-                    // A very long text is cut to what a window can lay out.
-                    let lines: Vec<String> = text(&v, "text")
-                        .lines()
-                        .take(400)
-                        .map(str::to_owned)
-                        .collect();
-                    body.push(
-                        div()
-                            .w_full()
-                            .p_2()
-                            .rounded_md()
-                            .bg(cx.theme().muted)
-                            .text_xs()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .children(lines.into_iter().map(|l| {
-                                div().min_h(px(16.)).child(if l.is_empty() {
-                                    " ".to_owned()
-                                } else {
-                                    l
-                                })
-                            }))
-                            .into_any_element(),
-                    );
+                Some(v) if opened.is_some() => {
+                    if v["truncated"] == true {
+                        body.push(ui::muted(cx, self.tr("fmCut")).into_any_element());
+                    } else if !editable {
+                        body.push(ui::muted(cx, self.tr("fmReadOnly")).into_any_element());
+                    }
+                    if let Some(editor) = &opened {
+                        body.push(
+                            Editor::new(editor)
+                                .readonly(!editable)
+                                .h(px(460.))
+                                .into_any_element(),
+                        );
+                    }
                 }
+                _ => body.push(ui::muted(cx, self.tr("fmReading")).into_any_element()),
             }
         }
         ui::card(cx, Some(path), body).into_any_element()

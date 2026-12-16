@@ -421,7 +421,13 @@ pub fn contents(path: &str) -> String {
             } else {
                 ""
             };
-            format!("{path}\n\n{}{cut}", text.replace('\t', "    "))
+            let numbered: Vec<String> = text
+                .replace('\t', "    ")
+                .lines()
+                .enumerate()
+                .map(|(at, line)| format!("{:>4} │ {line}", at + 1))
+                .collect();
+            format!("{path}\n\n{}{cut}", numbered.join("\n"))
         }
         Err(e) => format!("{path}\n\n{e:#}"),
     }

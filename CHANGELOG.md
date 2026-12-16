@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- The file editor colours the syntax and numbers the lines; system files open in it too, read-only.
+- Fixed: a long tab description ran past the edge; the Files tab showed a raw key under its name.
 - Logs (journal, services, containers, what has failed) mark errors and attacks red and suspicious lines yellow; the journal counts them and can show only those.
 - Fixed: the client's own check whether sudo needs a password no longer writes "a password is required" into the server's journal when a password is saved.
 - Files tab: download, edit, copy, move and delete buttons on every row; tick several to do them together (a folder or several files download as `.tar.gz`); text files can be edited, the version before is kept in `/var/backups/tunewright/edits`; search in the folder, new file. Folders already seen open at once, and nothing jumps under the pointer.
