@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A Terminal tab: a shell on the server inside the window, with colours, full-screen programs, paste and scrollback.
 - A menu bar (the system one on a Mac) and a Settings window with categories: language, text size, background checks, server programs, about. The chosen language is remembered.
 
 ## 0.2.8

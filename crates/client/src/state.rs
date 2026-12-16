@@ -564,6 +564,17 @@ impl App {
         self.save(&inner.servers)
     }
 
+    /// The `ssh` command that opens a shell on a server, with its login.
+    pub fn shell_command(&self, id: u64) -> Result<std::process::Command, String> {
+        let target = locked(&self.inner)
+            .servers
+            .iter()
+            .find(|s| s.id == id)
+            .ok_or("no such server")?
+            .target()?;
+        ssh::shell(&target)
+    }
+
     pub fn remove_server(&self, id: u64) -> Result<(), String> {
         let mut inner = locked(&self.inner);
         if let Some(gone) = inner

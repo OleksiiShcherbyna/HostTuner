@@ -260,10 +260,15 @@ fn sharing(command: &mut Command, share: bool) {
 }
 
 /// An `ssh` command for one connection, without the remote command.
-fn command(target: &Target, share: bool) -> Result<Command, String> {
+/// An interactive login, for a terminal of the person's own: the remote side gets a terminal.
+pub fn shell(target: &Target) -> Result<Command, String> {
+    command(target, true, true)
+}
+
+fn command(target: &Target, share: bool, terminal: bool) -> Result<Command, String> {
     let resolved = resolve(target)?;
     let mut command = base_command();
-    command.args(["-T", "-C"]);
+    command.args([if terminal { "-tt" } else { "-T" }, "-C"]);
     options(&mut command, &COMMON);
     sharing(&mut command, share);
     options(
@@ -345,7 +350,7 @@ pub fn run(
     share: bool,
     progress: &mut dyn FnMut(bool, &[u8]),
 ) -> Result<Outcome, String> {
-    let mut command = command(target, share)?;
+    let mut command = command(target, share, false)?;
     destination(&mut command, target);
     command.arg(remote);
     let mut child = command

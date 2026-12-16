@@ -9,6 +9,7 @@ mod monitor;
 mod notify;
 mod settings_window;
 mod tabs;
+mod terminal_tab;
 mod ui;
 mod updater;
 mod welcome;
@@ -66,6 +67,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
     (
         "g_care",
         &[
+            "terminal",
             "files",
             "disk",
             "backup",
@@ -100,7 +102,7 @@ const PRELOAD: [(&str, &str); 15] = [
 /// Read in the background without holding the bar: these can take half a minute.
 const PRELOAD_LATER: [&str; 2] = ["disk", "docker-usage"];
 
-pub const TABS: [&str; 17] = [
+pub const TABS: [&str; 18] = [
     "overview",
     "diagnose",
     "updates",
@@ -118,6 +120,7 @@ pub const TABS: [&str; 17] = [
     "history",
     "report",
     "files",
+    "terminal",
 ];
 
 /// A watched site that turned for the worse: what, which address, and a number (days left).
@@ -198,6 +201,9 @@ pub struct Twc {
     pub fleet: Option<Option<u64>>,
     pub prefs: tw_client::watch::Prefs,
     pub settings_window: Option<gpui::AnyWindowHandle>,
+    /// The open shells, by server, and why one could not be opened.
+    terminals: HashMap<u64, terminal_tab::Session>,
+    terminal_errors: HashMap<u64, String>,
     /// The menu inside the window, where the system has no bar for it.
     menu_bar: Option<Entity<gpui_component::menu::AppMenuBar>>,
     /// The edge of the server list is being dragged.
@@ -474,6 +480,8 @@ impl Twc {
             fleet: None,
             prefs: tw_client::watch::Prefs::load(&state::config_dir()),
             settings_window: None,
+            terminals: HashMap::new(),
+            terminal_errors: HashMap::new(),
             menu_bar: None,
             resizing: false,
             auto_tried: HashMap::new(),
@@ -998,6 +1006,7 @@ impl Twc {
             });
             if changed {
                 self.m.forget(old);
+                self.terminals.remove(&old);
             }
         }
         self.m.overview.remove(&id);
@@ -2041,6 +2050,7 @@ impl Twc {
                 tracing_free_log(&e);
             }
             twc.m.forget(id);
+            twc.terminals.remove(&id);
             twc.selected = None;
             twc.checked.remove(&id);
             cx.notify();

@@ -1,5 +1,8 @@
 //! The menu bar: the system one on a Mac, the same inside the window elsewhere.
-use crate::{OpenPalette, Twc};
+use crate::{
+    OpenPalette, Twc,
+    terminal_tab::{TerminalBackTab, TerminalPalette, TerminalTab},
+};
 use gpui::{AnyWindowHandle, App, Entity, KeyBinding, Menu, MenuItem, OsAction};
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use tw_client::i18n::{Lang, t};
@@ -70,7 +73,11 @@ pub fn set(lang: Lang, cx: &mut App) {
 pub fn bind(view: Entity<Twc>, window: AnyWindowHandle, cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-k", OpenPalette, None),
-        KeyBinding::new("ctrl-k", OpenPalette, None),
+        KeyBinding::new("ctrl-k", OpenPalette, Some("!Terminal")),
+        // In the terminal these belong to the server.
+        KeyBinding::new("ctrl-k", TerminalPalette, Some("Terminal")),
+        KeyBinding::new("tab", TerminalTab, Some("Terminal")),
+        KeyBinding::new("shift-tab", TerminalBackTab, Some("Terminal")),
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("cmd-q", Quit, None),

@@ -24,6 +24,7 @@ pub mod report;
 pub mod sites;
 pub mod ssh;
 pub mod state;
+pub mod terminal;
 pub mod update;
 pub mod watch;
 
