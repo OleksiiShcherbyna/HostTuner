@@ -144,6 +144,7 @@ pub fn tab_look(tab: &str) -> (&'static str, u32) {
         "backup" => ("archive", 0xfdba74),
         "files" => ("folder-open", 0xfcd34d),
         "terminal" => ("square-terminal", 0x86efac),
+        "alerts" => ("bell-ring", 0xfca5a5),
         "kernel" => ("cpu", 0xa3e635),
         "history" => ("clock", 0x94a3b8),
         _ => ("file-text", 0xc4b5fd),
@@ -182,6 +183,7 @@ impl Twc {
             "backup" => self.backup_tab(id, cx),
             "files" => self.files_tab(id, window, cx),
             "terminal" => self.terminal_tab(id, window, cx),
+            "alerts" => self.alerts_tab(id, window, cx),
             "kernel" => self.kernel_tab(id, cx),
             "tune" => self.tune_tab(id, cx),
             "services" => self.services_tab(id, cx),
@@ -5839,7 +5841,7 @@ fn human(bytes: u64) -> String {
 impl Twc {
     /// One consent window, then one action with its typed word.
     #[allow(clippy::too_many_arguments)]
-    fn confirmed(
+    pub(crate) fn confirmed(
         &mut self,
         id: u64,
         action: &'static str,
@@ -6639,7 +6641,7 @@ impl Twc {
 impl Twc {
     /// A small button that asks for the word and then does one thing.
     #[allow(clippy::too_many_arguments)]
-    fn ask_button(
+    pub(crate) fn ask_button(
         &self,
         key: String,
         label: String,

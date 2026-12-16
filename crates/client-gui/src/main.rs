@@ -2,6 +2,7 @@
 //! It drives Tunewright on servers over the system `ssh`; the part that does this is `tw-client`.
 // Without this Windows opens a console beside the window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod alerts_tab;
 mod dialogs;
 mod files_tab;
 mod menus;
@@ -61,7 +62,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
     (
         "g_state",
         &[
-            "overview", "diagnose", "monitor", "logs", "history", "report",
+            "overview", "diagnose", "monitor", "alerts", "logs", "history", "report",
         ],
     ),
     ("g_security", &["security", "access", "updates"]),
@@ -103,7 +104,7 @@ const PRELOAD: [(&str, &str); 15] = [
 /// Read in the background without holding the bar: these can take half a minute.
 const PRELOAD_LATER: [&str; 2] = ["disk", "docker-usage"];
 
-pub const TABS: [&str; 18] = [
+pub const TABS: [&str; 19] = [
     "overview",
     "diagnose",
     "updates",
@@ -122,6 +123,7 @@ pub const TABS: [&str; 18] = [
     "report",
     "files",
     "terminal",
+    "alerts",
 ];
 
 /// A watched site that turned for the worse: what, which address, and a number (days left).
@@ -205,8 +207,10 @@ pub struct Twc {
     pub prefs: tw_client::watch::Prefs,
     pub settings_window: Option<gpui::AnyWindowHandle>,
     /// The open shells, by server, and why one could not be opened.
-    terminals: HashMap<u64, terminal_tab::Session>,
+    terminals: HashMap<u64, terminal_tab::Shells>,
+    snippet_input: Option<Entity<InputState>>,
     terminal_errors: HashMap<u64, String>,
+    alert_forms: HashMap<u64, alerts_tab::Form>,
     /// The menu inside the window, where the system has no bar for it.
     menu_bar: Option<Entity<gpui_component::menu::AppMenuBar>>,
     /// The edge of the server list is being dragged.
@@ -397,7 +401,9 @@ impl Twc {
             prefs: tw_client::watch::Prefs::load(&state::config_dir()),
             settings_window: None,
             terminals: HashMap::new(),
+            snippet_input: None,
             terminal_errors: HashMap::new(),
+            alert_forms: HashMap::new(),
             menu_bar: None,
             resizing: false,
             auto_tried: HashMap::new(),
@@ -1925,6 +1931,7 @@ impl Twc {
             "backup" => Some("backup"),
             "files" => Some("files"),
             "kernel" => Some("kernel-check"),
+            "alerts" => Some("alerts"),
             _ => None,
         };
         if let Some(action) = auto
@@ -2015,6 +2022,7 @@ impl Twc {
             }
             twc.m.forget(id);
             twc.terminals.remove(&id);
+            twc.alert_forms.remove(&id);
             twc.selected = None;
             twc.checked.remove(&id);
             cx.notify();

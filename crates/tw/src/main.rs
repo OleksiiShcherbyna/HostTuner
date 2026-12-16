@@ -27,6 +27,11 @@ enum Command {
         #[arg(value_parser = ["on", "off"])]
         state: String,
     },
+    /// Messages to Telegram or e-mail when something goes wrong on this server (needs sudo).
+    Alerts {
+        #[command(subcommand)]
+        action: remote::AlertsAction,
+    },
     /// Read-only advice about running Docker containers.
     Containers {
         #[arg(long)]
@@ -447,6 +452,7 @@ fn main() -> anyhow::Result<()> {
         },
         Command::Logrotate { action } => remote::rotate_command(action)?,
         Command::Backup { action } => remote::backup_command(action)?,
+        Command::Alerts { action } => remote::alerts_command(action)?,
         Command::Tree { path } => remote::tree_command(&path)?,
         Command::Delete { path } => remote::delete_command(&path)?,
         Command::Files { action } => remote::files_command(action)?,

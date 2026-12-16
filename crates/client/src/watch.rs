@@ -169,6 +169,9 @@ pub struct Prefs {
     /// Do not read every tab of a server when it is first opened.
     #[serde(default)]
     pub no_preload: bool,
+    /// Commands kept for the terminal.
+    #[serde(default)]
+    pub snippets: Vec<String>,
 }
 
 pub const CHOICES: [u32; 4] = [0, 15, 60, 360];

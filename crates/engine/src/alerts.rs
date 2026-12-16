@@ -1,0 +1,393 @@
+//! Alerts: a light check every few minutes by a systemd timer, and a message when something new
+//! goes wrong (or comes back to normal). It reads only.
+use crate::monitor::{self, Notify};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const NOTIFY: &str = "/etc/tunewright/notify.toml";
+const RULES: &str = "/etc/tunewright/alerts.toml";
+const STATE: &str = "/var/lib/tunewright/alerts.json";
+const SERVICE: &str = "/etc/systemd/system/tunewright-alerts.service";
+const TIMER: &str = "/etc/systemd/system/tunewright-alerts.timer";
+
+/// What to watch. A zero switches that check off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rules {
+    pub disk_percent: u8,
+    pub memory_percent: u8,
+    pub services: bool,
+    pub certificate_days: u16,
+    pub ssh_logins: bool,
+    pub minutes: u16,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Rules {
+            disk_percent: 90,
+            memory_percent: 95,
+            services: true,
+            certificate_days: 14,
+            ssh_logins: true,
+            minutes: 5,
+        }
+    }
+}
+
+impl Rules {
+    fn check(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.disk_percent <= 100 && self.memory_percent <= 100,
+            "A share is a number from 0 to 100"
+        );
+        anyhow::ensure!(
+            (1..=1440).contains(&self.minutes),
+            "Check every 1 to 1440 minutes"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Status {
+    pub on: bool,
+    pub telegram: bool,
+    pub chat: String,
+    pub email: String,
+    #[serde(flatten)]
+    pub rules: Rules,
+}
+
+fn rules() -> Rules {
+    fs::read_to_string(RULES)
+        .ok()
+        .and_then(|t| toml::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn status() -> Status {
+    let notify = monitor::load_notify().unwrap_or_default();
+    Status {
+        on: Path::new(TIMER).exists(),
+        telegram: !notify.telegram_token.is_empty() && !notify.telegram_chat.is_empty(),
+        chat: notify.telegram_chat,
+        email: notify.email,
+        rules: rules(),
+    }
+}
+
+/// Readable and writable by root only, from the first byte.
+fn write_secret(path: &str, text: &str) -> Result<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let path = Path::new(path);
+    fs::create_dir_all(path.parent().context("no folder")?)?;
+    let next = path.with_extension("new");
+    let _ = fs::remove_file(&next);
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&next)?
+        .write_all(text.as_bytes())?;
+    fs::rename(&next, path)?;
+    Ok(())
+}
+
+fn systemctl(args: &[&str]) -> Result<()> {
+    let status = Command::new("systemctl").args(args).status()?;
+    anyhow::ensure!(status.success(), "systemctl {} failed", args.join(" "));
+    Ok(())
+}
+
+fn units(binary: &str, minutes: u16) -> (String, String) {
+    (
+        format!(
+            "[Unit]\nDescription=Tunewright alerts (read-only check)\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart={binary} alerts watch\nNice=10\n"
+        ),
+        format!(
+            "[Unit]\nDescription=Tunewright alerts every {minutes} minutes\n\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec={minutes}min\n\n[Install]\nWantedBy=timers.target\n"
+        ),
+    )
+}
+
+/// Saves where to write and what to watch, and starts the timer.
+pub fn set(json: &str) -> Result<String> {
+    let request: serde_json::Value =
+        serde_json::from_str(json).context("unreadable alert settings")?;
+    let text = |key: &str| request[key].as_str().unwrap_or_default().trim().to_owned();
+    let old = monitor::load_notify().unwrap_or_default();
+    let mut notify = Notify {
+        telegram_token: text("telegram_token"),
+        telegram_chat: text("telegram_chat"),
+        email: text("email"),
+    };
+    if notify.telegram_token.is_empty() {
+        notify.telegram_token = old.telegram_token;
+    }
+    anyhow::ensure!(
+        !notify.is_empty(),
+        "Give a Telegram bot token and chat, or an e-mail address"
+    );
+    let file = format!(
+        "telegram_token = {}\ntelegram_chat = {}\nemail = {}\n",
+        toml::Value::from(notify.telegram_token.clone()),
+        toml::Value::from(notify.telegram_chat.clone()),
+        toml::Value::from(notify.email.clone()),
+    );
+    // The same checks as for a file written by hand.
+    Notify::parse(&file)?;
+    let number = |key: &str, usual: u16| {
+        request[key]
+            .as_u64()
+            .or_else(|| request[key].as_str().and_then(|s| s.trim().parse().ok()))
+            .map_or(Ok(usual), u16::try_from)
+    };
+    let default = Rules::default();
+    let rules = Rules {
+        disk_percent: number("disk_percent", default.disk_percent.into())?.try_into()?,
+        memory_percent: number("memory_percent", default.memory_percent.into())?.try_into()?,
+        services: request["services"].as_bool().unwrap_or(true),
+        certificate_days: number("certificate_days", default.certificate_days)?,
+        ssh_logins: request["ssh_logins"].as_bool().unwrap_or(true),
+        minutes: number("minutes", default.minutes)?,
+    };
+    rules.check()?;
+    let binary = std::env::current_exe()?;
+    // The window runs a copy of its own; the timer needs one that stays.
+    let installed = Path::new("/usr/local/bin/tw");
+    if binary != installed {
+        let next = installed.with_extension("new");
+        let _ = fs::remove_file(&next);
+        fs::copy(&binary, &next)?;
+        fs::rename(&next, installed)?;
+    }
+    monitor::only_root_can_change(installed)?;
+    write_secret(NOTIFY, &file)?;
+    write_secret(RULES, &toml::to_string(&rules)?)?;
+    let (service, timer) = units("/usr/local/bin/tw", rules.minutes);
+    fs::write(SERVICE, service)?;
+    fs::write(TIMER, timer)?;
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "tunewright-alerts.timer"])?;
+    systemctl(&["restart", "tunewright-alerts.timer"])?;
+    Ok(format!(
+        "Alerts are on: the server is checked every {} minutes.",
+        rules.minutes
+    ))
+}
+
+pub fn off() -> Result<String> {
+    if !Path::new(TIMER).exists() {
+        return Ok("Alerts were already off.".into());
+    }
+    systemctl(&["disable", "--now", "tunewright-alerts.timer"])?;
+    fs::remove_file(SERVICE)?;
+    fs::remove_file(TIMER)?;
+    systemctl(&["daemon-reload"])?;
+    Ok("Alerts are off. The address and the token are kept.".into())
+}
+
+fn host() -> String {
+    fs::read_to_string("/etc/hostname")
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+pub fn test() -> Result<String> {
+    let to = monitor::load_notify()?;
+    let sent = monitor::send(&to, &format!("Tunewright: a test message from {}", host()))?;
+    Ok(format!("Sent by {}.", sent.join(" and ")))
+}
+
+/// Mount points at or over the limit, from `df -P`.
+fn full_disks(df: &str, limit: u8) -> Vec<(String, u8)> {
+    df.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let used: u8 = fields.get(4)?.trim_end_matches('%').parse().ok()?;
+            let mount = fields.get(5..)?.join(" ");
+            (limit > 0 && used >= limit && !mount.is_empty()).then_some((mount, used))
+        })
+        .collect()
+}
+
+fn memory_share(meminfo: &str) -> Option<u8> {
+    let value = |name: &str| -> Option<u64> {
+        meminfo
+            .lines()
+            .find(|l| l.starts_with(name))?
+            .split_whitespace()
+            .nth(1)?
+            .parse()
+            .ok()
+    };
+    let (total, free) = (value("MemTotal:")?, value("MemAvailable:")?);
+    u8::try_from((total.checked_sub(free)? * 100).checked_div(total)?).ok()
+}
+
+fn output(program: &str, args: &[&str]) -> String {
+    Command::new(program)
+        .args(args)
+        .env("LC_ALL", "C")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// What is wrong now: a key that stays the same while it lasts, and what to say.
+fn troubles(rules: &Rules) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let df = output(
+        "df",
+        &[
+            "-P", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs", "-x", "overlay",
+        ],
+    );
+    for (mount, used) in full_disks(&df, rules.disk_percent) {
+        found.insert(
+            format!("disk {mount}"),
+            format!("Disk {mount} is {used}% full"),
+        );
+    }
+    let memory = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    if let Some(used) = memory_share(&memory)
+        && rules.memory_percent > 0
+        && used >= rules.memory_percent
+    {
+        found.insert("memory".into(), format!("Memory is {used}% used"));
+    }
+    if rules.services {
+        let failed = output("systemctl", &["--failed", "--plain", "--no-legend"]);
+        for name in failed.lines().filter_map(|l| l.split_whitespace().next()) {
+            found.insert(
+                format!("service {name}"),
+                format!("Service {name} has failed"),
+            );
+        }
+    }
+    if rules.certificate_days > 0 {
+        for cert in crate::certs::scan(Path::new("/")) {
+            if cert.days_left <= i64::from(rules.certificate_days) {
+                found.insert(
+                    format!("certificate {}", cert.name),
+                    format!("Certificate {} ends in {} days", cert.name, cert.days_left),
+                );
+            }
+        }
+    }
+    found
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Seen {
+    active: Vec<String>,
+    since: u64,
+}
+
+/// The lines to send: what is new, then what is over.
+fn news(before: &[String], now: &BTreeMap<String, String>) -> Vec<String> {
+    let new = now
+        .iter()
+        .filter(|(key, _)| !before.contains(key))
+        .map(|(_, text)| format!("PROBLEM: {text}"));
+    let over = before
+        .iter()
+        .filter(|key| !now.contains_key(*key))
+        .map(|key| format!("Back to normal: {key}"));
+    new.chain(over).collect()
+}
+
+/// One round of the timer. What could not be sent is tried again next time.
+pub fn watch() -> Result<String> {
+    let rules = rules();
+    let seen: Seen = fs::read(STATE)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let now = troubles(&rules);
+    let mut lines = news(&seen.active, &now);
+    if rules.ssh_logins && seen.since > 0 {
+        let since = format!("@{}", seen.since);
+        let log = output(
+            "journalctl",
+            &[
+                "-t",
+                "sshd",
+                "-t",
+                "sshd-session",
+                "--since",
+                &since,
+                "-o",
+                "cat",
+                "--no-pager",
+            ],
+        );
+        lines.extend(
+            log.lines()
+                .filter(|l| l.starts_with("Accepted "))
+                .take(10)
+                .map(|l| format!("SSH login: {l}")),
+        );
+    }
+    if !lines.is_empty() {
+        let to = monitor::load_notify()?;
+        monitor::send(
+            &to,
+            &format!("Tunewright, {}\n{}", host(), lines.join("\n")),
+        )?;
+    }
+    let state = Seen {
+        active: now.keys().cloned().collect(),
+        since: time,
+    };
+    write_secret(STATE, &serde_json::to_string(&state)?)?;
+    Ok(if lines.is_empty() {
+        "Nothing new.".into()
+    } else {
+        lines.join("\n")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_news_is_sent() {
+        let now: BTreeMap<String, String> =
+            [("memory".to_owned(), "Memory is 99% used".to_owned())]
+                .into_iter()
+                .collect();
+        assert_eq!(news(&[], &now), ["PROBLEM: Memory is 99% used"]);
+        assert!(news(&["memory".to_owned()], &now).is_empty());
+        assert_eq!(
+            news(&["disk /".to_owned(), "memory".to_owned()], &now),
+            ["Back to normal: disk /"]
+        );
+    }
+
+    #[test]
+    fn disks_and_memory_are_read() {
+        let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
+                  /dev/vda1 100 95 5 95% /\n/dev/vdb 100 10 90 10% /data\n";
+        assert_eq!(full_disks(df, 90), [("/".to_owned(), 95)]);
+        assert!(full_disks(df, 0).is_empty());
+        assert_eq!(
+            memory_share("MemTotal: 1000 kB\nMemFree: 10 kB\nMemAvailable: 250 kB\n"),
+            Some(75)
+        );
+    }
+}

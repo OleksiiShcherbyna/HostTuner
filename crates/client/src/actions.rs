@@ -274,6 +274,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "rotate-remove" | "cis-undo" => vec!["UNDO"],
         "cis-fix" => vec!["FIX"],
         "backup-setup" | "backup-off" => vec!["BACKUP"],
+        "alerts-set" | "alerts-off" => vec!["ALERTS"],
         "backup-restore" => vec!["RESTORE"],
         "repo-keys" => vec!["KEY"],
         "file-put" => vec!["UPLOAD"],
@@ -601,6 +602,17 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             minutes = 120;
             list(&["backup", action.trim_start_matches("backup-")])
         }
+        "alerts" => list(&["alerts", "status", "--json"]),
+        "alerts-set" => {
+            output = Output::Text;
+            // One line on standard input, so that the token is in no list of processes.
+            expect = Some(params.to_string());
+            list(&["alerts", "set"])
+        }
+        "alerts-test" | "alerts-off" => {
+            output = Output::Text;
+            list(&["alerts", action.trim_start_matches("alerts-")])
+        }
         "backup-off" => {
             output = Output::Text;
             list(&["backup", "off"])
@@ -901,9 +913,8 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "backup-setup" | "backup-off" | "backup-restore" | "svc-start" | "svc-stop"
         | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
         | "account-group" | "account-lock" | "account-perms" | "repo-keys" | "file-put"
-        | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner" => {
-            words
-        }
+        | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner"
+        | "alerts-set" | "alerts-off" => words,
         _ => Vec::new(),
     };
     Ok(Step {

@@ -262,7 +262,9 @@ fn sharing(command: &mut Command, share: bool) {
 /// An `ssh` command for one connection, without the remote command.
 /// An interactive login, for a terminal of the person's own: the remote side gets a terminal.
 pub fn shell(target: &Target) -> Result<Command, String> {
-    command(target, true, true)
+    let mut command = command(target, true, true)?;
+    destination(&mut command, target);
+    Ok(command)
 }
 
 fn command(target: &Target, share: bool, terminal: bool) -> Result<Command, String> {
@@ -621,6 +623,21 @@ echo "@step run" >&2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shell_names_the_server_it_goes_to() {
+        let target = Target {
+            host: "web1.example".into(),
+            port: Some(2222),
+            user: "admin".into(),
+            auth: Auth::Agent,
+        };
+        let command = shell(&target).unwrap();
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
+        assert_eq!(args.first().map(AsRef::as_ref), Some("-tt"));
+        let end = ["-l", "admin", "-p", "2222", "--", "web1.example"];
+        assert!(args.ends_with(&end.map(Into::into)), "{args:?}");
+    }
 
     #[test]
     fn hosts_and_users_cannot_become_options_or_shell() {

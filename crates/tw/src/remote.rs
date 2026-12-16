@@ -332,6 +332,55 @@ pub enum BackupAction {
     Off,
 }
 
+#[derive(clap::Subcommand)]
+pub enum AlertsAction {
+    /// What is watched and where messages go. The token is never shown.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read the settings as one line of JSON, then ask for the word ALERTS.
+    Set,
+    /// Send a test message.
+    Test,
+    /// Stop watching, after the word ALERTS.
+    Off,
+    /// One round of checks; this is what the timer runs.
+    Watch,
+}
+
+pub fn alerts_command(action: AlertsAction) -> Result<()> {
+    use tw_engine::alerts;
+    crate::require_root()?;
+    match action {
+        AlertsAction::Status { json } => {
+            let status = alerts::status();
+            if json {
+                print_json(&json!(status));
+            } else {
+                println!("{}", serde_json::to_string_pretty(&status)?);
+            }
+            Ok(())
+        }
+        AlertsAction::Set => {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            confirmed("ALERTS", "Turn alerts on with these settings?", || {
+                alerts::set(&line)
+            })
+        }
+        AlertsAction::Test => {
+            println!("{}", alerts::test()?);
+            Ok(())
+        }
+        AlertsAction::Off => confirmed("ALERTS", "Stop the alerts?", alerts::off),
+        AlertsAction::Watch => {
+            println!("{}", alerts::watch()?);
+            Ok(())
+        }
+    }
+}
+
 pub fn backup_command(action: BackupAction) -> Result<()> {
     use tw_engine::backup;
     match action {

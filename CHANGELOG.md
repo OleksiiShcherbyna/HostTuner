@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Terminal: several tabs, text marked with the mouse and copied, your own commands as buttons, size with ⌘+ and ⌘−. Fixed: it showed the usage of `ssh` instead of connecting.
+- Alerts: an Alerts tab and `tw alerts`: the server checks disk, memory, failed services, certificates and SSH logins every few minutes and writes to Telegram or e-mail, also when things are back to normal.
 - Settings: eleven colour themes, fonts and sizes for the interface and for the terminal, editor and logs; updates checked automatically or on request; a page for supporting the project.
 - A newer version is shown in a strip with Update and Later, on every system; a Support button with a dollar sign in the header.
 - A Terminal tab: a shell on the server inside the window, with colours, full-screen programs, paste and scrollback.

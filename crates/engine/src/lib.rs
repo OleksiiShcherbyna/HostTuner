@@ -1,6 +1,7 @@
 pub mod about;
 pub mod access;
 pub mod accounts;
+pub mod alerts;
 pub mod apply;
 pub mod audit;
 pub mod backup;
