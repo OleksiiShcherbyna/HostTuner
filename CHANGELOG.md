@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Categories in the server list: make, rename and delete them there; drag servers into them (ticked ones move together) or use the row's ⋯ menu.
 - Services: the buttons stand in columns, and the scrollbar no longer covers them.
 
 ## 0.2.7

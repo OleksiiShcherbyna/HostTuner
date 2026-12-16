@@ -220,6 +220,14 @@ fn validate(saved: &Saved) -> Result<(), String> {
     Ok(())
 }
 
+fn category_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
+        return Err("The name or group is too long".into());
+    }
+    Ok(name.to_owned())
+}
+
 #[derive(Serialize, Clone)]
 pub struct Job {
     pub id: u64,
@@ -466,6 +474,94 @@ impl App {
         }
         self.save(&inner.servers)?;
         Ok(id)
+    }
+
+    /// Categories of the server list: those made by hand, empty ones too, and those in use.
+    pub fn categories(&self) -> Vec<String> {
+        let mut all = self.made_categories();
+        all.extend(
+            locked(&self.inner)
+                .servers
+                .iter()
+                .map(|s| s.saved.group.clone())
+                .filter(|g| !g.is_empty()),
+        );
+        all.sort_by_key(|c| (c.to_lowercase(), c.clone()));
+        all.dedup();
+        all
+    }
+
+    fn made_categories(&self) -> Vec<String> {
+        std::fs::read(self.config_dir.join("categories.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_categories(&self, names: &[String]) -> Result<(), String> {
+        let write = || -> std::io::Result<()> {
+            std::fs::create_dir_all(&self.config_dir)?;
+            ssh::private(&self.config_dir, 0o700)?;
+            let path = self.config_dir.join("categories.json");
+            std::fs::write(&path, serde_json::to_vec_pretty(names)?)?;
+            ssh::private(&path, 0o600)
+        };
+        write().map_err(|e| format!("could not save the categories: {e}"))
+    }
+
+    pub fn add_category(&self, name: &str) -> Result<(), String> {
+        let name = category_name(name)?;
+        let mut made = self.made_categories();
+        if !made.contains(&name) {
+            made.push(name);
+        }
+        self.save_categories(&made)
+    }
+
+    /// Renames a category, or removes it when `new` is `None`. Its servers move with it, or are
+    /// left without a category; none is removed.
+    pub fn change_category(&self, old: &str, new: Option<&str>) -> Result<(), String> {
+        let new = new.map(category_name).transpose()?;
+        let mut made = self.made_categories();
+        made.retain(|c| c != old);
+        if let Some(new) = &new
+            && !made.contains(new)
+        {
+            made.push(new.clone());
+        }
+        self.save_categories(&made)?;
+        let mut inner = locked(&self.inner);
+        for server in inner.servers.iter_mut().filter(|s| s.saved.group == old) {
+            server.saved.group = new.clone().unwrap_or_default();
+        }
+        self.save(&inner.servers)
+    }
+
+    /// Puts servers into a category; an empty name takes them out of theirs.
+    pub fn set_category(&self, ids: &[u64], name: &str) -> Result<(), String> {
+        let name = if name.is_empty() {
+            String::new()
+        } else {
+            category_name(name)?
+        };
+        // The category they leave stays, though it may now be empty.
+        let mut made = self.made_categories();
+        for group in locked(&self.inner)
+            .servers
+            .iter()
+            .filter(|s| ids.contains(&s.id) && !s.saved.group.is_empty())
+            .map(|s| s.saved.group.clone())
+        {
+            if !made.contains(&group) {
+                made.push(group);
+            }
+        }
+        self.save_categories(&made)?;
+        let mut inner = locked(&self.inner);
+        for server in inner.servers.iter_mut().filter(|s| ids.contains(&s.id)) {
+            server.saved.group = name.clone();
+        }
+        self.save(&inner.servers)
     }
 
     pub fn remove_server(&self, id: u64) -> Result<(), String> {
@@ -1403,6 +1499,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("twc-test-{}", crate::random_hex(8)));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn categories_group_servers_and_never_remove_them() {
+        let dir = temp();
+        let app = App::new(dir.clone(), None);
+        let id = app
+            .put_server(&json!({"host":"web1","auth":"agent"}))
+            .unwrap();
+        app.add_category(" Sites ").unwrap();
+        app.add_category("Empty").unwrap();
+        app.set_category(&[id], "Sites").unwrap();
+        assert_eq!(app.categories(), ["Empty", "Sites"]);
+        app.change_category("Sites", Some("Web")).unwrap();
+        assert_eq!(app.categories(), ["Empty", "Web"]);
+        let again = App::new(dir, None);
+        assert_eq!(locked(&again.inner).servers[0].saved.group, "Web");
+        again.change_category("Web", None).unwrap();
+        assert_eq!(again.categories(), ["Empty"]);
+        assert_eq!(locked(&again.inner).servers.len(), 1);
+        assert!(again.add_category("  ").is_err());
     }
 
     #[test]

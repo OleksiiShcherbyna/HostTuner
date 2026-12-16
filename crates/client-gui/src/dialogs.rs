@@ -187,6 +187,7 @@ pub struct ServerForm {
     passphrase: Entity<InputState>,
     sudo_password: Entity<InputState>,
     group: Entity<InputState>,
+    categories: Vec<String>,
     error: Option<String>,
     has_password: bool,
     remember: bool,
@@ -210,6 +211,7 @@ impl ServerForm {
         let has_password = server.is_some_and(|s| s["has_password"] == true);
         // On for a new server, as it was chosen for one that exists.
         let remember = server.is_none_or(|s| s["remember"] == true);
+        let categories = twc.m.app.categories();
         let port = server
             .and_then(|s| s["port"].as_u64())
             .map(|p| p.to_string())
@@ -253,6 +255,7 @@ impl ServerForm {
                 passphrase: secret(window, cx, String::new()),
                 sudo_password: secret(window, cx, String::new()),
                 group: plain(window, cx, value("group"), ""),
+                categories,
                 error: None,
                 has_password,
                 remember,
@@ -363,9 +366,25 @@ impl Render for ServerForm {
                 )
                 .child(div().text_sm().child(t(lang, "rememberSecrets"))),
         );
-        form = form
-            .child(self.field(cx, "group", &self.group))
-            .child(ui::muted(cx, t(lang, "memoryOnly")));
+        form = form.child(self.field(cx, "group", &self.group));
+        if !self.categories.is_empty() {
+            let mut chips = ui::row().gap_1().flex_wrap();
+            for name in self.categories.clone() {
+                let value = name.clone();
+                chips = chips.child(
+                    Button::new(gpui::SharedString::from(format!("form-cat-{name}")))
+                        .xsmall()
+                        .label(name)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let value = value.clone();
+                            this.group
+                                .update(cx, |input, cx| input.set_value(value, window, cx));
+                        })),
+                );
+            }
+            form = form.child(chips);
+        }
+        form = form.child(ui::muted(cx, t(lang, "memoryOnly")));
         if let Some(error) = &self.error {
             form = form.child(ui::banner(cx, error.clone(), true));
         }

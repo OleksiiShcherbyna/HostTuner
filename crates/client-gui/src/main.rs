@@ -22,7 +22,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
-    input::InputState,
+    input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     notification::NotificationType,
     scroll::ScrollableElement,
@@ -129,12 +129,36 @@ struct Batch {
     then: Cont,
 }
 
+/// Servers being dragged to a category; drawn under the pointer while they are.
+#[derive(Clone)]
+struct DraggedServers {
+    ids: Vec<u64>,
+    label: String,
+}
+
+impl Render for DraggedServers {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .text_sm()
+            .text_color(cx.theme().popover_foreground)
+            .child(self.label.clone())
+    }
+}
+
 pub struct Twc {
     pub m: Model,
     pub selected: Option<u64>,
     pub checked: BTreeSet<u64>,
     pub tab: usize,
     pub folded: HashSet<String>,
+    /// The box for a category's name, and the category being renamed (none: a new one).
+    category_box: Option<(Option<String>, Entity<InputState>)>,
     /// The action shown on the cards of several servers, and which servers.
     pub bulk: Option<(String, Vec<u64>)>,
     pub bulk_programs: BTreeSet<String>,
@@ -396,6 +420,7 @@ impl Twc {
             checked: BTreeSet::new(),
             tab: 0,
             folded: HashSet::new(),
+            category_box: None,
             bulk: None,
             bulk_programs: BTreeSet::new(),
             catalogue: false,
@@ -1233,9 +1258,123 @@ impl Twc {
         Panel::open(self, title, blocks, &[], None, false, None, window, cx);
     }
 
+    /// Opens the box for a category's name.
+    fn ask_category(
+        &mut self,
+        rename: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hint = self.tr("catName");
+        let value = rename.clone().unwrap_or_default();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(hint)
+                .default_value(value)
+        });
+        cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.save_category(window, cx);
+            }
+        })
+        .detach();
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.category_box = Some((rename, input));
+        cx.notify();
+    }
+
+    fn save_category(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((rename, input)) = self.category_box.clone() else {
+            return;
+        };
+        let name = input.read(cx).value().trim().to_owned();
+        if !name.is_empty() {
+            let done = match &rename {
+                Some(old) => self.m.app.change_category(old, Some(&name)),
+                None => self.m.app.add_category(&name),
+            };
+            self.category_done(done, window, cx);
+        }
+        self.category_box = None;
+        cx.notify();
+    }
+
+    fn category_done(
+        &mut self,
+        done: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = done {
+            let error = error_text(self.m.lang, &error);
+            self.toast(NotificationType::Error, error, window, cx);
+        }
+        self.m.poll();
+        cx.notify();
+    }
+
+    fn move_servers(
+        &mut self,
+        ids: &[u64],
+        category: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let done = self.m.app.set_category(ids, category);
+        // So that what was moved is seen where it went.
+        self.folded.remove(category);
+        self.category_done(done, window, cx);
+    }
+
     /// One server line of the tree.
-    fn server_row(&self, s: &Value, indent: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn server_row(
+        &self,
+        s: &Value,
+        indent: bool,
+        categories: &[String],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = s["id"].as_u64().unwrap_or_default();
+        // A ticked server takes the other ticked ones with it.
+        let moved: Vec<u64> = if self.checked.contains(&id) {
+            self.checked.iter().copied().collect()
+        } else {
+            vec![id]
+        };
+        let carried = DraggedServers {
+            ids: moved.clone(),
+            label: if moved.len() > 1 {
+                format!("{} {}", self.tr("servers"), moved.len())
+            } else {
+                s["name"].as_str().unwrap_or_default().to_owned()
+            },
+        };
+        let (owner, lang) = (cx.entity(), self.m.lang);
+        let group = s["group"].as_str().unwrap_or_default().to_owned();
+        let categories = categories.to_vec();
+        let menu = Button::new(("move", id))
+            .ghost()
+            .xsmall()
+            .label("⋯")
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.label(t(lang, "catMove"));
+                for name in categories.iter().map(String::as_str).chain([""]) {
+                    let (owner, moved, target) = (owner.clone(), moved.clone(), name.to_owned());
+                    let label = if name.is_empty() {
+                        t(lang, "catNone")
+                    } else {
+                        name.to_owned()
+                    };
+                    menu = menu.item(PopupMenuItem::new(label).checked(group == name).on_click(
+                        move |_, window, cx| {
+                            owner.update(cx, |this, cx| {
+                                this.move_servers(&moved, &target, window, cx)
+                            });
+                        },
+                    ));
+                }
+                menu
+            });
         let active = self.selected == Some(id) && self.checked.len() < 2;
         let state = if self.m.any_busy(id) {
             "busy"
@@ -1265,6 +1404,7 @@ impl Twc {
             .cursor_pointer()
             .when(active, |d| d.bg(cx.theme().list_active))
             .hover(|d| d.bg(cx.theme().list_hover))
+            .on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = Some(id);
                 this.fleet = None;
@@ -1301,98 +1441,149 @@ impl Twc {
                             .truncate(),
                     ),
             )
+            .child(div().flex_none().child(menu))
             .into_any_element()
     }
 
     /// The servers as a tree: groups that fold, and the servers without a group below them.
     fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let servers: Vec<Value> = self.m.servers().to_vec();
-        let mut groups: Vec<String> = servers
-            .iter()
-            .filter_map(|s| {
-                s["group"]
-                    .as_str()
-                    .filter(|g| !g.is_empty())
-                    .map(str::to_owned)
-            })
-            .collect();
-        groups.sort();
-        groups.dedup();
+        let groups = self.m.app.categories();
         let all_ids: Vec<u64> = servers.iter().filter_map(|s| s["id"].as_u64()).collect();
         let all_checked = !all_ids.is_empty() && all_ids.iter().all(|id| self.checked.contains(id));
 
         let mut list = v_flex().gap_px();
-        for g in groups {
+        for g in &groups {
+            let g = g.clone();
             let members: Vec<&Value> = servers
                 .iter()
                 .filter(|s| s["group"] == g.as_str())
                 .collect();
             let ids: Vec<u64> = members.iter().filter_map(|s| s["id"].as_u64()).collect();
             let folded = self.folded.contains(&g);
-            let whole = ids.iter().all(|id| self.checked.contains(id));
+            let whole = !ids.is_empty() && ids.iter().all(|id| self.checked.contains(id));
             let name = g.clone();
             let name2 = g.clone();
-            list = list.child(
-                h_flex()
-                    .id(gpui::SharedString::from(format!("group-{g}")))
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .items_center()
-                    .cursor_pointer()
-                    .hover(|d| d.bg(cx.theme().list_hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.folded.remove(&name) {
-                            this.folded.insert(name.clone());
-                        }
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .w(px(10.))
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(if folded { "▸" } else { "▾" }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("{} ({})", g.to_uppercase(), ids.len())),
-                    )
-                    .child(
-                        Checkbox::new(gpui::SharedString::from(format!("gcheck-{g}")))
-                            .checked(whole)
-                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                                for s in this.m.servers() {
-                                    if s["group"] == name2.as_str()
-                                        && let Some(id) = s["id"].as_u64()
-                                    {
-                                        if *on {
-                                            this.checked.insert(id);
-                                        } else {
-                                            this.checked.remove(&id);
-                                        }
+            let (renamed, removed, target) = (g.clone(), g.clone(), g.clone());
+            let header = h_flex()
+                .id(gpui::SharedString::from(format!("group-{g}")))
+                .gap_2()
+                .px_2()
+                .py_1()
+                .items_center()
+                .cursor_pointer()
+                .hover(|d| d.bg(cx.theme().list_hover))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.folded.remove(&name) {
+                        this.folded.insert(name.clone());
+                    }
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w(px(10.))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(if folded { "▸" } else { "▾" }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("{} ({})", g.to_uppercase(), ids.len())),
+                )
+                .child(
+                    Button::new(gpui::SharedString::from(format!("gedit-{g}")))
+                        .ghost()
+                        .xsmall()
+                        .icon(ui::icon("pencil", 12., cx.theme().muted_foreground))
+                        .tooltip(self.tr("catRename"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.ask_category(Some(renamed.clone()), window, cx);
+                        })),
+                )
+                .child(
+                    Button::new(gpui::SharedString::from(format!("gdel-{g}")))
+                        .ghost()
+                        .xsmall()
+                        .icon(ui::icon("trash-2", 12., cx.theme().muted_foreground))
+                        .tooltip(self.tr("catDelete"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            let done = this.m.app.change_category(&removed, None);
+                            this.category_done(done, window, cx);
+                        })),
+                )
+                .child(
+                    Checkbox::new(gpui::SharedString::from(format!("gcheck-{g}")))
+                        .checked(whole)
+                        .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                            for s in this.m.servers() {
+                                if s["group"] == name2.as_str()
+                                    && let Some(id) = s["id"].as_u64()
+                                {
+                                    if *on {
+                                        this.checked.insert(id);
+                                    } else {
+                                        this.checked.remove(&id);
                                     }
                                 }
-                                cx.notify();
-                            })),
-                    ),
-            );
+                            }
+                            cx.notify();
+                        })),
+                );
+            let mut block = v_flex()
+                .id(gpui::SharedString::from(format!("gblock-{g}")))
+                .w_full()
+                .gap_px()
+                .rounded_sm()
+                .drag_over::<DraggedServers>(|style, _, _, cx| style.bg(cx.theme().list_active))
+                .on_drop(
+                    cx.listener(move |this, carried: &DraggedServers, window, cx| {
+                        this.move_servers(&carried.ids, &target, window, cx);
+                    }),
+                )
+                .child(header);
             if !folded {
+                if members.is_empty() {
+                    block = block.child(ui::muted(cx, self.tr("catDrop")).text_xs().pl_5().py_1());
+                }
                 for s in members {
-                    list = list.child(self.server_row(s, true, cx));
+                    block = block.child(self.server_row(s, true, &groups, cx));
                 }
             }
+            list = list.child(block);
+        }
+        let mut loose = v_flex()
+            .id("gblock-none")
+            .w_full()
+            .gap_px()
+            .rounded_sm()
+            .drag_over::<DraggedServers>(|style, _, _, cx| style.bg(cx.theme().list_active))
+            .on_drop(cx.listener(|this, carried: &DraggedServers, window, cx| {
+                this.move_servers(&carried.ids, "", window, cx);
+            }));
+        if !groups.is_empty() {
+            loose = loose.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.tr("catNone").to_uppercase()),
+            );
         }
         for s in servers
             .iter()
             .filter(|s| s["group"].as_str().is_none_or(str::is_empty))
         {
-            list = list.child(self.server_row(s, false, cx));
+            loose = loose.child(self.server_row(s, false, &groups, cx));
         }
+        list = list.child(loose);
         if servers.is_empty() {
             list = list.child(ui::muted(cx, self.tr("noServers")));
         }
@@ -1437,6 +1628,16 @@ impl Twc {
                     )
                     .child(div().flex_1())
                     .child(
+                        Button::new("add-category")
+                            .ghost()
+                            .xsmall()
+                            .icon(ui::icon("folder-plus", 14., cx.theme().foreground))
+                            .tooltip(self.tr("catNew"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.ask_category(None, window, cx)
+                            })),
+                    )
+                    .child(
                         Button::new("add-server")
                             .ghost()
                             .xsmall()
@@ -1446,7 +1647,36 @@ impl Twc {
                             })),
                     ),
             )
-            .child(list)
+            .when_some(self.category_box.clone(), |d, (_, input)| {
+                d.child(
+                    h_flex()
+                        .gap_1()
+                        .px_2()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(Input::new(&input).small()))
+                        .child(
+                            Button::new("category-save")
+                                .primary()
+                                .xsmall()
+                                .label("✓")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.save_category(window, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("category-cancel")
+                                .ghost()
+                                .xsmall()
+                                .label("✕")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.category_box = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+            // Room on the right for the scrollbar, which is drawn over the list.
+            .child(list.pr_2())
             .into_any_element()
     }
 
