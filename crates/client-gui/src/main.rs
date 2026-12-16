@@ -1167,12 +1167,15 @@ impl Twc {
                     .justify_center()
                     .child("tw"),
             )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().foreground)
-                    .child("Tunewright"),
-            )
+            // Where the menu is in the window, its first item already says the name.
+            .when(self.menu_bar.is_none(), |d| {
+                d.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child("Tunewright"),
+                )
+            })
             .when_some(self.menu_bar.clone(), |d, bar| d.child(bar))
             .child(div().flex_1())
             .when_some(self.update_button(cx), |d, b| d.child(b))
