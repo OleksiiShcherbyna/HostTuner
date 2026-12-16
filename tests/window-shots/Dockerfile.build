@@ -1,0 +1,7 @@
+# Builds the window for Linux where the development libraries are not wanted on the host.
+FROM ubuntu:24.04
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+    build-essential ca-certificates curl pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+    libfontconfig-dev libfreetype-dev libssl-dev libvulkan-dev libx11-xcb-dev libxcb1-dev libasound2-dev >/dev/null
+ENV RUSTUP_HOME=/rust/rustup CARGO_HOME=/rust/cargo PATH=/rust/cargo/bin:/usr/bin:/bin
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain beta && chmod -R a+rwx /rust

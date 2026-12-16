@@ -28,16 +28,16 @@ Download from **Releases**:
 
 | You want | File |
 |---|---|
-| `tw` on a server, Intel or AMD | `tw-*-x86_64-linux-musl` |
-| `tw` on a server, ARM | `tw-*-aarch64-linux-musl` |
-| The window on a Linux desktop (x86-64) | `Tunewright-*-linux-x86_64.tar.gz` |
-| The window on a Mac (Apple Silicon) | `Tunewright-*-macos-arm64.dmg`, when the release has one |
+| `tw` on a server, Intel or AMD | `Tunewright-*-server-linux-x86_64` |
+| `tw` on a server, ARM | `Tunewright-*-server-linux-aarch64` |
+| The window on a Linux desktop (x86-64) | `Tunewright-*-window-linux-x86_64.tar.gz` |
+| The window on a Mac (Apple Silicon) | `Tunewright-*-window-macos-arm64.dmg`, when the release has one |
 
 On a server:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS   # must print: OK
-sudo install -m 0755 tw-*-$(uname -m)-linux-musl /usr/local/bin/tw
+sudo install -m 0755 Tunewright-*-server-linux-$(uname -m) /usr/local/bin/tw
 sudo tw
 ```
 

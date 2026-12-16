@@ -4,6 +4,7 @@ pub mod account;
 pub mod actions;
 pub mod digest;
 pub mod i18n;
+pub mod keys;
 pub mod model;
 pub mod pdf;
 pub mod report;

@@ -14,9 +14,9 @@ for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   arch=${target%%-*}
   rustup target add "$target" >/dev/null 2>&1 || true
   RUSTFLAGS="${RUSTFLAGS:-} -C linker=rust-lld" cargo build --release --locked -p tw --target "$target"
-  name=tw-$version-$arch-linux-musl
+  name=Tunewright-$version-server-linux-$arch
   install -m 0755 "target/$target/release/tw" "dist/$name"
   file "dist/$name" | grep -q 'static' || { echo "not static: $name"; exit 1; }
   echo "dist/$name"
 done
-(cd dist && sha256sum tw-"$version"-*-linux-musl >SHA256SUMS && sha256sum -c SHA256SUMS)
+(cd dist && sha256sum Tunewright-"$version"-server-linux-* >SHA256SUMS && sha256sum -c SHA256SUMS)

@@ -44,7 +44,7 @@ use tw_client::{
 
 const USAGE: &str = "twc — Tunewright client\n\n\
 Usage: twc [--bin-dir DIR]\n\n\
-  --bin-dir DIR   directory with the Linux binaries tw-*-{x86_64,aarch64}-linux-musl\n";
+  --bin-dir DIR   directory with the server files Tunewright-*-server-linux-{x86_64,aarch64}\n";
 
 /// Width of the server list until it is dragged.
 const SIDEBAR: f32 = 230.;
@@ -128,6 +128,9 @@ pub struct Twc {
     pub logs_for: HashMap<u64, String>,
     /// The inputs of the journal tab: the service and the words to find, per server.
     pub log_inputs: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
+    /// The boxes of the people card, and the service whose log is open.
+    pub people_inputs: HashMap<u64, Vec<Entity<InputState>>>,
+    pub shown_log: HashMap<u64, String>,
     /// The summary of all servers is shown while this server is the selected one.
     pub fleet: Option<Option<u64>>,
     pub prefs: tw_client::watch::Prefs,
@@ -373,6 +376,8 @@ impl Twc {
             monitor_window: 100,
             logs_for: HashMap::new(),
             log_inputs: HashMap::new(),
+            people_inputs: HashMap::new(),
+            shown_log: HashMap::new(),
             fleet: None,
             prefs: tw_client::watch::Prefs::load(&state::config_dir()),
             resizing: false,

@@ -105,13 +105,15 @@ pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
 
 /// A short coloured label. `kind` is `good`, `warn`, `serious`, `critical` or empty.
 pub fn badge(kind: &str, value: impl Into<SharedString>) -> Tag {
-    let tag = match kind {
-        "good" => Tag::success(),
-        "warn" => Tag::warning(),
-        "serious" | "critical" => Tag::danger(),
-        _ => Tag::secondary(),
+    // The theme's own yellow tag puts orange text on yellow, which cannot be read. Here the
+    // text is light and the colour is only a faint ground behind it.
+    let color: gpui::Hsla = match kind {
+        "good" => gpui::rgb(0x86efac).into(),
+        "warn" => gpui::rgb(0xfde68a).into(),
+        "serious" | "critical" => gpui::rgb(0xfca5a5).into(),
+        _ => gpui::rgb(0xcbd5e1).into(),
     };
-    tag.child(value.into())
+    Tag::custom(color.opacity(0.14), color, color.opacity(0.35)).child(value.into())
 }
 
 /// A message with a coloured bar at its left edge.

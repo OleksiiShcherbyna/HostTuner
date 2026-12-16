@@ -3,7 +3,7 @@
 # Needs rustup (https://rustup.rs) and Xcode with its command line tools (Metal compiler).
 # The script installs the Rust beta toolchain the window needs, next to your own.
 #   packaging/macos/build-app.sh            -> dist/Tunewright.app
-#   DIST=/path/to/linux-binaries ...        -> use ready tw-*-linux-musl files
+#   DIST=/path/to/linux-binaries ...        -> use ready Tunewright-*-server-linux-* files
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ "$(uname -s)" = Darwin ] || { echo "Run this on a Mac."; exit 1; }
@@ -22,14 +22,14 @@ for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   # Ready files of your own (DIST=...) are used as they are. Otherwise tw is built again every
   # time: the version number does not change between builds, so an old file in dist/ would be
   # taken for the new one and the servers would get a tw without the latest commands.
-  if [ -n "${DIST:-}" ] && ls "$dist"/tw-*-"$arch"-linux-musl >/dev/null 2>&1; then
+  if [ -n "${DIST:-}" ] && ls "$dist"/Tunewright-*-server-linux-"$arch" >/dev/null 2>&1; then
     continue
   fi
   echo "Building tw for Linux $arch"
   rustup target add "$target"
   RUSTFLAGS="${RUSTFLAGS:-} -C linker=rust-lld" cargo build --release --locked -p tw --target "$target"
-  rm -f "$dist"/tw-*-"$arch"-linux-musl
-  cp "${CARGO_TARGET_DIR:-target}/$target/release/tw" "$dist/tw-$version-$arch-linux-musl"
+  rm -f "$dist"/Tunewright-*-server-linux-"$arch"
+  cp "${CARGO_TARGET_DIR:-target}/$target/release/tw" "$dist/Tunewright-$version-server-linux-$arch"
 done
 
 # The window is its own Cargo workspace: GPUI needs a newer Rust than the server tools.
@@ -42,7 +42,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$gui_target/release/twc" "$app/Contents/MacOS/twc"
 for arch in x86_64 aarch64; do
   # Exactly one file per architecture: the newest.
-  cp "$(ls -t "$dist"/tw-*-"$arch"-linux-musl | head -n 1)" "$app/Contents/Resources/"
+  cp "$(ls -t "$dist"/Tunewright-*-server-linux-"$arch" | head -n 1)" "$app/Contents/Resources/"
 done
 
 chmod -R go-w "$app"

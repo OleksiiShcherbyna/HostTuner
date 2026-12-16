@@ -209,7 +209,14 @@ impl Twc {
                             .text_color(cx.theme().foreground)
                             .child(self.tr(&format!("t_{tab}"))),
                     )
-                    .child(ui::muted(cx, self.tr(&format!("td_{tab}")))),
+                    .child(ui::muted(cx, self.tr(&format!("td_{tab}"))))
+                    // What the tab is for, in words for someone who does not run servers.
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().foreground.opacity(0.8))
+                            .child(self.tr(&format!("th_{tab}"))),
+                    ),
             )
             .into_any_element()
     }
@@ -3358,6 +3365,7 @@ impl Twc {
         ];
         out.extend(self.status_for(cx, id, &["services", "restart"]));
         out.push(self.health_card(id, cx));
+        out.push(self.all_services_card(id, cx));
         let Some(result) = self.m.result(id, "services").cloned() else {
             return out;
         };
@@ -5824,6 +5832,7 @@ impl Twc {
                 .into_any_element(),
         ];
         out.extend(self.status_for(cx, id, &["access", "firewall"]));
+        out.extend(self.people_cards(id, window, cx));
         let Some(a) = self.m.result(id, "access").cloned() else {
             return out;
         };
@@ -6213,6 +6222,7 @@ impl Twc {
             );
             let mut row = v_flex().w_full().gap_1().py_1().child(
                 h_flex()
+                    .w_full()
                     .gap_3()
                     .items_center()
                     .child(tick)
@@ -6228,27 +6238,42 @@ impl Twc {
                             )
                             .child(ui::muted(cx, self.tr(&format!("cld_{what}")))),
                     )
-                    .when(c["careful"] == true, |d| {
-                        d.child(ui::badge("warn", self.tr("dkCareful")))
-                    })
-                    .when(!items.is_empty(), |d| {
-                        d.child(
-                            ui::button(SharedString::from(format!("clean-show-{id}-{what}")))
-                                .xsmall()
-                                .ghost()
-                                .label(if open {
-                                    self.tr("dkHide")
-                                } else {
-                                    self.trf("dkWhat", &[("n", count.to_string())])
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if !this.open.remove(&shown) {
-                                        this.open.insert(shown.clone());
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                    })
+                    // Every column has its own width, whether it is filled or not, so the
+                    // rows line up.
+                    .child(
+                        h_flex()
+                            .w(px(110.))
+                            .flex_none()
+                            .justify_end()
+                            .items_center()
+                            .children(
+                                (c["careful"] == true)
+                                    .then(|| ui::badge("warn", self.tr("dkCareful"))),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .w(px(130.))
+                            .flex_none()
+                            .justify_end()
+                            .items_center()
+                            .children((!items.is_empty()).then(|| {
+                                ui::button(SharedString::from(format!("clean-show-{id}-{what}")))
+                                    .xsmall()
+                                    .ghost()
+                                    .label(if open {
+                                        self.tr("dkHide")
+                                    } else {
+                                        self.trf("dkWhat", &[("n", count.to_string())])
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if !this.open.remove(&shown) {
+                                            this.open.insert(shown.clone());
+                                        }
+                                        cx.notify();
+                                    }))
+                            })),
+                    )
                     .child(
                         div()
                             .w(px(90.))
@@ -7034,6 +7059,455 @@ impl Twc {
             );
         }
         out.push(ui::card(cx, Some(self.tr("bkArchives")), body).into_any_element());
+        out
+    }
+}
+
+/// All services, and the people on the server.
+impl Twc {
+    fn all_services_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = vec![
+            ui::muted(cx, self.tr("svNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "svc-list", &self.tr("svLoad"), json!({}), false))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(
+            cx,
+            id,
+            &[
+                "svc-list",
+                "svc-log",
+                "svc-start",
+                "svc-stop",
+                "svc-restart",
+                "svc-enable",
+                "svc-disable",
+            ],
+        ));
+        let Some(services) = self.m.result(id, "svc-list").map(list) else {
+            return ui::card(cx, Some(self.tr("svTitle")), body).into_any_element();
+        };
+        // The filter is kept as one of two marks in `open`; none means the running ones.
+        let all = format!("sv-all-{id}");
+        let failed = format!("sv-failed-{id}");
+        let mode = if self.open.contains(&all) {
+            "all"
+        } else if self.open.contains(&failed) {
+            "failed"
+        } else {
+            "running"
+        };
+        let mut filters = ui::row().gap_1();
+        for (wanted, label) in [
+            ("running", "svRunning"),
+            ("failed", "svFailed"),
+            ("all", "svAll"),
+        ] {
+            let (all, failed) = (all.clone(), failed.clone());
+            let mut button = ui::button(SharedString::from(format!("sv-{wanted}-{id}")))
+                .xsmall()
+                .label(self.tr(label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open.remove(&all);
+                    this.open.remove(&failed);
+                    if wanted == "all" {
+                        this.open.insert(all.clone());
+                    } else if wanted == "failed" {
+                        this.open.insert(failed.clone());
+                    }
+                    cx.notify();
+                }));
+            if wanted == mode {
+                button = button.primary();
+            }
+            filters = filters.child(button);
+        }
+        body.push(filters.into_any_element());
+        let shown: Vec<&Value> = services
+            .iter()
+            .filter(|v| match mode {
+                "running" => v["sub"] == "running",
+                "failed" => v["state"] == "failed",
+                _ => true,
+            })
+            .collect();
+        if shown.is_empty() {
+            body.push(ui::muted(cx, self.tr("svNone")).into_any_element());
+        }
+        let log_of = self.shown_log.get(&id).cloned().unwrap_or_default();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for v in shown {
+            let name = s(v, "name");
+            let active = v["state"] == "active";
+            let (kind, state) = match (v["state"].as_str(), v["sub"].as_str()) {
+                (Some("failed"), _) => ("serious", "svStFailed"),
+                (_, Some("running")) => ("good", "svStRunning"),
+                (Some("active"), _) => ("good", "svStDone"),
+                _ => ("plain", "svStStopped"),
+            };
+            let mut actions: Vec<(&'static str, &'static str, &'static str)> = Vec::new();
+            if v["controllable"] == true {
+                if active {
+                    actions.push(("svc-restart", "RESTART", "hlRestart"));
+                    if v["stoppable"] == true {
+                        actions.push(("svc-stop", "STOP", "svStop"));
+                    }
+                } else {
+                    actions.push(("svc-start", "START", "svStart"));
+                }
+                if v["boot"] == "disabled" {
+                    actions.push(("svc-enable", "ENABLE", "svEnable"));
+                } else if v["boot"] == "enabled" && v["stoppable"] == true {
+                    actions.push(("svc-disable", "DISABLE", "svDisable"));
+                }
+            }
+            let mut buttons = ui::row().gap_1().justify_end();
+            for (action, word, label) in actions {
+                let label = self.tr(label);
+                buttons = buttons.child(self.ask_button(
+                    format!("{action}-{id}-{name}"),
+                    label.clone(),
+                    id,
+                    action,
+                    word,
+                    json!({"name": name}),
+                    format!("{label}: {name}"),
+                    "svc-list",
+                    cx,
+                ));
+            }
+            let target = name.clone();
+            let log_button = ui::button(SharedString::from(format!("sv-log-{id}-{name}")))
+                .xsmall()
+                .ghost()
+                .label(self.tr(if log_of == name { "dkHide" } else { "svLog" }))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.shown_log.get(&id) == Some(&target) {
+                        this.shown_log.remove(&id);
+                        cx.notify();
+                    } else {
+                        this.shown_log.insert(id, target.clone());
+                        this.act(id, "svc-log", json!({"name": target}), window, cx);
+                    }
+                }));
+            let mut row = v_flex().w_full().gap_1().py_1().child(
+                h_flex()
+                    .w_full()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        h_flex()
+                            .w(px(84.))
+                            .flex_none()
+                            .child(ui::badge(kind, self.tr(state))),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().truncate().child(name.clone()))
+                            .child(ui::muted(cx, s(v, "about")).text_xs().truncate()),
+                    )
+                    .child(buttons.flex_none())
+                    .child(log_button),
+            );
+            if log_of == name
+                && let Some(text) = self
+                    .m
+                    .result(id, "svc-log")
+                    .and_then(|r| r["text"].as_str())
+            {
+                row = row.child(ui::pre(cx, text.to_owned()));
+            }
+            rows.push(row.into_any_element());
+        }
+        if !rows.is_empty() {
+            body.push(
+                div()
+                    .w_full()
+                    .max_h(px(480.))
+                    .overflow_y_scrollbar()
+                    .child(v_flex().w_full().gap_1().children(rows))
+                    .into_any_element(),
+            );
+        }
+        ui::card(cx, Some(self.tr("svTitle")), body).into_any_element()
+    }
+
+    /// The boxes of the people card: name, key, passphrase, folder, owner, group.
+    fn people_inputs(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Entity<InputState>> {
+        if let Some(inputs) = self.people_inputs.get(&id) {
+            return inputs.clone();
+        }
+        let inputs: Vec<Entity<InputState>> = [
+            "ppName", "ppKey", "ppPhrase", "ppFolder", "ppOwner", "ppGroup",
+        ]
+        .into_iter()
+        .map(|hint| {
+            let hint = self.tr(hint);
+            let masked = hint == self.tr("ppPhrase");
+            cx.new(|cx| InputState::new(window, cx).placeholder(hint).masked(masked))
+        })
+        .collect();
+        self.people_inputs.insert(id, inputs.clone());
+        inputs
+    }
+
+    fn people_cards(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let inputs = self.people_inputs(id, window, cx);
+        let theme = cx.theme().clone();
+        let mut body = vec![
+            ui::muted(cx, self.tr("ppNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "accounts", &self.tr("load"), json!({}), false))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(
+            cx,
+            id,
+            &[
+                "accounts",
+                "account-add",
+                "account-key",
+                "account-group",
+                "account-lock",
+            ],
+        ));
+        if let Some(found) = self.m.result(id, "accounts").cloned() {
+            let groups = strings(&found["groups"]);
+            for u in list(&found["users"]) {
+                let name = s(&u, "name");
+                let root = u["uid"] == 0;
+                let mine = strings(&u["groups"]);
+                let locked = u["locked"] == true;
+                let mut row = ui::row()
+                    .child(div().min_w(px(110.)).font_semibold().child(name.clone()))
+                    .child(ui::muted(
+                        cx,
+                        self.trf(
+                            "accKeys",
+                            &[("n", u["keys"].as_u64().unwrap_or(0).to_string())],
+                        ),
+                    ));
+                if locked {
+                    row = row.child(ui::badge("serious", self.tr("ppLocked")));
+                }
+                if !root {
+                    // A group the person is in is bright; pressing it takes them out.
+                    for group in &groups {
+                        let member = mine.contains(group);
+                        let question = self.trf(
+                            if member { "ppAskOut" } else { "ppAskIn" },
+                            &[("name", name.clone()), ("group", group.clone())],
+                        );
+                        let mut button =
+                            ui::button(SharedString::from(format!("pp-g-{id}-{name}-{group}")))
+                                .xsmall()
+                                .label(group.clone());
+                        button = if member {
+                            button.primary()
+                        } else {
+                            button.ghost()
+                        };
+                        let params = json!({"name": name, "group": group, "remove": member});
+                        row =
+                            row.child(button.on_click(cx.listener(move |this, _, window, cx| {
+                                this.confirmed(
+                                    id,
+                                    "account-group",
+                                    "CHANGE",
+                                    params.clone(),
+                                    question.clone(),
+                                    "accounts",
+                                    window,
+                                    cx,
+                                )
+                            })));
+                    }
+                    let (word, label) = if locked {
+                        ("UNLOCK", "ppUnlock")
+                    } else {
+                        ("LOCK", "ppLock")
+                    };
+                    let label = self.tr(label);
+                    row = row.child(self.ask_button(
+                        format!("pp-lock-{id}-{name}"),
+                        label.clone(),
+                        id,
+                        "account-lock",
+                        word,
+                        json!({"name": name, "unlock": locked}),
+                        format!("{label}: {name}"),
+                        "accounts",
+                        cx,
+                    ));
+                }
+                body.push(v_flex().w_full().py_1().child(row).into_any_element());
+            }
+        }
+        let mut out = vec![ui::card(cx, Some(self.tr("ppTitle")), body).into_any_element()];
+
+        // A new person, or one more key. The key is pasted, or made here.
+        let sudo = format!("pp-sudo-{id}");
+        let with_sudo = self.open.contains(&sudo);
+        let tick = {
+            let sudo = sudo.clone();
+            self.checkbox(
+                format!("pp-sudo-box-{id}"),
+                with_sudo,
+                cx,
+                move |this, on| {
+                    if on {
+                        this.open.insert(sudo.clone());
+                    } else {
+                        this.open.remove(&sudo);
+                    }
+                },
+            )
+        };
+        let (name_box, key_box, phrase_box) =
+            (inputs[0].clone(), inputs[1].clone(), inputs[2].clone());
+        let generate = {
+            let (name_box, key_box, phrase_box) =
+                (name_box.clone(), key_box.clone(), phrase_box.clone());
+            ui::button(SharedString::from(format!("pp-gen-{id}")))
+                .label(self.tr("ppGenerate"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let name = name_box.read(cx).value().trim().to_owned();
+                    let phrase = phrase_box.read(cx).value().to_string();
+                    let dir = tw_client::ssh::home().join(".ssh");
+                    match tw_client::keys::generate(&dir, &name, &phrase) {
+                        Ok((path, public)) => {
+                            key_box.update(cx, |input, cx| input.set_value(public, window, cx));
+                            let text = this.trf("ppMade", &[("path", path.display().to_string())]);
+                            this.toast(NotificationType::Success, text, window, cx);
+                        }
+                        Err(e) => this.error(e, window, cx),
+                    }
+                }))
+        };
+        let send = |this: &Self, action: &'static str, label: &str, cx: &mut Context<Self>| {
+            let (name_box, key_box) = (name_box.clone(), key_box.clone());
+            ui::button(SharedString::from(format!("pp-{action}-{id}")))
+                .label(this.tr(label))
+                .loading(this.m.is_busy(id, action))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let name = name_box.read(cx).value().trim().to_owned();
+                    let key = key_box.read(cx).value().trim().to_owned();
+                    if name.is_empty() || key.is_empty() {
+                        let text = this.tr("ppNeed");
+                        return this.error(text, window, cx);
+                    }
+                    let sudo = action == "account-add" && with_sudo;
+                    let mut question = this.trf(
+                        if action == "account-add" {
+                            "ppAskAdd"
+                        } else {
+                            "ppAskKey"
+                        },
+                        &[("name", name.clone())],
+                    );
+                    if sudo {
+                        question.push('\n');
+                        question.push_str(&this.tr("ppAskSudo"));
+                    }
+                    let params = json!({"name": name, "key": key, "sudo": sudo});
+                    this.confirmed(id, action, "ADD", params, question, "accounts", window, cx)
+                }))
+        };
+        let add = send(self, "account-add", "ppAdd", cx).primary();
+        let add_key = send(self, "account-key", "ppAddKey", cx);
+        let body = vec![
+            ui::muted(cx, self.tr("ppNewNote")).into_any_element(),
+            Input::new(&name_box).into_any_element(),
+            Input::new(&key_box).into_any_element(),
+            ui::row()
+                .child(div().w(px(260.)).child(Input::new(&phrase_box)))
+                .child(generate)
+                .into_any_element(),
+            ui::row()
+                .child(tick)
+                .child(div().text_sm().child(self.tr("ppSudo")))
+                .into_any_element(),
+            ui::row().child(add).child(add_key).into_any_element(),
+        ];
+        out.push(ui::card(cx, Some(self.tr("ppNew")), body).into_any_element());
+
+        // Who may read and write a folder.
+        let (folder_box, owner_box, group_box) =
+            (inputs[3].clone(), inputs[4].clone(), inputs[5].clone());
+        let mut buttons = ui::row();
+        for (access, label) in [
+            ("private", "ppPrivate"),
+            ("team", "ppTeam"),
+            ("public", "ppPublic"),
+        ] {
+            let (folder_box, owner_box, group_box) =
+                (folder_box.clone(), owner_box.clone(), group_box.clone());
+            buttons = buttons.child(
+                ui::button(SharedString::from(format!("pp-{access}-{id}")))
+                    .label(self.tr(label))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let path = folder_box.read(cx).value().trim().to_owned();
+                        let owner = owner_box.read(cx).value().trim().to_owned();
+                        let mut group = group_box.read(cx).value().trim().to_owned();
+                        if group.is_empty() {
+                            group = owner.clone();
+                        }
+                        if path.is_empty() || owner.is_empty() {
+                            let text = this.tr("ppNeedFolder");
+                            return this.error(text, window, cx);
+                        }
+                        let question = this.trf(
+                            "ppAskPerms",
+                            &[
+                                ("path", path.clone()),
+                                ("who", format!("{owner}:{group}")),
+                                ("access", this.tr(label)),
+                            ],
+                        );
+                        let params = json!({
+                            "path": path, "owner": owner, "group": group, "access": access
+                        });
+                        this.confirmed(
+                            id,
+                            "account-perms",
+                            "CHANGE",
+                            params,
+                            question,
+                            "accounts",
+                            window,
+                            cx,
+                        )
+                    })),
+            );
+        }
+        let mut body = vec![
+            ui::muted(cx, self.tr("ppPermsNote")).into_any_element(),
+            Input::new(&folder_box).into_any_element(),
+            ui::row()
+                .child(div().w(px(200.)).child(Input::new(&owner_box)))
+                .child(div().w(px(200.)).child(Input::new(&group_box)))
+                .into_any_element(),
+            buttons.into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["account-perms"]));
+        out.push(
+            ui::card(cx, Some(self.tr("ppPerms")), body)
+                .text_color(theme.foreground)
+                .into_any_element(),
+        );
         out
     }
 }

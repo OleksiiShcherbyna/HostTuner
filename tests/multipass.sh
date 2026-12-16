@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 command -v multipass >/dev/null || { echo "install Multipass first: https://multipass.run"; exit 2; }
 case "$(uname -m)" in arm64|aarch64) arch=aarch64 ;; *) arch=x86_64 ;; esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-name=tw-$version-$arch-linux-musl
+name=Tunewright-$version-server-linux-$arch
 [[ -f dist/$name && -f dist/SHA256SUMS ]] || { echo "dist/$name is missing; run tests/release.sh on a Linux machine first"; exit 2; }
 vm=tw-test-$$
 trap 'multipass delete --purge "$vm" >/dev/null 2>&1 || true' EXIT

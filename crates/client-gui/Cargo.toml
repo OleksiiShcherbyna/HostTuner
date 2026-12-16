@@ -16,7 +16,8 @@ path = "src/main.rs"
 tw-client = { path = "../client" }
 gpui = "0.3.0"
 # font-kit is the text system on a Mac: without it nothing is drawn but boxes.
-gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+# x11 and wayland are the windows on Linux: without them the program runs and shows nothing.
+gpui_platform = { version = "0.3.0", features = ["font-kit", "x11", "wayland"] }
 gpui-component = "1.0.0"
 gpui-kit-assets = "1.0.0"
 serde_json = "1.0"

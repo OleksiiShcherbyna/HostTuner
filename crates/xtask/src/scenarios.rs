@@ -170,7 +170,7 @@ fn smoke(vm: &Vm, log: &mut Log) -> Result<()> {
 
 fn release(vm: &Vm, log: &mut Log) -> Result<()> {
     let version = workspace_version()?;
-    let name = format!("tw-{version}-x86_64-linux-musl");
+    let name = format!("Tunewright-{version}-server-linux-x86_64");
     let file = PathBuf::from("dist").join(&name);
     ensure!(
         file.exists(),
