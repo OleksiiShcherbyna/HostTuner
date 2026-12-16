@@ -26,6 +26,10 @@ pub enum Kind {
 pub fn classify(line: &str) -> Option<Kind> {
     let l = line.trim_start();
     let lower = l.to_ascii_lowercase();
+    // The question asked before the run.
+    if lower.contains("cannot be rolled back") {
+        return None;
+    }
     if l.starts_with("E:")
         || lower.starts_with("error")
         || lower.contains("failed")

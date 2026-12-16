@@ -603,6 +603,21 @@ fn load(root: &Path, id: &str) -> anyhow::Result<FixJournal> {
     .context("could not parse the fix record")
 }
 
+/// The record of this fix while it is in place.
+pub fn applied(root: &Path, id: &str) -> Option<String> {
+    let mut found: Vec<FixJournal> = fs::read_dir(journal_dir(root))
+        .ok()?
+        .flatten()
+        .filter_map(|e| serde_json::from_slice(&fs::read(e.path()).ok()?).ok())
+        .filter(|j: &FixJournal| j.fix == id && matches!(j.state.as_str(), "applied" | "confirmed"))
+        .filter(|j| {
+            root.join(j.file.trim_start_matches('/')).exists() || Path::new(&j.file).exists()
+        })
+        .collect();
+    found.sort_by_key(|j| j.deadline_unix);
+    found.pop().map(|j| j.id)
+}
+
 /// Applies one fix. `typed_ok` is true only after the person typed the consent words.
 pub fn apply(
     root: &Path,

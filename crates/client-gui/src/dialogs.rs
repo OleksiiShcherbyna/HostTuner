@@ -10,6 +10,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
+    scroll::ScrollableElement as _,
     v_flex,
 };
 use serde_json::{Value, json};
@@ -108,7 +109,9 @@ impl Panel {
 }
 
 impl Render for Panel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Room for the title, the boxes and the buttons; the rest scrolls above them.
+        let room = f32::from(window.viewport_size().height) - 330. - 70. * self.words.len() as f32;
         let lang = self.lang;
         let blocks = self.blocks.iter().map(|block| match block {
             Block::Heading(s) => ui::heading(cx, s.clone()).into_any_element(),
@@ -133,6 +136,7 @@ impl Render for Panel {
         });
         let ready = self.matches(cx);
         let mut ok = Button::new("panel-ok")
+            .cursor_pointer()
             .label(self.ok_label.clone().unwrap_or_else(|| t(lang, "doIt")))
             .disabled(!ready)
             .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx)));
@@ -144,6 +148,7 @@ impl Render for Panel {
         let mut buttons = h_flex().gap_2().justify_end();
         buttons = buttons.child(
             Button::new("panel-cancel")
+                .cursor_pointer()
                 .label(t(
                     lang,
                     if self.done.is_some() {
@@ -159,8 +164,13 @@ impl Render for Panel {
         }
         v_flex()
             .gap_4()
-            .max_h(px(560.))
-            .child(v_flex().gap_3().children(blocks))
+            .child(
+                v_flex()
+                    .id("panel-body")
+                    .max_h(px(room.max(120.)))
+                    .overflow_y_scrollbar()
+                    .child(v_flex().gap_3().children(blocks)),
+            )
             .children(words)
             .child(
                 div()
@@ -308,7 +318,10 @@ impl Render for ServerForm {
         let lang = self.lang;
         let user_is_root = self.user.read(cx).value().trim() == "root";
         let auth_button = |value: &'static str, label: &'static str, cx: &mut Context<Self>| {
-            let mut b = Button::new(value).label(t(lang, label)).small();
+            let mut b = Button::new(value)
+                .cursor_pointer()
+                .label(t(lang, label))
+                .small();
             if self.auth == value {
                 b = b.primary();
             }
@@ -358,6 +371,7 @@ impl Render for ServerForm {
             ui::row()
                 .child(
                     gpui_component::checkbox::Checkbox::new("remember-secrets")
+                        .cursor_pointer()
                         .checked(self.remember)
                         .on_click(cx.listener(|this, on: &bool, _, cx| {
                             this.remember = *on;
@@ -373,6 +387,7 @@ impl Render for ServerForm {
                 let value = name.clone();
                 chips = chips.child(
                     Button::new(gpui::SharedString::from(format!("form-cat-{name}")))
+                        .cursor_pointer()
                         .xsmall()
                         .label(name)
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -398,11 +413,13 @@ impl Render for ServerForm {
                 .border_color(cx.theme().border)
                 .child(
                     Button::new("form-cancel")
+                        .cursor_pointer()
                         .label(t(lang, "cancel"))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(
                     Button::new("form-save")
+                        .cursor_pointer()
                         .primary()
                         .label(t(lang, "save"))
                         .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),

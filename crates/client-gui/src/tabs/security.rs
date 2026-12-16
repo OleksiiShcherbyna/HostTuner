@@ -135,7 +135,11 @@ impl Twc {
         let done: Done = Box::new(move |twc, typed, window, cx| {
             let then: Cont = {
                 let ids = targets.clone();
-                Box::new(move |twc, _, window, cx| {
+                Box::new(move |twc, jobs, window, cx| {
+                    if !jobs.is_empty() && jobs.iter().all(|j| j["state"] == "done") {
+                        let text = twc.tr("fixDone");
+                        twc.toast(NotificationType::Success, text, window, cx);
+                    }
                     for id in &ids {
                         if twc.m.result(*id, "fixes").is_some() {
                             twc.act(*id, "fixes", json!({}), window, cx);
@@ -191,26 +195,48 @@ impl Twc {
                 let open_key = format!("fix-{id}-{fix_id}");
                 let open = self.open.contains(&open_key);
                 let title = say(&fix_id, "title", s(x, "title"));
+                let applied = s(x, "applied");
+                let undo: Option<AnyElement> = (!applied.is_empty()).then(|| {
+                    let question = format!("{}: {title}?", self.tr("fixUndo"));
+                    self.ask_button(
+                        format!("undo-fix-{id}-{fix_id}"),
+                        self.tr("fixUndo"),
+                        id,
+                        "fix-rollback",
+                        "ROLLBACK",
+                        json!({"id": applied}),
+                        question,
+                        "fixes",
+                        cx,
+                    )
+                    .into_any_element()
+                });
                 let header = h_flex()
                     .gap_3()
                     .items_center()
                     .flex_wrap()
                     .child(div().flex_1().min_w(px(200.)).child(ui::heading(cx, title)))
-                    .child(if met {
+                    .child(if undo.is_some() {
+                        ui::chip(theme.success, self.tr("fixApplied"))
+                    } else if met {
                         ui::chip(theme.success, self.tr("fixReady"))
                     } else {
                         ui::chip(theme.warning, self.tr("fixBlocked"))
                     })
-                    .child({
-                        let fix_id = fix_id.clone();
-                        ui::button(SharedString::from(format!("apply-fix-{id}-{fix_id}")))
-                            .primary()
-                            .small()
-                            .label(self.tr("apply"))
-                            .disabled(!met || applying)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.apply_fix(vec![id], fix_id.clone(), window, cx)
-                            }))
+                    .child(match undo {
+                        Some(undo) => undo,
+                        None => {
+                            let fix_id = fix_id.clone();
+                            ui::button(SharedString::from(format!("apply-fix-{id}-{fix_id}")))
+                                .primary()
+                                .small()
+                                .label(self.tr("apply"))
+                                .disabled(!met || applying)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.apply_fix(vec![id], fix_id.clone(), window, cx)
+                                }))
+                                .into_any_element()
+                        }
                     });
                 let mut body = vec![header.into_any_element()];
                 if !met {

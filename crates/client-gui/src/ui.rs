@@ -15,7 +15,7 @@ use tw_client::loglevel::Level;
 /// A button that is as wide as its label, wherever it stands. In a column a plain button
 /// would stretch across the whole window.
 pub fn button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).small().self_start()
+    Button::new(id).cursor_pointer().small().self_start()
 }
 
 pub fn text(cx: &App, value: impl Into<SharedString>) -> Div {

@@ -706,7 +706,10 @@ impl Twc {
                             )
                             .child(ui::muted(cx, why)),
                     )
-                    // The reboot is the person's own act: there is nowhere to send them.
+                    // There is nowhere to send them for a reboot: the button is here.
+                    .when(tab == "history", |d| {
+                        d.child(self.reboot_button(id, "todo", cx))
+                    })
                     .when(tab != "history", |d| {
                         d.child(
                             ui::button(SharedString::from(format!("todo-{id}-{tab}")))

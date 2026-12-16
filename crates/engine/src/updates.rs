@@ -135,7 +135,8 @@ pub fn arguments(action: &Action) -> Result<Vec<String>> {
         // One broken third-party repository must not make the whole refresh fail; what could
         // not be read is named afterwards (`unread_repositories`).
         Action::Refresh => &["update"],
-        Action::All => &["upgrade", "--no-remove", "-y"],
+        // New packages may come in (a new kernel is one); nothing is ever removed.
+        Action::All => &["upgrade", "--with-new-pkgs", "--no-remove", "-y"],
         Action::Only(_) => &["install", "--only-upgrade", "--no-remove", "-y"],
         Action::Install(_) => &["install", "--no-remove", "-y"],
         // Never `--auto-remove`: it sweeps out every package on the server that looks unused,

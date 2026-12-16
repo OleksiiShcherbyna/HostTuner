@@ -47,6 +47,8 @@ enum Command {
         #[command(subcommand)]
         action: remote::WebAction,
     },
+    /// Restart the server itself, after the word REBOOT.
+    Reboot,
     /// Read-only advice about running Docker containers.
     Containers {
         #[arg(long)]
@@ -470,6 +472,7 @@ fn main() -> anyhow::Result<()> {
         Command::Alerts { action } => remote::alerts_command(action)?,
         Command::System { action } => remote::system_command(action)?,
         Command::Compose { action } => remote::compose_command(action)?,
+        Command::Reboot => remote::reboot_command()?,
         Command::Web { action } => remote::web_command(action)?,
         Command::Tree { path } => remote::tree_command(&path)?,
         Command::Delete { path } => remote::delete_command(&path)?,

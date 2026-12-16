@@ -167,6 +167,7 @@ fn entry(shown: &Value, name: &str) -> Option<Value> {
 
 fn icon_button(key: String, icon: &str, tip: String, color: gpui::Hsla) -> Button {
     Button::new(SharedString::from(key))
+        .cursor_pointer()
         .xsmall()
         .ghost()
         .icon(ui::icon(icon, 14., color))
@@ -414,6 +415,7 @@ impl Twc {
         cx: &mut Context<Self>,
     ) -> Button {
         Button::new(SharedString::from(key))
+            .cursor_pointer()
             .xsmall()
             .label(label)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -583,6 +585,7 @@ impl Twc {
             .w_full()
             .child(
                 Button::new(SharedString::from(format!("fm-back-{id}")))
+                    .cursor_pointer()
                     .small()
                     .icon(ui::icon("arrow-left", 14., cx.theme().foreground))
                     .tooltip(self.tr("fmBack"))
@@ -613,6 +616,7 @@ impl Twc {
             )
             .child(
                 Button::new(SharedString::from(format!("fm-go-{id}")))
+                    .cursor_pointer()
                     .small()
                     .label(self.tr("fmGo"))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -670,6 +674,7 @@ impl Twc {
                 .child(div().w(px(200.)).child(Input::new(&name_input).small()))
                 .child(
                     Button::new(SharedString::from(format!("fm-newfile-{id}")))
+                        .cursor_pointer()
                         .small()
                         .label(self.tr("fmNewFile"))
                         .icon(ui::icon("file-plus", 14., cx.theme().foreground))
@@ -693,6 +698,7 @@ impl Twc {
                 )
                 .child(
                     Button::new(SharedString::from(format!("fm-mkdir-{id}")))
+                        .cursor_pointer()
                         .small()
                         .label(self.tr("fmNewFolder"))
                         .icon(ui::icon("folder-plus", 14., cx.theme().foreground))
@@ -716,6 +722,7 @@ impl Twc {
                 )
                 .child(
                     Button::new(SharedString::from(format!("fm-upload-{id}")))
+                        .cursor_pointer()
                         .small()
                         .label(self.tr("fmUpload"))
                         .icon(ui::icon("upload", 14., cx.theme().foreground))
@@ -746,6 +753,7 @@ impl Twc {
 
     fn checkbox_hidden(&self, id: u64, on: bool, cx: &mut Context<Self>) -> AnyElement {
         Button::new(SharedString::from(format!("fm-hidden-{id}")))
+            .cursor_pointer()
             .small()
             .label(self.tr("fmHidden"))
             .when(on, |b| b.primary())
@@ -768,6 +776,7 @@ impl Twc {
         let writable = browser.shown["writable"] == true;
         let button = |key: &str, label: String, icon: &str, cx: &mut Context<Self>| {
             Button::new(SharedString::from(format!("fm-all-{key}-{id}")))
+                .cursor_pointer()
                 .small()
                 .label(label)
                 .icon(ui::icon(icon, 14., cx.theme().foreground))
@@ -842,6 +851,7 @@ impl Twc {
         let chips = ui::row().children(folders.into_iter().enumerate().map(|(at, folder)| {
             let input = browser.inputs[2].clone();
             Button::new(SharedString::from(format!("fm-to-{id}-{at}")))
+                .cursor_pointer()
                 .small()
                 .ghost()
                 .label(folder.clone())
@@ -865,6 +875,7 @@ impl Twc {
         let buttons = ui::row()
             .child(
                 Button::new(SharedString::from(format!("fm-ok-{id}")))
+                    .cursor_pointer()
                     .small()
                     .primary()
                     .label(self.tr(if copy { "fmCopy" } else { "fmMove" }))
@@ -907,6 +918,7 @@ impl Twc {
 
     fn close_button(&self, id: u64, label: String, cx: &mut Context<Self>) -> Button {
         Button::new(SharedString::from(format!("fm-close-{id}")))
+            .cursor_pointer()
             .small()
             .label(label)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -945,6 +957,7 @@ impl Twc {
             .child(self.close_button(id, self.tr("fmClose"), cx))
             .child(
                 Button::new(SharedString::from(format!("fm-get-{id}")))
+                    .cursor_pointer()
                     .small()
                     .label(self.tr("fmDownload"))
                     .icon(ui::icon("download", 14., cx.theme().foreground))
@@ -961,6 +974,7 @@ impl Twc {
             let target = path.clone();
             top = top.child(
                 Button::new(SharedString::from(format!("fm-save-{id}")))
+                    .cursor_pointer()
                     .small()
                     .primary()
                     .label(self.tr("fmSave"))
@@ -984,6 +998,7 @@ impl Twc {
         if writable && found["kind"] != "link" {
             let change = |key: &str, label: String| {
                 Button::new(SharedString::from(format!("fm-{key}-{id}")))
+                    .cursor_pointer()
                     .small()
                     .label(label)
             };
@@ -1167,6 +1182,7 @@ impl Twc {
             .border_color(theme.border)
             .child(
                 Checkbox::new(SharedString::from(format!("fm-tick-all-{id}")))
+                    .cursor_pointer()
                     .checked(every)
                     .on_click(cx.listener(move |this, on: &bool, _, cx| {
                         if let Some(b) = this.file_views.get_mut(&id) {
@@ -1300,6 +1316,7 @@ impl Twc {
                     );
                 h_flex()
                     .id(SharedString::from(format!("fm-row-{id}-{name}")))
+                    .cursor_pointer()
                     .w_full()
                     .h(px(30.))
                     .flex_none()
@@ -1312,6 +1329,7 @@ impl Twc {
                     .hover(|r| r.bg(theme.accent))
                     .child(
                         Checkbox::new(SharedString::from(format!("fm-tick-{id}-{name}")))
+                            .cursor_pointer()
                             .checked(chosen)
                             .on_click(cx.listener(move |this, on: &bool, _, cx| {
                                 if let Some(b) = this.file_views.get_mut(&id) {
@@ -1390,6 +1408,7 @@ impl Twc {
                     ))
                     .child(
                         Button::new("fm-more")
+                            .cursor_pointer()
                             .xsmall()
                             .label(self.tr("fmMore"))
                             .on_click(cx.listener(move |this, _, _, cx| {

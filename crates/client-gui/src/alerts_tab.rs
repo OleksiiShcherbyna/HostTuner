@@ -124,6 +124,7 @@ impl Twc {
             ui::row()
                 .child(
                     Checkbox::new(SharedString::from(format!("al-{key}-{id}")))
+                        .cursor_pointer()
                         .checked(checked)
                         .on_click(cx.listener(move |this, value: &bool, _, cx| {
                             if let Some(form) = this.alert_forms.get_mut(&id) {
@@ -159,6 +160,7 @@ impl Twc {
             .into_any_element(),
         );
         let save = Button::new(SharedString::from(format!("al-save-{id}")))
+            .cursor_pointer()
             .primary()
             .label(self.tr(if on { "alSave" } else { "alOn" }))
             .on_click(cx.listener(move |this, _, window, cx| {

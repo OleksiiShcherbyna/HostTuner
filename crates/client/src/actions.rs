@@ -289,6 +289,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "backup-setup" | "backup-off" => vec!["BACKUP"],
         "alerts-set" | "alerts-off" => vec!["ALERTS"],
         "proc-stop" => vec!["STOP"],
+        "reboot" => vec!["REBOOT"],
         "cert-renew" => vec!["RENEW"],
         "site-add" | "site-remove" => vec!["SITE"],
         "compose-save" => vec!["SAVE"],
@@ -639,6 +640,10 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         }
         "alerts" => list(&["alerts", "status", "--json"]),
         "system" => list(&["system", "list", "--json"]),
+        "reboot" => {
+            output = Output::Text;
+            list(&["reboot"])
+        }
         "web" => list(&["web", "list", "--json"]),
         "cert-renew" => {
             output = Output::Text;
@@ -1007,7 +1012,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner"
         | "alerts-set" | "alerts-off" | "proc-stop" | "compose-save" | "compose-apply"
         | "compose-update" | "compose-restart" | "compose-back" | "cert-renew" | "site-add"
-        | "site-remove" => words,
+        | "site-remove" | "reboot" => words,
         _ => Vec::new(),
     };
     Ok(Step {

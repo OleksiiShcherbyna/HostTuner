@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- A button to reboot the server where a reboot is asked for (`tw reboot`).
+- Upgrading everything also installs kernels that need new packages; nothing is removed.
+- A long confirmation scrolls and its buttons stay in sight; an applied fix says so and can be undone.
+- A hand pointer over what can be pressed; thin scrollbars that fade away.
 - The window code of the tabs is split into one file per subject.
 - New "Sites and certificates" tab and `tw web`: the sites of Nginx and Caddy, days left on certificates, renewing one, adding a site with its certificate.
 - Docker Compose: restart a project, update its images, edit its file; a change that does not come up is taken back. Also `tw compose`.

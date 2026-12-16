@@ -473,6 +473,22 @@ pub fn web_command(action: WebAction) -> Result<()> {
     }
 }
 
+/// The reboot waits a few seconds, so that the answer still gets back.
+pub fn reboot_command() -> Result<()> {
+    crate::require_root()?;
+    confirmed("REBOOT", "Restart this server now?", || {
+        let done = std::process::Command::new("systemd-run")
+            .args(["--on-active=5", "systemctl", "reboot"])
+            .output()?;
+        anyhow::ensure!(
+            done.status.success(),
+            "The restart could not be scheduled: {}",
+            String::from_utf8_lossy(&done.stderr).trim()
+        );
+        Ok("The server restarts in a few seconds.".to_owned())
+    })
+}
+
 #[derive(clap::Subcommand)]
 pub enum SystemAction {
     /// The busiest processes and the listening ports.
@@ -1686,6 +1702,7 @@ pub fn fix_list_json() -> Result<()> {
                 "preview": fixes::preview(root, f.id, &fixes::RealSsh)
                     .unwrap_or_else(|e| format!("{e:#}")),
                 "met": conditions.is_ok(),
+                "applied": fixes::applied(root, f.id),
                 "reason": conditions.err().map(|e| format!("{e:#}")),
             })
         })

@@ -323,6 +323,7 @@ impl Render for Welcome {
         }
         form = form.child(
             gpui_component::checkbox::Checkbox::new("welcome-remember")
+                .cursor_pointer()
                 .label(t(lang, "rememberMe"))
                 .checked(self.remember)
                 .on_click(cx.listener(|this, v: &bool, _, cx| {
@@ -332,6 +333,7 @@ impl Render for Welcome {
         );
         form = form.child(
             Button::new("welcome-go")
+                .cursor_pointer()
                 .primary()
                 .large()
                 .w_full()
@@ -341,6 +343,7 @@ impl Render for Welcome {
         if !registering {
             form = form.child(
                 Button::new("welcome-forgot")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .self_center()

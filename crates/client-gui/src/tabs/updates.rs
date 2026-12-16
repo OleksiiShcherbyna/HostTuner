@@ -187,6 +187,11 @@ impl Twc {
         let packages = list(&result["packages"]);
         if result["reboot_required"] == true {
             out.push(ui::banner(cx, self.tr("reboot"), false).into_any_element());
+            out.push(
+                ui::row()
+                    .child(self.reboot_button(id, "updates", cx))
+                    .into_any_element(),
+            );
         }
         if packages.is_empty() {
             out.push(

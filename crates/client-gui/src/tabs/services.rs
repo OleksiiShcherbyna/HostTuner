@@ -98,6 +98,14 @@ impl Twc {
             )
             .into_any_element(),
         );
+        // What cannot be restarted alone restarts with the server.
+        if services.iter().any(|x| x["may_restart"] != true) {
+            out.push(
+                ui::row()
+                    .child(self.reboot_button(id, "services", cx))
+                    .into_any_element(),
+            );
+        }
         out
     }
 

@@ -269,6 +269,7 @@ impl Render for SettingsView {
                 ui::row()
                     .child(
                         Button::new("look-reset")
+                            .cursor_pointer()
                             .label(reset_label.clone())
                             .on_click(move |_, _, cx| {
                                 owner.update(cx, |this, cx| {
@@ -334,6 +335,7 @@ impl Render for SettingsView {
                         let (check, install) = (owner_check.clone(), owner_install.clone());
                         let mut buttons = ui::row().child(
                             Button::new("up-check")
+                                .cursor_pointer()
                                 .label(check_label.clone())
                                 .loading(busy)
                                 .on_click(move |_, _, cx| {
@@ -347,6 +349,7 @@ impl Render for SettingsView {
                         if newer {
                             buttons = buttons.child(
                                 Button::new("up-now")
+                                    .cursor_pointer()
                                     .primary()
                                     .label(now_label.clone())
                                     .on_click(move |_, window, cx| {
@@ -378,6 +381,7 @@ impl Render for SettingsView {
                     .child(ui::text(cx, support_note.clone()))
                     .child(
                         Button::new("support-open")
+                            .cursor_pointer()
                             .primary()
                             .label(support_label.clone())
                             .on_click(|_, _, cx| cx.open_url(menus::SUPPORT)),
@@ -450,6 +454,7 @@ impl Render for SettingsView {
                             .child(
                                 ui::row().child(
                                     Button::new("open-folder")
+                                        .cursor_pointer()
                                         .label(open_label.clone())
                                         .on_click(move |_, _, cx| {
                                             cx.reveal_path(std::path::Path::new(&open))
@@ -477,6 +482,7 @@ impl Render for SettingsView {
                 for (key, label, url) in links.clone() {
                     buttons = buttons.child(
                         Button::new(key)
+                            .cursor_pointer()
                             .label(label)
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     );

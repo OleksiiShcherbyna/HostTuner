@@ -432,6 +432,35 @@ impl Twc {
         Some(ui::card(cx, None, vec![col.into_any_element()]).into_any_element())
     }
 
+    /// Asks for the word, restarts the server and says what to do next.
+    pub(crate) fn reboot_button(&self, id: u64, key: &str, cx: &mut Context<Self>) -> Button {
+        ui::button(SharedString::from(format!("reboot-{key}-{id}")))
+            .danger()
+            .label(self.tr("rbNow"))
+            .loading(self.m.is_busy(id, "reboot"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let question = this.trf("rbAsk", &[("name", this.m.name(id))]);
+                let done: Done = Box::new(move |twc, words, window, cx| {
+                    let then: Cont = Box::new(move |twc, jobs, window, cx| {
+                        if jobs.first().is_some_and(|j| j["state"] == "done") {
+                            let text = twc.tr("rbDone");
+                            twc.toast(NotificationType::Success, text, window, cx);
+                        }
+                    });
+                    twc.run("reboot", &[id], json!({}), &words, window, cx, Some(then));
+                });
+                this.consent(
+                    &["REBOOT"],
+                    vec![Block::Pre(question)],
+                    &[id],
+                    true,
+                    done,
+                    window,
+                    cx,
+                );
+            }))
+    }
+
     pub(crate) fn status_for(
         &self,
         cx: &mut Context<Self>,
@@ -456,6 +485,7 @@ impl Twc {
         change: impl Fn(&mut Twc, bool) + 'static,
     ) -> Checkbox {
         Checkbox::new(SharedString::from(key))
+            .cursor_pointer()
             .checked(on)
             .on_click(cx.listener(move |this, v: &bool, _, cx| {
                 change(this, *v);

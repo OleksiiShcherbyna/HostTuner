@@ -638,6 +638,7 @@ impl Twc {
                 .child(div().min_w_0().truncate().child(title))
                 .child(
                     Button::new(SharedString::from(format!("term-close-{id}-{number}")))
+                        .cursor_pointer()
                         .ghost()
                         .xsmall()
                         .label("✕")
@@ -658,6 +659,7 @@ impl Twc {
         }
         let tool = |key: &str, label: String, tip: String| {
             Button::new(SharedString::from(format!("term-{key}-{id}")))
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .label(label)
@@ -712,6 +714,7 @@ impl Twc {
                     .gap_0()
                     .child(
                         Button::new(SharedString::from(format!("snip-{id}-{at}")))
+                            .cursor_pointer()
                             .small()
                             .label(command)
                             .tooltip(self.tr("tmRunHint"))
@@ -725,6 +728,7 @@ impl Twc {
                     )
                     .child(
                         Button::new(SharedString::from(format!("snip-del-{id}-{at}")))
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .label("✕")
@@ -771,6 +775,7 @@ impl Twc {
                 .child(
                     ui::row().child(
                         Button::new(SharedString::from(format!("term-again-{id}")))
+                            .cursor_pointer()
                             .label(self.tr("tmAgain"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.terminal_errors.remove(&id);

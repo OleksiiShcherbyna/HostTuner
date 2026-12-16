@@ -1,6 +1,7 @@
 //! Colour themes, fonts and text sizes of the window.
 use gpui::{App, Hsla, SharedString, px};
 use gpui_component::{Theme, ThemeMode};
+use std::time::Duration;
 use tw_client::watch::Prefs;
 
 /// The usual sizes of the interface and of the terminal and editor.
@@ -254,7 +255,36 @@ pub fn apply(prefs: &Prefs, cx: &mut App) {
             t.mono_font_family = SharedString::from(mono.clone());
         }
     });
+    scrollbars(palette, cx);
     cx.refresh_windows();
+}
+
+/// Thin bars in the colour of quiet text: they come when something is scrolled or pointed at,
+/// and fade away after.
+fn scrollbars(p: &Palette, cx: &mut App) {
+    use gpui_base::{ScrollbarEntrance, ScrollbarMode, ScrollbarMotion, ScrollbarStyles};
+    let quiet: Hsla = gpui::rgb(p.quiet).into();
+    let (rest, held) = (quiet.opacity(0.35), quiet.opacity(0.65));
+    let clear = gpui::transparent_black();
+    gpui_base::Theme::global_mut(cx).scrollbar = gpui_base::ScrollbarTheme::new()
+        .with_mode(ScrollbarMode::Scrolling)
+        .with_motion(
+            ScrollbarMotion::default()
+                .with_idle(Duration::from_millis(900))
+                .with_enter(Duration::from_millis(200))
+                .with_exit(Duration::from_millis(600))
+                .with_expand(Duration::from_millis(200))
+                .with_entrance(ScrollbarEntrance::Fade),
+        )
+        .with_styles(
+            ScrollbarStyles::default()
+                .track(|s| s.bg(clear))
+                .track_hover(|s| s.bg(clear))
+                .track_active(|s| s.bg(clear))
+                .thumb(|s| s.bg(rest).width(px(4.)).inset(px(3.)).radius(px(2.)))
+                .thumb_hover(|s| s.bg(held).width(px(6.)).inset(px(2.)).radius(px(3.)))
+                .thumb_active(|s| s.bg(held).width(px(6.)).inset(px(2.)).radius(px(3.))),
+        );
 }
 
 fn colours(t: &mut Theme, p: &Palette) {

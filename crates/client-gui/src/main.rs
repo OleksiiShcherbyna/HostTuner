@@ -669,6 +669,7 @@ impl Twc {
             ui::row()
                 .child(
                     Button::new("preload-skip")
+                        .cursor_pointer()
                         .small()
                         .label(self.tr("plSkip"))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1058,6 +1059,7 @@ impl Twc {
                 )
                 .child(
                     Button::new("update-now")
+                        .cursor_pointer()
                         .primary()
                         .small()
                         .label(self.tr("updateNow"))
@@ -1067,6 +1069,7 @@ impl Twc {
                 )
                 .child(
                     Button::new("update-later")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .label(self.tr("updateLater"))
@@ -1172,6 +1175,7 @@ impl Twc {
             .when_some(self.update_button(cx), |d, b| d.child(b))
             .child(
                 Button::new("support")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(ui::icon("circle-dollar-sign", 15., cx.theme().success))
@@ -1182,6 +1186,7 @@ impl Twc {
             .child(self.notify_button(cx))
             .child(
                 Button::new("fleet")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(ui::icon("layout-grid", 14., cx.theme().foreground))
@@ -1192,6 +1197,7 @@ impl Twc {
             )
             .child(
                 Button::new("palette")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .label("⌘K")
@@ -1199,6 +1205,7 @@ impl Twc {
             )
             .child(
                 Button::new("settings")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(ui::icon("settings", 14., cx.theme().foreground))
@@ -1207,6 +1214,7 @@ impl Twc {
             )
             .child(
                 Button::new("quit")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .label(self.tr("quit"))
@@ -1231,6 +1239,7 @@ impl Twc {
             _ => ("bell-off", "notifyOff"),
         };
         Button::new("notify")
+            .cursor_pointer()
             .ghost()
             .small()
             .icon(ui::icon(icon, 14., cx.theme().foreground))
@@ -1360,6 +1369,7 @@ impl Twc {
         let group = s["group"].as_str().unwrap_or_default().to_owned();
         let categories = categories.to_vec();
         let menu = Button::new(("move", id))
+            .cursor_pointer()
             .ghost()
             .xsmall()
             .label("⋯")
@@ -1420,6 +1430,7 @@ impl Twc {
             }))
             .child(
                 Checkbox::new(("check", id))
+                    .cursor_pointer()
                     .checked(self.checked.contains(&id))
                     .on_click(cx.listener(move |this, on: &bool, _, cx| {
                         if *on {
@@ -1503,6 +1514,7 @@ impl Twc {
                 )
                 .child(
                     Button::new(gpui::SharedString::from(format!("gedit-{g}")))
+                        .cursor_pointer()
                         .ghost()
                         .xsmall()
                         .icon(ui::icon("pencil", 12., cx.theme().muted_foreground))
@@ -1514,6 +1526,7 @@ impl Twc {
                 )
                 .child(
                     Button::new(gpui::SharedString::from(format!("gdel-{g}")))
+                        .cursor_pointer()
                         .ghost()
                         .xsmall()
                         .icon(ui::icon("trash-2", 12., cx.theme().muted_foreground))
@@ -1526,6 +1539,7 @@ impl Twc {
                 )
                 .child(
                     Checkbox::new(gpui::SharedString::from(format!("gcheck-{g}")))
+                        .cursor_pointer()
                         .checked(whole)
                         .on_click(cx.listener(move |this, on: &bool, _, cx| {
                             for s in this.m.servers() {
@@ -1597,6 +1611,7 @@ impl Twc {
 
         v_flex()
             .id("sidebar")
+            .cursor_pointer()
             .w(px(match self.prefs.sidebar_width {
                 0 => SIDEBAR,
                 w => w as f32,
@@ -1614,6 +1629,7 @@ impl Twc {
                     .items_center()
                     .child(
                         Checkbox::new("check-all")
+                            .cursor_pointer()
                             .checked(all_checked)
                             .on_click(cx.listener(move |this, on: &bool, _, cx| {
                                 for id in &all_ids {
@@ -1636,6 +1652,7 @@ impl Twc {
                     .child(div().flex_1())
                     .child(
                         Button::new("add-category")
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(ui::icon("folder-plus", 14., cx.theme().foreground))
@@ -1646,6 +1663,7 @@ impl Twc {
                     )
                     .child(
                         Button::new("add-server")
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .label("+")
@@ -1663,6 +1681,7 @@ impl Twc {
                         .child(div().flex_1().min_w_0().child(Input::new(&input).small()))
                         .child(
                             Button::new("category-save")
+                                .cursor_pointer()
                                 .primary()
                                 .xsmall()
                                 .label("✓")
@@ -1672,6 +1691,7 @@ impl Twc {
                         )
                         .child(
                             Button::new("category-cancel")
+                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
                                 .label("✕")
@@ -1739,6 +1759,7 @@ impl Twc {
                     )
                     .child(
                         Button::new(("confirm", server))
+                            .cursor_pointer()
                             .primary()
                             .label(self.tr("confirmAccess"))
                             .disabled(busy)
@@ -1748,6 +1769,7 @@ impl Twc {
                     )
                     .child(
                         Button::new(("rollback", server))
+                            .cursor_pointer()
                             .danger()
                             .label(self.tr("rollback"))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1760,6 +1782,7 @@ impl Twc {
         if list.len() > 1 {
             out.push(
                 Button::new("confirm-all")
+                    .cursor_pointer()
                     .label(self.tr("confirmAll"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm_pending(list.clone(), window, cx)
@@ -1875,6 +1898,7 @@ impl Twc {
                 .child(
                     div().child(
                         Button::new("add-first")
+                            .cursor_pointer()
                             .primary()
                             .label(self.tr("add"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1928,6 +1952,7 @@ impl Twc {
             .child({
                 let s = server.clone();
                 Button::new("edit-server")
+                    .cursor_pointer()
                     .small()
                     .label(self.tr("edit"))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1936,6 +1961,7 @@ impl Twc {
             })
             .child(
                 Button::new("remove-server")
+                    .cursor_pointer()
                     .small()
                     .danger()
                     .label(self.tr("remove"))
