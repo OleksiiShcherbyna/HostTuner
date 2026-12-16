@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Containers are grouped by application (compose project), each group folding, with its CPU and how many of its containers run.
+- The tabs of a server stand in a column of their own, in four groups. The overview lists what to do, each line leading there. Disk shows a ring of what fills the system disk. Waiting says what is being waited for.
+- The bell is a menu that says what the background check is; the score history is a bar per check, or one line when it never moved.
 - Disk: the cleanup analyses fourteen kinds (apt cache, unused packages and old kernels, journal, old and very large logs, container logs, crash dumps, old temporary files, user caches, old snap revisions, Docker cache, images and stopped containers), shows what exactly would go, and cleans the ticked ones after the word CLEAN. Docker volumes are never touched. "Big folders" also lists files over 100 MB. `tw clean` takes several kinds.
 - Mac window: the server list is resized by dragging its edge (double click for the usual width); icons instead of emoji in the header and buttons.
 - Updates: "Sort by CVE" reads the changelogs of the waiting security updates and puts first what is already used in attacks (CISA KEV catalogue), then urgency and number of CVEs. `tw updates cve`.

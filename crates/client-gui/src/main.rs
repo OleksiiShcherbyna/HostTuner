@@ -20,9 +20,9 @@ use gpui_component::{
     checkbox::Checkbox,
     h_flex,
     input::InputState,
+    menu::{DropdownMenu as _, PopupMenuItem},
     notification::NotificationType,
     scroll::ScrollableElement,
-    tab::{Tab, TabBar},
     v_flex,
 };
 use serde_json::{Value, json};
@@ -48,6 +48,19 @@ Usage: twc [--bin-dir DIR]\n\n\
 
 /// Width of the server list until it is dragged.
 const SIDEBAR: f32 = 230.;
+
+/// The same tabs as they are grouped on screen.
+const GROUPS: [(&str, &[&str]); 4] = [
+    (
+        "g_state",
+        &[
+            "overview", "diagnose", "monitor", "logs", "history", "report",
+        ],
+    ),
+    ("g_security", &["security", "access", "updates"]),
+    ("g_care", &["disk", "services", "containers", "programs"]),
+    ("g_tune", &["tune", "kernel"]),
+];
 
 /// The tabs of one server, in order.
 pub const TABS: [&str; 15] = [
@@ -972,33 +985,7 @@ impl Twc {
             )
             .child(div().flex_1())
             .when_some(self.update_button(cx), |d, b| d.child(b))
-            .child(
-                Button::new("notify")
-                    .ghost()
-                    .small()
-                    .icon(ui::icon(
-                        if self.prefs.notify_minutes == 0 {
-                            "bell-off"
-                        } else {
-                            "bell"
-                        },
-                        14.,
-                        cx.theme().foreground,
-                    ))
-                    .label(self.tr(match self.prefs.notify_minutes {
-                        15 => "notify15",
-                        60 => "notify60",
-                        360 => "notify360",
-                        _ => "notifyOff",
-                    }))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.prefs = this.prefs.next();
-                        this.prefs.save(&state::config_dir());
-                        let hint = this.tr("notifyHint");
-                        this.toast(NotificationType::Info, hint, window, cx);
-                        cx.notify();
-                    })),
-            )
+            .child(self.notify_button(cx))
             .child(
                 Button::new("fleet")
                     .ghost()
@@ -1037,6 +1024,52 @@ impl Twc {
                         cx.quit()
                     }),
             )
+            .into_any_element()
+    }
+
+    /// The bell: background checks. A menu with the choices, each said in words.
+    fn notify_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.prefs.notify_minutes;
+        let lang = self.m.lang;
+        let owner = cx.entity();
+        let (icon, key) = match current {
+            15 => ("bell", "notify15"),
+            60 => ("bell", "notify60"),
+            360 => ("bell", "notify360"),
+            _ => ("bell-off", "notifyOff"),
+        };
+        Button::new("notify")
+            .ghost()
+            .small()
+            .icon(ui::icon(icon, 14., cx.theme().foreground))
+            .label(self.tr(key))
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.label(t(lang, "notifyTitle"));
+                for (minutes, key) in [
+                    (0, "notifyOff"),
+                    (15, "notify15"),
+                    (60, "notify60"),
+                    (360, "notify360"),
+                ] {
+                    let owner = owner.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(t(lang, key))
+                            .checked(current == minutes)
+                            .on_click(move |_, window, cx| {
+                                owner.update(cx, |this, cx| {
+                                    this.prefs.notify_minutes = minutes;
+                                    this.prefs.save(&state::config_dir());
+                                    if minutes > 0 {
+                                        let hint = this.tr("notifyHint");
+                                        this.toast(NotificationType::Info, hint, window, cx);
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu.separator().label(t(lang, "notifyWhat"))
+            })
             .into_any_element()
     }
 
@@ -1539,20 +1572,6 @@ impl Twc {
             let message = error_text(self.m.lang, server["message"].as_str().unwrap_or_default());
             body = body.child(ui::banner(cx, message, true));
         }
-        let lang = self.m.lang;
-        body = body.child(
-            TabBar::new("tabs")
-                .menu(true)
-                .selected_index(self.tab)
-                .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                    this.tab = *ix;
-                    cx.notify();
-                }))
-                .children(
-                    TABS.iter()
-                        .map(|key| Tab::new().label(t(lang, &format!("t_{key}")))),
-                ),
-        );
         // Reading is safe, so a tab fills itself the first time it is opened.
         let auto = match TABS[self.tab] {
             "overview" if server["checked"].as_u64().unwrap_or(0) == 0 => Some("overview"),
@@ -1583,6 +1602,64 @@ impl Twc {
         }
         body.children(self.tab_content(&server, window, cx))
             .into_any_element()
+    }
+
+    /// The tabs of a server, in groups. ⌘1… ⌘0 still follow the order of `TABS`.
+    fn nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let mut column = v_flex()
+            .id("nav")
+            .w(px(190.))
+            .flex_none()
+            .h_full()
+            .p_2()
+            .gap_px()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .overflow_y_scrollbar();
+        for (group, tabs) in GROUPS {
+            column = column.child(
+                div()
+                    .px_2()
+                    .pt_3()
+                    .pb_1()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.tr(group).to_uppercase()),
+            );
+            for tab in tabs {
+                let Some(index) = TABS.iter().position(|t| t == tab) else {
+                    continue;
+                };
+                let (icon, color) = tabs::tab_look(tab);
+                let active = self.tab == index;
+                column = column.child(
+                    h_flex()
+                        .id(gpui::SharedString::from(format!("nav-{tab}")))
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .items_center()
+                        .cursor_pointer()
+                        .when(active, |d| d.bg(cx.theme().list_active))
+                        .hover(|d| d.bg(cx.theme().list_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.tab = index;
+                            cx.notify();
+                        }))
+                        .child(ui::icon(icon, 15., gpui::rgb(color).into()))
+                        .child(
+                            div()
+                                .text_sm()
+                                .truncate()
+                                .text_color(cx.theme().foreground)
+                                .child(self.tr(&format!("t_{tab}"))),
+                        ),
+                );
+            }
+        }
+        column.into_any_element()
     }
 
     fn confirm_remove(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -1673,6 +1750,12 @@ impl Render for Twc {
         let header = self.header(cx);
         let sidebar = self.sidebar(cx);
         let main = self.main_view(window, cx);
+        // The tabs stand beside the list, only while one server is on screen.
+        let one = !self.m.servers().is_empty()
+            && self.checked.len() <= 1
+            && self.fleet != Some(self.selected)
+            && self.selected.is_some();
+        let nav = one.then(|| self.nav(cx));
         // The edge of the list: drag to resize, double click for the usual width.
         let edge = div()
             .id("sidebar-edge")
@@ -1754,6 +1837,7 @@ impl Render for Twc {
                     .min_h_0()
                     .child(sidebar)
                     .child(edge)
+                    .children(nav)
                     .child(
                         div()
                             .id("main")
