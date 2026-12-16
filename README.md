@@ -1,6 +1,13 @@
 # Tunewright (`tw`)
 
-One Rust binary for checking and carefully tuning Ubuntu 24.04 and Debian 13 servers (x86-64, and aarch64 for Multipass on Apple Silicon). It checks, measures, tunes, proves the effect with before/after charts, and rolls back. It covers diagnostics, profiles (web, low-latency, database, file server, Ethereum node), a security audit with one-at-a-time fixes, repeated benchmarks with reports, a guided wizard, and a careful custom-kernel workflow. Later stages are described in [ROADMAP.md](ROADMAP.md).
+Tunewright checks, secures, maintains and carefully tunes Ubuntu 24.04 and Debian 13 servers (x86-64, and aarch64 for Multipass on Apple Silicon). Use it on the server itself (`sudo tw`: commands and a full-screen program) or from your own computer through `twc`, a window for macOS and Linux that works over SSH.
+
+- **Check**: diagnostics, live graphs, the journal, what has failed, a report in HTML or PDF.
+- **Security**: an audit with one-at-a-time fixes, a selection of CIS recommendations, security updates sorted by CVE, SSH keys and the firewall.
+- **Maintain**: updates and programs, disk cleanup and the folder tree, log rotation, nightly backups, services and containers.
+- **Tune**: profiles (web, low-latency, database, file server, Ethereum node), repeated benchmarks with before/after charts, a guided wizard, a careful custom-kernel workflow.
+
+A change shows what it will do first and asks you to type a word. Settings changes can be rolled back; removing packages and deleting data cannot.
 
 ## Screenshots
 
