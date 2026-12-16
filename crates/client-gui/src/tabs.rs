@@ -193,7 +193,9 @@ impl Twc {
             "history" => self.history_tab(id, cx),
             _ => self.report_tab(id, server, cx),
         };
-        body.insert(0, self.page_header(tab, cx));
+        if tab != "terminal" {
+            body.insert(0, self.page_header(tab, cx));
+        }
         body
     }
 

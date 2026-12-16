@@ -1,15 +1,17 @@
 //! A shell on the server, inside the window: the system `ssh` under a pseudo-terminal, and its
-//! screen drawn here.
+//! screen drawn here, cell by cell.
 use crate::{Twc, ui};
 use gpui::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Font, FontStyle,
-    FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
-    ScrollEvent, SharedString, Styled as _, StyledText, UnderlineStyle, Window, canvas, div, px,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Font,
+    FontFallbacks, FontStyle, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder,
+    Pixels, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, TextAlign,
+    TextRun, UnderlineStyle, Window, canvas, div, fill, point, px, size,
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
+    h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -31,6 +33,16 @@ const SCROLLBACK: usize = 5000;
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The name the shell gives its window.
+#[derive(Default)]
+struct Title(String);
+
+impl vt100::Callbacks for Title {
+    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
+        self.0 = String::from_utf8_lossy(title).chars().take(40).collect();
+    }
 }
 
 struct Pipe {
@@ -77,7 +89,7 @@ pub struct Session {
     selection: Option<((u16, u16), (u16, u16))>,
     selecting: bool,
     geometry: Arc<Mutex<Geometry>>,
-    parser: Arc<Mutex<vt100::Parser>>,
+    parser: Arc<Mutex<vt100::Parser<Title>>>,
     pipe: Arc<Mutex<Pipe>>,
     child: Box<dyn Child + Send + Sync>,
     dirty: Arc<AtomicBool>,
@@ -115,7 +127,12 @@ fn open(command: std::process::Command, focus: FocusHandle) -> Result<Session, S
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
-    let parser = Arc::new(Mutex::new(vt100::Parser::new(size.0, size.1, SCROLLBACK)));
+    let parser = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(
+        size.0,
+        size.1,
+        SCROLLBACK,
+        Title::default(),
+    )));
     let dirty = Arc::new(AtomicBool::new(true));
     let closed = Arc::new(AtomicBool::new(false));
     let (screen, changed, ended) = (parser.clone(), dirty.clone(), closed.clone());
@@ -179,72 +196,211 @@ fn color(c: vt100::Color) -> Option<Hsla> {
     }
 }
 
-/// One line of the screen as text with its colours.
-#[allow(clippy::too_many_arguments)]
-fn line(
-    screen: &vt100::Screen,
-    row: u16,
-    cursor: Option<u16>,
-    foreground: Hsla,
-    background: Hsla,
-    light: bool,
-    marked: Option<(u16, u16)>,
+/// One character cell as it is to be drawn.
+struct Cell {
+    col: u16,
+    text: String,
+    wide: bool,
+    front: Hsla,
+    back: Option<Hsla>,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+}
+
+struct Colours {
+    front: Hsla,
+    back: Hsla,
     mark: Hsla,
-) -> StyledText {
-    let mut text = String::new();
-    let mut runs: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
-    for col in 0..screen.size().1 {
-        let Some(cell) = screen.cell(row, col) else {
-            break;
-        };
-        if cell.is_wide_continuation() {
-            continue;
+    cursor: Hsla,
+    light: bool,
+}
+
+/// What is on the screen now, with the cursor and the marked part painted in.
+fn snapshot(
+    screen: &vt100::Screen,
+    cursor: Option<(u16, u16)>,
+    selection: Option<((u16, u16), (u16, u16))>,
+    colours: &Colours,
+) -> Vec<Vec<Cell>> {
+    let (rows, cols) = screen.size();
+    (0..rows)
+        .map(|row| {
+            (0..cols)
+                .filter_map(|col| {
+                    let cell = screen.cell(row, col)?;
+                    if cell.is_wide_continuation() {
+                        return None;
+                    }
+                    let (mut front, mut back) = (color(cell.fgcolor()), color(cell.bgcolor()));
+                    // Colours made for a dark ground are too pale on a light one.
+                    if colours.light && back.is_none() {
+                        front = front.map(|c| Hsla {
+                            l: c.l.min(0.38),
+                            ..c
+                        });
+                    }
+                    if cell.inverse() {
+                        (front, back) = (
+                            Some(back.unwrap_or(colours.back)),
+                            Some(front.unwrap_or(colours.front)),
+                        );
+                    }
+                    if cursor == Some((row, col)) {
+                        (front, back) = (Some(colours.back), Some(colours.cursor));
+                    }
+                    let marked = selection.is_some_and(|((r1, c1), (r2, c2))| {
+                        (row, col) >= (r1, c1) && (row, col) < (r2, c2)
+                    });
+                    if marked {
+                        back = Some(colours.mark);
+                    }
+                    let mut front = front.unwrap_or(colours.front);
+                    if cell.dim() {
+                        front = front.opacity(0.6);
+                    }
+                    let text = cell.contents().to_owned();
+                    if text.is_empty() && back.is_none() {
+                        return None;
+                    }
+                    Some(Cell {
+                        col,
+                        text,
+                        wide: cell.is_wide(),
+                        front,
+                        back,
+                        bold: cell.bold(),
+                        italic: cell.italic(),
+                        underline: cell.underline(),
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The slanted and rounded ends of the segments of a fancy prompt, drawn to the full height of
+/// the line so that they meet their segment without a gap. True when `glyph` was one of them.
+fn separator(glyph: &str, at: Bounds<Pixels>, color: Hsla, window: &mut Window) -> bool {
+    let (left, right) = (at.left(), at.right());
+    let (top, bottom) = (at.top(), at.bottom());
+    let middle = top + at.size.height / 2.;
+    let mut path = PathBuilder::fill();
+    match glyph {
+        "\u{e0b0}" => {
+            path.move_to(point(left, top));
+            path.line_to(point(right, middle));
+            path.line_to(point(left, bottom));
         }
-        let start = text.len();
-        match cell.contents() {
-            "" => text.push(' '),
-            contents => text.push_str(contents),
+        "\u{e0b2}" => {
+            path.move_to(point(right, top));
+            path.line_to(point(left, middle));
+            path.line_to(point(right, bottom));
         }
-        let (mut front, mut back) = (color(cell.fgcolor()), color(cell.bgcolor()));
-        // Colours made for a dark ground are too pale on a light one.
-        if light && back.is_none() {
-            front = front.map(|c| Hsla {
-                l: c.l.min(0.38),
-                ..c
-            });
+        "\u{e0b4}" => {
+            path.move_to(point(left, top));
+            path.curve_to(point(right, middle), point(right, top));
+            path.curve_to(point(left, bottom), point(right, bottom));
         }
-        if cell.inverse() != (cursor == Some(col)) {
-            (front, back) = (
-                Some(back.unwrap_or(background)),
-                Some(front.unwrap_or(foreground)),
+        "\u{e0b6}" => {
+            path.move_to(point(right, top));
+            path.curve_to(point(left, middle), point(left, top));
+            path.curve_to(point(right, bottom), point(left, bottom));
+        }
+        _ => return false,
+    }
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+    true
+}
+
+/// Every cell at its own place: grounds first, so that no seam shows between neighbours.
+#[allow(clippy::too_many_arguments)]
+fn paint(
+    rows: &[Vec<Cell>],
+    bounds: Bounds<Pixels>,
+    wide: f32,
+    high: f32,
+    font: &Font,
+    font_size: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let x = |col: u16| bounds.left() + px((f32::from(col) * wide).floor());
+    for (row, cells) in rows.iter().enumerate() {
+        let y = bounds.top() + px(row as f32 * high);
+        let mut i = 0;
+        while i < cells.len() {
+            let Some(back) = cells[i].back else {
+                i += 1;
+                continue;
+            };
+            let start = cells[i].col;
+            let mut end = start + if cells[i].wide { 2 } else { 1 };
+            i += 1;
+            while i < cells.len() && cells[i].col == end && cells[i].back == Some(back) {
+                end += if cells[i].wide { 2 } else { 1 };
+                i += 1;
+            }
+            window.paint_quad(fill(
+                Bounds::new(point(x(start), y), size(x(end) - x(start), px(high))),
+                back,
+            ));
+        }
+        for cell in cells {
+            if cell.text.is_empty() || cell.text == " " {
+                continue;
+            }
+            let span = if cell.wide { 2 } else { 1 };
+            let at = Bounds::new(
+                point(x(cell.col), y),
+                size(x(cell.col + span) - x(cell.col), px(high)),
             );
-        }
-        if cell.dim() {
-            front = Some(front.unwrap_or(foreground).opacity(0.6));
-        }
-        if marked.is_some_and(|(from, to)| col >= from && col < to) {
-            back = Some(mark);
-        }
-        let style = HighlightStyle {
-            color: front,
-            background_color: back,
-            font_weight: cell.bold().then_some(FontWeight::BOLD),
-            font_style: cell.italic().then_some(FontStyle::Italic),
-            underline: cell.underline().then_some(UnderlineStyle {
-                thickness: px(1.),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        if style == HighlightStyle::default() {
-            continue;
-        }
-        match runs.last_mut() {
-            Some((range, last)) if range.end == start && *last == style => range.end = text.len(),
-            _ => runs.push((start..text.len(), style)),
+            if separator(&cell.text, at, cell.front, window) {
+                continue;
+            }
+            let mut font = font.clone();
+            if cell.bold {
+                font.weight = FontWeight::BOLD;
+            }
+            if cell.italic {
+                font.style = FontStyle::Italic;
+            }
+            let run = TextRun {
+                len: cell.text.len(),
+                font,
+                color: cell.front,
+                background_color: None,
+                underline: cell.underline.then_some(UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(
+                SharedString::from(cell.text.clone()),
+                font_size,
+                &[run],
+                None,
+            );
+            let _ = line.paint(at.origin, px(high), TextAlign::Left, None, window, cx);
         }
     }
-    StyledText::new(text).with_highlights(runs)
+}
+
+/// The fonts that hold the icons of fancy prompts, among those installed.
+pub fn icon_fonts(cx: &App) -> Vec<String> {
+    let mut found: Vec<String> = cx
+        .text_system()
+        .all_font_names()
+        .into_iter()
+        .filter(|n| n.contains("Nerd Font") || n.ends_with(" NF") || n.ends_with(" NFM"))
+        .collect();
+    // The set with nothing but symbols first, then the fixed-width ones.
+    found.sort_by_key(|n| (!n.starts_with("Symbols"), !n.ends_with("Mono"), n.clone()));
+    found
 }
 
 /// The marked part in reading order: from the first cell to one past the last.
@@ -430,51 +586,120 @@ impl Twc {
         cx.notify();
     }
 
-    fn terminal_tabs(&self, id: u64, cx: &mut Context<Self>) -> AnyElement {
-        let mut bar = ui::row().gap_1().flex_wrap();
+    fn toggle_full(&mut self, cx: &mut Context<Self>) {
+        self.term_full = !self.term_full;
+        cx.notify();
+    }
+
+    /// The strip of tabs on top of the screen, with what concerns the whole terminal.
+    fn terminal_tabs(&self, id: u64, full: bool, cx: &mut Context<Self>) -> AnyElement {
         let shells = self.terminals.get(&id);
+        let theme = cx.theme();
+        let (ground, accent) = (theme.background, theme.primary);
+        let (bright, quiet, hover) = (theme.foreground, theme.muted_foreground, theme.list_hover);
+        let mut strip = h_flex()
+            .w_full()
+            .items_end()
+            .gap_1()
+            .px_2()
+            .pt_1p5()
+            .bg(theme.title_bar);
         for (at, session) in shells.iter().flat_map(|s| s.list.iter().enumerate()) {
             let active = shells.is_some_and(|s| s.active == at);
             let gone = session.closed.load(Ordering::Acquire);
             let number = session.number;
-            let title = format!(
-                "{} {number}{}",
-                self.tr("tmTab"),
-                if gone { " ×" } else { "" }
-            );
-            let mut tab = Button::new(SharedString::from(format!("term-tab-{id}-{number}")))
-                .small()
-                .label(title)
+            let named = locked(&session.parser).callbacks().0.clone();
+            let title = if named.is_empty() {
+                format!("{} {number}", self.tr("tmTab"))
+            } else {
+                named
+            };
+            let dot = if gone {
+                cx.theme().danger
+            } else {
+                cx.theme().success
+            };
+            let mut tab = h_flex()
+                .id(SharedString::from(format!("term-tab-{id}-{number}")))
+                .gap_2()
+                .items_center()
+                .h(px(32.))
+                .pl_3()
+                .pr_1()
+                .max_w(px(260.))
+                .rounded_t_md()
+                .border_t_2()
+                .cursor_pointer()
+                .text_sm()
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.show_terminal(id, at, window, cx)),
-                );
-            if active {
-                tab = tab.primary();
-            }
-            bar = bar.child(
-                ui::row().gap_0().child(tab).child(
+                )
+                .child(div().size(px(7.)).flex_none().rounded_full().bg(dot))
+                .child(div().min_w_0().truncate().child(title))
+                .child(
                     Button::new(SharedString::from(format!("term-close-{id}-{number}")))
                         .ghost()
                         .xsmall()
                         .label("✕")
                         .tooltip(self.tr("tmClose"))
                         .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
                             this.close_terminal(id, at, window, cx)
                         })),
-                ),
-            );
+                );
+            tab = if active {
+                tab.bg(ground).border_color(accent).text_color(bright)
+            } else {
+                tab.border_color(gpui::transparent_black())
+                    .text_color(quiet)
+                    .hover(|d| d.bg(hover))
+            };
+            strip = strip.child(tab);
         }
-        bar.child(
-            Button::new(SharedString::from(format!("term-new-{id}")))
+        let tool = |key: &str, label: String, tip: String| {
+            Button::new(SharedString::from(format!("term-{key}-{id}")))
                 .ghost()
                 .small()
-                .label("+")
-                .tooltip(self.tr("tmNew"))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.start_terminal(id, window, cx)),
-                ),
-        )
-        .into_any_element()
+                .label(label)
+                .tooltip(tip)
+        };
+        strip
+            .child(
+                div()
+                    .pb_1()
+                    .child(tool("new", "+".into(), self.tr("tmNew")).on_click(
+                        cx.listener(move |this, _, window, cx| this.start_terminal(id, window, cx)),
+                    )),
+            )
+            .child(div().flex_1())
+            .child(
+                h_flex()
+                    .gap_1()
+                    .pb_1()
+                    .child(
+                        tool("smaller", "A−".into(), self.tr("tmSmaller"))
+                            .on_click(cx.listener(|this, _, _, cx| this.zoom_terminal(-1, cx))),
+                    )
+                    .child(
+                        tool("bigger", "A+".into(), self.tr("tmBigger"))
+                            .on_click(cx.listener(|this, _, _, cx| this.zoom_terminal(1, cx))),
+                    )
+                    .child(
+                        tool("copy", self.tr("tmCopyShort"), self.tr("tmCopy")).on_click(
+                            cx.listener(move |this, _, _, cx| this.terminal_copy(id, cx)),
+                        ),
+                    )
+                    .child(
+                        tool(
+                            "full",
+                            self.tr(if full { "tmShrink" } else { "tmFull" }),
+                            "⌘⏎".into(),
+                        )
+                        .primary()
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_full(cx))),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn snippets(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -523,261 +748,294 @@ impl Twc {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        vec![self.terminal_panel(id, false, window, cx)]
+    }
+
+    /// Tabs, screen and saved commands, in the page or over the whole window.
+    pub fn terminal_panel(
+        &mut self,
+        id: u64,
+        full: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // The first visit opens a shell; closing the last tab does not open another by itself.
         if !self.terminals.contains_key(&id) && !self.terminal_errors.contains_key(&id) {
             self.start_terminal(id, window, cx);
         }
         if let Some(error) = self.terminal_errors.get(&id) {
             let message = tw_client::i18n::error_text(self.m.lang, error);
-            return vec![
-                ui::banner(cx, message, true).into_any_element(),
-                ui::row()
-                    .child(
+            return v_flex()
+                .gap_3()
+                .child(ui::banner(cx, message, true))
+                .child(
+                    ui::row().child(
                         Button::new(SharedString::from(format!("term-again-{id}")))
                             .label(self.tr("tmAgain"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.terminal_errors.remove(&id);
                                 this.start_terminal(id, window, cx);
                             })),
-                    )
-                    .into_any_element(),
-            ];
+                    ),
+                )
+                .into_any_element();
         }
-        let tabs = self.terminal_tabs(id, cx);
+        let icons = match &self.icon_fonts {
+            Some(found) => found.clone(),
+            None => {
+                let found = icon_fonts(cx);
+                self.icon_fonts = Some(found.clone());
+                found
+            }
+        };
+        let tabs = self.terminal_tabs(id, full, cx);
         let snippets = self.snippets(id, window, cx);
-        let Some(session) = self.session(id) else {
-            return vec![tabs, ui::muted(cx, self.tr("tmNone")).into_any_element()];
-        };
-        let closed = session.closed.load(Ordering::Acquire);
-        let focused = session.focus.is_focused(window);
-        let (foreground, background) = (cx.theme().foreground, cx.theme().background);
-        let family = cx.theme().mono_font_family.clone();
         let font_size = crate::themes::code_size(&self.prefs);
-        let row_height = (font_size * 1.38).round();
-        let light = crate::ui::LIGHT.load(Ordering::Relaxed);
-        let mark = cx.theme().primary.opacity(0.35);
-        let selection = session.selection.map(ordered);
-        let lines: Vec<StyledText> = {
-            let parser = locked(&session.parser);
-            let screen = parser.screen();
-            let (row, col) = screen.cursor_position();
-            let shown = !closed && !screen.hide_cursor() && screen.scrollback() == 0;
-            (0..screen.size().0)
-                .map(|r| {
-                    let cursor = (shown && focused && r == row).then_some(col);
-                    let marked = selection.and_then(|((r1, c1), (r2, c2))| {
-                        (r >= r1 && r <= r2).then_some((
-                            if r == r1 { c1 } else { 0 },
-                            if r == r2 { c2 } else { u16::MAX },
-                        ))
-                    });
-                    line(
-                        screen, r, cursor, foreground, background, light, marked, mark,
-                    )
-                })
-                .collect()
+        let high = (font_size * 1.35).round();
+        let theme = cx.theme();
+        let colours = Colours {
+            front: theme.foreground,
+            back: theme.background,
+            mark: theme.primary.opacity(0.35),
+            cursor: theme.primary,
+            light: crate::ui::LIGHT.load(Ordering::Relaxed),
         };
-        // The server is told how many lines and columns fit.
-        let (pipe, parser, dirty) = (
-            session.pipe.clone(),
-            session.parser.clone(),
-            session.dirty.clone(),
-        );
+        // A font with the icons of the prompt, unless another was chosen.
+        let family = match icons
+            .iter()
+            .find(|n| n.ends_with("Mono") && !n.starts_with("Symbols"))
+        {
+            Some(nerd) if self.prefs.code_font.is_empty() => SharedString::from(nerd.clone()),
+            _ => theme.mono_font_family.clone(),
+        };
+        let border = theme.border;
+        let ground = theme.background;
+        let bar = theme.title_bar;
         let font = Font {
-            family: family.clone(),
+            family,
+            fallbacks: Some(FontFallbacks::from_fonts(icons.clone())),
             ..gpui::font("monospace")
         };
-        let geometry = session.geometry.clone();
-        let measure = canvas(
-            move |bounds, window, _| {
-                let text = window.text_system();
-                let font_id = text.resolve_font(&font);
-                let wide: Pixels = text
-                    .advance(font_id, px(font_size), 'm')
-                    .map_or(px(8.), |size| size.width);
-                let cols = (f32::from(bounds.size.width) / f32::from(wide)).floor() as u16;
-                let rows = (f32::from(bounds.size.height) / row_height).floor() as u16;
-                let size = (rows.max(5), cols.max(20));
-                *locked(&geometry) = Geometry {
-                    left: f32::from(bounds.origin.x),
-                    top: f32::from(bounds.origin.y),
-                    wide: f32::from(wide),
-                    high: row_height,
-                };
-                let mut pipe = locked(&pipe);
-                if pipe.size != size {
-                    pipe.size = size;
-                    let _ = pipe.master.resize(PtySize {
-                        rows: size.0,
-                        cols: size.1,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    });
-                    locked(&parser).screen_mut().set_size(size.0, size.1);
-                    dirty.store(true, Ordering::Release);
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .size_full();
-        let height = (f32::from(window.viewport_size().height) - 370.).max(240.);
-        let focus = session.focus.clone();
-        let view = div()
-            .id(SharedString::from(format!("term-{id}")))
-            .key_context("Terminal")
-            .track_focus(&focus)
-            .relative()
-            .w_full()
-            .h(px(height))
-            .p_2()
-            .rounded_md()
-            .border_1()
-            .border_color(if focused {
-                cx.theme().primary
-            } else {
-                cx.theme().border
-            })
-            .bg(background)
-            .text_color(foreground)
-            .font_family(family)
-            .text_size(px(font_size))
-            .line_height(px(row_height))
-            .overflow_hidden()
-            // Drag to mark text; a plain click only takes the keyboard.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if let Some(s) = this.session_mut(id) {
-                        s.focus.clone().focus(window, cx);
-                        let size = locked(&s.pipe).size;
-                        let at = locked(&s.geometry).cell(
-                            f32::from(event.position.x),
-                            f32::from(event.position.y),
-                            size,
-                        );
-                        s.selection = Some((at, at));
-                        s.selecting = true;
-                    }
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button != Some(MouseButton::Left) {
-                    return;
-                }
-                if let Some(s) = this.session_mut(id)
-                    && s.selecting
-                {
-                    let size = locked(&s.pipe).size;
-                    let at = locked(&s.geometry).cell(
-                        f32::from(event.position.x),
-                        f32::from(event.position.y),
-                        size,
+        let screen_area: AnyElement =
+            match self.session(id) {
+                None => div()
+                    .p_6()
+                    .child(ui::muted(cx, self.tr("tmNone")))
+                    .into_any_element(),
+                Some(session) => {
+                    let focused = session.focus.is_focused(window);
+                    let gone = session.closed.load(Ordering::Acquire);
+                    let rows = {
+                        let parser = locked(&session.parser);
+                        let screen = parser.screen();
+                        let shown = !gone && !screen.hide_cursor() && screen.scrollback() == 0;
+                        let cursor = (shown && focused).then(|| screen.cursor_position());
+                        snapshot(screen, cursor, session.selection.map(ordered), &colours)
+                    };
+                    let (pipe, parser, dirty, geometry) = (
+                        session.pipe.clone(),
+                        session.parser.clone(),
+                        session.dirty.clone(),
+                        session.geometry.clone(),
                     );
-                    if let Some((_, end)) = &mut s.selection
-                        && *end != at
-                    {
-                        *end = at;
-                        cx.notify();
-                    }
+                    let focus = session.focus.clone();
+                    let drawn = canvas(
+                        move |bounds, window, _| {
+                            let text = window.text_system();
+                            let font_id = text.resolve_font(&font);
+                            let wide = f32::from(
+                                text.advance(font_id, px(font_size), 'm')
+                                    .map_or(px(8.), |s| s.width),
+                            );
+                            let cols = (f32::from(bounds.size.width) / wide).floor() as u16;
+                            let lines = (f32::from(bounds.size.height) / high).floor() as u16;
+                            let fits = (lines.max(5), cols.max(20));
+                            *locked(&geometry) = Geometry {
+                                left: f32::from(bounds.origin.x),
+                                top: f32::from(bounds.origin.y),
+                                wide,
+                                high,
+                            };
+                            // The server is told how many lines and columns fit.
+                            let mut pipe = locked(&pipe);
+                            if pipe.size != fits {
+                                pipe.size = fits;
+                                let _ = pipe.master.resize(PtySize {
+                                    rows: fits.0,
+                                    cols: fits.1,
+                                    pixel_width: 0,
+                                    pixel_height: 0,
+                                });
+                                locked(&parser).screen_mut().set_size(fits.0, fits.1);
+                                dirty.store(true, Ordering::Release);
+                            }
+                            (wide, font)
+                        },
+                        move |bounds, (wide, font), window, cx| {
+                            paint(&rows, bounds, wide, high, &font, px(font_size), window, cx)
+                        },
+                    )
+                    .size_full();
+                    div()
+                        .id(SharedString::from(format!("term-{id}")))
+                        .key_context("Terminal")
+                        .track_focus(&focus)
+                        .size_full()
+                        .px_3()
+                        .py_2()
+                        .cursor_text()
+                        .overflow_hidden()
+                        // Drag to mark text; a plain click only takes the keyboard.
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                if let Some(s) = this.session_mut(id) {
+                                    s.focus.clone().focus(window, cx);
+                                    let size = locked(&s.pipe).size;
+                                    let at = locked(&s.geometry).cell(
+                                        f32::from(event.position.x),
+                                        f32::from(event.position.y),
+                                        size,
+                                    );
+                                    s.selection = Some((at, at));
+                                    s.selecting = true;
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                            if event.pressed_button != Some(MouseButton::Left) {
+                                return;
+                            }
+                            if let Some(s) = this.session_mut(id)
+                                && s.selecting
+                            {
+                                let size = locked(&s.pipe).size;
+                                let at = locked(&s.geometry).cell(
+                                    f32::from(event.position.x),
+                                    f32::from(event.position.y),
+                                    size,
+                                );
+                                if let Some((_, end)) = &mut s.selection
+                                    && *end != at
+                                {
+                                    *end = at;
+                                    cx.notify();
+                                }
+                            }
+                        }))
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+                                if let Some(s) = this.session_mut(id) {
+                                    s.selecting = false;
+                                    if s.selection.is_some_and(|(a, b)| a == b) {
+                                        s.selection = None;
+                                    }
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                            let k = &event.keystroke;
+                            // ⌘ on a Mac, Ctrl+Shift elsewhere: the keys of the window, not of the server.
+                            if k.modifiers.platform || (k.modifiers.control && k.modifiers.shift) {
+                                match k.key.as_str() {
+                                    "enter" => this.toggle_full(cx),
+                                    "c" => this.terminal_copy(id, cx),
+                                    "v" => this.terminal_paste(id, cx),
+                                    "t" => this.start_terminal(id, window, cx),
+                                    "w" => {
+                                        let at = this.terminals.get(&id).map_or(0, |s| s.active);
+                                        this.close_terminal(id, at, window, cx);
+                                    }
+                                    "k" => this.terminal_send(id, &[12]),
+                                    "=" | "+" => this.zoom_terminal(1, cx),
+                                    "-" | "_" => this.zoom_terminal(-1, cx),
+                                    _ => return,
+                                }
+                                cx.stop_propagation();
+                                return;
+                            }
+                            let app_cursor = this
+                                .session(id)
+                                .is_some_and(|s| locked(&s.parser).screen().application_cursor());
+                            let mods = Mods {
+                                ctrl: k.modifiers.control,
+                                alt: k.modifiers.alt,
+                                shift: k.modifiers.shift,
+                            };
+                            if let Some(bytes) =
+                                key_bytes(&k.key, k.key_char.as_deref(), mods, app_cursor)
+                            {
+                                this.terminal_send(id, &bytes);
+                                cx.stop_propagation();
+                            }
+                        }))
+                        // Keys the window itself would otherwise take.
+                        .on_action(cx.listener(move |this, _: &TerminalTab, _, _| {
+                            this.terminal_send(id, b"\t")
+                        }))
+                        .on_action(cx.listener(move |this, _: &TerminalBackTab, _, _| {
+                            this.terminal_send(id, b"\x1b[Z")
+                        }))
+                        .on_action(cx.listener(move |this, _: &TerminalPalette, _, _| {
+                            this.terminal_send(id, &[11])
+                        }))
+                        .on_action(cx.listener(
+                            move |this, _: &gpui_component::input::Paste, _, cx| {
+                                this.terminal_paste(id, cx)
+                            },
+                        ))
+                        .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                            if let Some(s) = this.session(id) {
+                                let moved = f32::from(event.delta.pixel_delta(px(high)).y) / high;
+                                let mut parser = locked(&s.parser);
+                                let at = parser.screen().scrollback() as isize;
+                                let to = (at + moved.round() as isize).max(0) as usize;
+                                parser.screen_mut().set_scrollback(to);
+                                drop(parser);
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
+                        .child(drawn)
+                        .into_any_element()
                 }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseUpEvent, _, cx| {
-                    if let Some(s) = this.session_mut(id) {
-                        s.selecting = false;
-                        if s.selection.is_some_and(|(a, b)| a == b) {
-                            s.selection = None;
-                        }
-                    }
-                    cx.notify();
-                }),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                let k = &event.keystroke;
-                // ⌘ on a Mac, Ctrl+Shift elsewhere: the keys of the window, not of the server.
-                if k.modifiers.platform || (k.modifiers.control && k.modifiers.shift) {
-                    match k.key.as_str() {
-                        "c" => this.terminal_copy(id, cx),
-                        "v" => this.terminal_paste(id, cx),
-                        "t" => this.start_terminal(id, window, cx),
-                        "w" => {
-                            let at = this.terminals.get(&id).map_or(0, |s| s.active);
-                            this.close_terminal(id, at, window, cx);
-                        }
-                        "k" => this.terminal_send(id, &[12]),
-                        "=" | "+" => this.zoom_terminal(1, cx),
-                        "-" | "_" => this.zoom_terminal(-1, cx),
-                        _ => return,
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
-                let app_cursor = this
-                    .session(id)
-                    .is_some_and(|s| locked(&s.parser).screen().application_cursor());
-                let mods = Mods {
-                    ctrl: k.modifiers.control,
-                    alt: k.modifiers.alt,
-                    shift: k.modifiers.shift,
-                };
-                if let Some(bytes) = key_bytes(&k.key, k.key_char.as_deref(), mods, app_cursor) {
-                    this.terminal_send(id, &bytes);
-                    cx.stop_propagation();
-                }
-            }))
-            // Keys the window itself would otherwise take.
-            .on_action(
-                cx.listener(move |this, _: &TerminalTab, _, _| this.terminal_send(id, b"\t")),
-            )
-            .on_action(
-                cx.listener(move |this, _: &TerminalBackTab, _, _| {
-                    this.terminal_send(id, b"\x1b[Z")
-                }),
-            )
-            .on_action(
-                cx.listener(move |this, _: &TerminalPalette, _, _| this.terminal_send(id, &[11])),
-            )
-            .on_action(
-                cx.listener(move |this, _: &gpui_component::input::Paste, _, cx| {
-                    this.terminal_paste(id, cx)
-                }),
-            )
-            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
-                if let Some(s) = this.session(id) {
-                    let moved = f32::from(event.delta.pixel_delta(px(row_height)).y) / row_height;
-                    let mut parser = locked(&s.parser);
-                    let at = parser.screen().scrollback() as isize;
-                    let to = (at + moved.round() as isize).max(0) as usize;
-                    parser.screen_mut().set_scrollback(to);
-                    drop(parser);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
+            };
+        let hint = ui::muted(cx, self.tr("tmHint")).text_xs();
+        let frame = v_flex()
+            .w_full()
+            .overflow_hidden()
+            .border_color(border)
+            .child(tabs);
+        let frame = if full {
+            frame.size_full()
+        } else {
+            let height = (f32::from(window.viewport_size().height) - 190.).max(320.);
+            frame.h(px(height)).border_1().rounded_lg()
+        };
+        frame
             .child(
                 div()
-                    .absolute()
-                    .top_2()
-                    .left_2()
-                    .right_2()
-                    .bottom_2()
-                    .child(measure),
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .bg(ground)
+                    .child(screen_area),
             )
             .child(
-                v_flex().children(
-                    lines
-                        .into_iter()
-                        .map(|text| div().h(px(row_height)).whitespace_nowrap().child(text)),
-                ),
-            );
-        let hint = ui::muted(cx, self.tr(if closed { "tmClosed" } else { "tmHint" })).text_xs();
-        vec![
-            tabs,
-            snippets,
-            view.into_any_element(),
-            hint.into_any_element(),
-        ]
+                v_flex()
+                    .w_full()
+                    .gap_1()
+                    .px_3()
+                    .py_1p5()
+                    .bg(bar)
+                    .border_t_1()
+                    .border_color(border)
+                    .child(snippets)
+                    .child(hint),
+            )
+            .into_any_element()
     }
 }

@@ -209,6 +209,10 @@ pub struct Twc {
     /// The open shells, by server, and why one could not be opened.
     terminals: HashMap<u64, terminal_tab::Shells>,
     snippet_input: Option<Entity<InputState>>,
+    /// The terminal over the whole window.
+    term_full: bool,
+    /// Installed fonts with prompt icons, looked up once.
+    icon_fonts: Option<Vec<String>>,
     terminal_errors: HashMap<u64, String>,
     alert_forms: HashMap<u64, alerts_tab::Form>,
     /// The menu inside the window, where the system has no bar for it.
@@ -402,6 +406,8 @@ impl Twc {
             settings_window: None,
             terminals: HashMap::new(),
             snippet_input: None,
+            term_full: false,
+            icon_fonts: None,
             terminal_errors: HashMap::new(),
             alert_forms: HashMap::new(),
             menu_bar: None,
@@ -2100,6 +2106,21 @@ impl Render for Twc {
                 .size_full()
                 .bg(cx.theme().background)
                 .child(welcome)
+                .into_any_element();
+        }
+        if self.term_full
+            && TABS[self.tab] == "terminal"
+            && self.checked.len() < 2
+            && self.fleet.is_none()
+            && let Some(id) = self.selected
+            && self.m.server(id).is_some()
+        {
+            let panel = self.terminal_panel(id, true, window, cx);
+            return div()
+                .size_full()
+                .bg(cx.theme().background)
+                .text_color(cx.theme().foreground)
+                .child(panel)
                 .into_any_element();
         }
         let header = self.header(cx);
