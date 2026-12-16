@@ -292,13 +292,11 @@ pub fn safe_to_autoremove(names: &[String], running: &str) -> bool {
             .any(|n| n.contains(running) || (crate::updates::PROTECTED.contains(&n.as_str())))
 }
 
-fn docker_reclaimable(kind: &str) -> u64 {
-    run("docker", &["system", "df", "--format", "{{json .}}"])
-        .map(|t| parse_docker_df(&t))
-        .unwrap_or_default()
-        .iter()
-        .find(|r| r.0 == kind)
-        .map_or(0, |r| r.2)
+/// (type, size, reclaimable). `docker system df` is slow with many images, so it is asked once.
+type DockerDf = [(String, u64, u64)];
+
+fn reclaimable(df: &DockerDf, kind: &str) -> u64 {
+    df.iter().find(|r| r.0 == kind).map_or(0, |r| r.2)
 }
 
 fn lines(program: &str, args: &[&str]) -> Vec<String> {
@@ -317,7 +315,7 @@ fn listed(bytes: u64, items: Vec<String>) -> Found {
     }
 }
 
-fn look(id: &str) -> Found {
+fn look(id: &str, docker: &DockerDf) -> Found {
     if let Some((folders, rule)) = expression(id, Path::new("/")) {
         return summed(files(&folders, &rule));
     }
@@ -388,7 +386,7 @@ fn look(id: &str) -> Found {
             )
         }
         "docker-cache" => Found {
-            bytes: docker_reclaimable("Build Cache"),
+            bytes: reclaimable(docker, "Build Cache"),
             ..Default::default()
         },
         "docker-images" => {
@@ -413,7 +411,7 @@ fn look(id: &str) -> Found {
                 "docker",
                 &["images", "--format", "{{.Repository}}:{{.Tag}} · {{.Size}}"],
             );
-            listed(docker_reclaimable("Images"), names)
+            listed(reclaimable(docker, "Images"), names)
         }
         "docker-containers" => {
             let names = lines(
@@ -431,7 +429,7 @@ fn look(id: &str) -> Found {
                     "{{.Names}} · {{.Status}}",
                 ],
             );
-            listed(docker_reclaimable("Containers"), names)
+            listed(reclaimable(docker, "Containers"), names)
         }
         _ => Found::default(),
     }
@@ -439,10 +437,13 @@ fn look(id: &str) -> Found {
 
 /// Everything worth cleaning. Changes nothing.
 pub fn scan() -> Vec<Cleanable> {
+    let docker = run("docker", &["system", "df", "--format", "{{json .}}"])
+        .map(|t| parse_docker_df(&t))
+        .unwrap_or_default();
     CLEANUPS
         .iter()
         .filter_map(|id| {
-            let found = look(id);
+            let found = look(id, &docker);
             // Stopped containers take little, but are what one looks for.
             let worth = found.bytes > WORTH || (*id == "docker-containers" && found.count > 0);
             worth.then(|| Cleanable {
