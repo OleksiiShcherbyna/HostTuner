@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The edge of the sidebar is a hairline with a quiet grip that fades in under the pointer, no longer a blue bar.
 - A button to reboot the server where a reboot is asked for (`tw reboot`).
 - Upgrading everything also installs kernels that need new packages; nothing is removed.
 - A long confirmation scrolls and its buttons stay in sight; an applied fix says so and can be undone.

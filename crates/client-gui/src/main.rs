@@ -23,9 +23,9 @@ mod welcome;
 
 use dialogs::{Block, Command, Done, Palette, Panel, ServerForm};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement as _, Styled, Window, WindowOptions, div, px,
-    size,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity,
+    InteractiveElement as _, IntoElement, ParentElement, Render, StatefulInteractiveElement as _,
+    Styled, Window, WindowOptions, div, px, size,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Root, Sizable, StyledExt, WindowExt as _,
@@ -234,6 +234,8 @@ pub struct Twc {
     menu_bar: Option<Entity<gpui_component::menu::AppMenuBar>>,
     /// The edge of the server list is being dragged.
     resizing: bool,
+    /// Whether the pointer is over the edge of the sidebar; nothing before it first was.
+    edge_over: Option<bool>,
     /// When each server was last checked by the timer, so a failing server is not hammered.
     pub auto_tried: HashMap<u64, u64>,
     /// Servers whose tabs are being read all at once, and those where that was already done.
@@ -430,6 +432,7 @@ impl Twc {
             compose_edit: HashMap::new(),
             menu_bar: None,
             resizing: false,
+            edge_over: None,
             auto_tried: HashMap::new(),
             preload: HashSet::new(),
             preloaded: HashSet::new(),
@@ -2194,13 +2197,37 @@ impl Render for Twc {
             .w(px(5.))
             .h_full()
             .flex_none()
+            .flex()
+            .justify_center()
             .cursor_col_resize()
-            .bg(if self.resizing {
-                cx.theme().primary
-            } else {
-                cx.theme().border
-            })
-            .hover(|d| d.bg(cx.theme().primary))
+            .bg(cx.theme().sidebar)
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                this.edge_over = Some(*over);
+                cx.notify();
+            }))
+            // A hair of border; under the pointer a quiet grip fades in, and out again.
+            .child(div().w(px(1.)).h_full().bg(cx.theme().border))
+            .when_some(
+                self.edge_over.map(|over| over || self.resizing),
+                |edge, shown| {
+                    let grip = cx.theme().muted_foreground.opacity(0.55);
+                    edge.relative().child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(1.))
+                            .w(px(3.))
+                            .rounded_full()
+                            .bg(grip)
+                            .with_animation(
+                                ("sidebar-grip", u64::from(shown)),
+                                Animation::new(Duration::from_millis(260)),
+                                move |line, t| line.opacity(if shown { t } else { 1. - t }),
+                            ),
+                    )
+                },
+            )
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
@@ -2293,7 +2320,6 @@ impl Render for Twc {
     }
 }
 
-use gpui::AnimationExt as _;
 use gpui::prelude::FluentBuilder as _;
 
 fn s_of(v: &Value, key: &str) -> String {
