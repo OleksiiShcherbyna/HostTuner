@@ -72,6 +72,7 @@ Also: server groups, a summary of all servers and watched websites, background c
 | `B` / `V` | CIS check, security updates by CVE |
 | `C` / `T` / `L` | disk cleanup, folder tree, large logs |
 | `K` | backups |
+| `N` | people: switch an account off or on, sudo |
 | `H` / `w` | history with rollback, report |
 | `?` | all keys |
 

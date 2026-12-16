@@ -1,7 +1,7 @@
 //! The rows of the maintenance screens (cleanup, baseline, CVE, what has failed, log rotation,
 //! backups, the folder tree) and what each confirmed word does.
 use crate::{
-    backup, cisfix, cleanup, compliance, cve, disktree, health, logrotate,
+    accounts, backup, cisfix, cleanup, compliance, cve, disktree, health, logrotate, ops, services,
     tui_tools::{Item, Tool},
 };
 use std::path::Path;
@@ -14,6 +14,7 @@ fn row(label: String, detail: String, key: String) -> Item {
         detail,
         key,
         action: None,
+        more: Vec::new(),
     }
 }
 
@@ -248,6 +249,119 @@ pub fn folder(path: &str) -> Vec<Item> {
     }
 }
 
+pub fn services() -> Vec<Item> {
+    // Those still running old code after an upgrade are marked.
+    let old = ops::services_to_restart().unwrap_or_default();
+    let list = match services::list() {
+        Ok(list) => list,
+        Err(e) => {
+            return vec![row("Cannot read".into(), format!("{e:#}"), String::new())];
+        }
+    };
+    list.into_iter()
+        .map(|s| {
+            let stale = old.contains(&s.name);
+            let mut detail = format!(
+                "{}\n\nState: {} ({})\nAt boot: {}",
+                s.about,
+                s.state,
+                s.sub,
+                if s.boot.is_empty() { "-" } else { &s.boot }
+            );
+            if stale {
+                detail.push_str("\n\nRuns code that has since been updated: restart it.");
+            }
+            if !s.controllable {
+                detail.push_str("\n\nTunewright does not touch this one: it can cut you off.");
+            }
+            let mut item = row(
+                format!(
+                    "{:<8} {}{}",
+                    s.sub,
+                    s.name.trim_end_matches(".service"),
+                    if stale { " *" } else { "" }
+                ),
+                String::new(),
+                s.name.clone(),
+            );
+            if s.controllable {
+                let running = s.state == "active";
+                let (word, verb) = if running {
+                    ("RESTART", "Restart")
+                } else {
+                    ("START", "Start")
+                };
+                item = can(item, word, format!("{verb} {}?", s.name));
+                detail.push_str(&format!("\n\nEnter: {}", verb.to_lowercase()));
+                if running && s.stoppable {
+                    item.more.push(('s', "STOP", format!("Stop {}?", s.name)));
+                    detail.push_str("\ns: stop");
+                }
+                if s.boot == "disabled" {
+                    item.more
+                        .push(('e', "ENABLE", format!("Start {} at boot?", s.name)));
+                    detail.push_str("\ne: start at boot");
+                } else if s.boot == "enabled" && s.stoppable {
+                    item.more
+                        .push(('e', "DISABLE", format!("Do not start {} at boot?", s.name)));
+                    detail.push_str("\ne: do not start at boot");
+                }
+            }
+            item.detail = detail;
+            item
+        })
+        .collect()
+}
+
+fn people() -> Vec<Item> {
+    let found = match accounts::read() {
+        Ok(found) => found,
+        Err(e) => return vec![row("Cannot read".into(), format!("{e:#}"), String::new())],
+    };
+    found
+        .users
+        .into_iter()
+        .map(|u| {
+            let sudo = u.groups.iter().any(|g| g == "sudo");
+            let detail = format!(
+                "Home: {}\nShell: {}\nGroups: {}\nSSH keys: {}\n{}",
+                u.home,
+                u.shell,
+                u.groups.join(", "),
+                u.keys,
+                if u.locked { "Switched off." } else { "Active." }
+            );
+            let label = format!(
+                "{}{}{}",
+                u.name,
+                if sudo { "  (sudo)" } else { "" },
+                if u.locked { "  (off)" } else { "" }
+            );
+            let mut item = row(label, detail, u.name.clone());
+            if u.uid != 0 {
+                let (word, question) = if u.locked {
+                    ("UNLOCK", format!("Switch {} on again?", u.name))
+                } else {
+                    (
+                        "LOCK",
+                        format!("Switch {} off? Nothing is deleted.", u.name),
+                    )
+                };
+                item = can(item, word, question);
+                let question = if sudo {
+                    format!("Take sudo away from {}?", u.name)
+                } else {
+                    format!("Give {} sudo: full control of this server?", u.name)
+                };
+                item.more.push(('o', "CHANGE", question));
+                item.detail
+                    .push_str("\n\nEnter: switch off or on\no: give or take sudo");
+            }
+            item
+        })
+        .collect()
+}
+
 pub fn items(tool: Tool) -> Vec<Item> {
     match tool {
         Tool::Cleanup => cleanups(),
@@ -256,6 +370,7 @@ pub fn items(tool: Tool) -> Vec<Item> {
         Tool::Broken => broken(),
         Tool::Logs => logs(),
         Tool::Backups => backups(),
+        Tool::People => people(),
         _ => Vec::new(),
     }
 }
@@ -313,6 +428,27 @@ pub fn job(tool: Tool, key: String, word: &str) -> Job {
             Ok(format!("{name} was restarted."))
         }),
         Tool::Tree => Box::new(move || disktree::remove(key.trim_end_matches('/'))),
+        Tool::Services => {
+            let action = word.to_ascii_lowercase();
+            Box::new(move || {
+                services::control(&action, &key).map(|()| format!("{key}: {action} done."))
+            })
+        }
+        Tool::People => {
+            let word = word.to_owned();
+            Box::new(move || {
+                if word == "CHANGE" {
+                    let member = accounts::read()?
+                        .users
+                        .iter()
+                        .any(|u| u.name == key && u.groups.iter().any(|g| g == "sudo"));
+                    accounts::set_group(&key, "sudo", !member)?;
+                } else {
+                    accounts::set_locked(&key, word == "LOCK")?;
+                }
+                Ok("Done.".to_owned())
+            })
+        }
         _ => Box::new(|| Ok(String::new())),
     }
 }

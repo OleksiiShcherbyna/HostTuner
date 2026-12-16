@@ -14,7 +14,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{List, ListItem, ListState},
+    widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
 use std::{path::Path, sync::mpsc};
 
@@ -30,6 +30,7 @@ pub enum Tool {
     Logs,
     Backups,
     Tree,
+    People,
 }
 
 pub struct Item {
@@ -39,6 +40,8 @@ pub struct Item {
     pub key: String,
     /// Word to type and the question, when Enter can do something.
     pub action: Option<(&'static str, String)>,
+    /// Further things, each on its own key.
+    pub more: Vec<(char, &'static str, String)>,
 }
 
 enum Stage {
@@ -46,6 +49,8 @@ enum Stage {
     Loading(mpsc::Receiver<Vec<Item>>),
     Consent {
         input: String,
+        word: &'static str,
+        question: String,
     },
     /// A confirmed action is running; the screen stays until it ends.
     Working(mpsc::Receiver<anyhow::Result<String>>),
@@ -53,6 +58,41 @@ enum Stage {
         title: &'static str,
         text: String,
     },
+}
+
+/// What the screen is for, in words for someone who does not run servers.
+fn about(tool: Tool) -> &'static str {
+    match tool {
+        Tool::History => "What Tunewright changed here. Enter on a line rolls that change back.",
+        Tool::Diagnose => {
+            "For when the server is slow: what is short and who uses it. Changes nothing."
+        }
+        Tool::Services => {
+            "Programs that run all the time (web, database, SSH). Enter starts or restarts, s stops, e switches start at boot."
+        }
+        Tool::Cleanup => {
+            "What takes disk space and can be removed. Read the list before you confirm: removed files do not come back."
+        }
+        Tool::Baseline => {
+            "Common safety recommendations this server does not meet. Where Enter works, the fix can be undone."
+        }
+        Tool::Cve => {
+            "Known holes that the waiting updates close, the ones already used in attacks first."
+        }
+        Tool::Broken => {
+            "Services and containers that crashed or keep restarting, with their last messages."
+        }
+        Tool::Logs => "Logs grow until the disk is full. Rotation keeps them small.",
+        Tool::Backups => {
+            "A nightly copy of important folders. The copies stay on this server: they do not survive a dead disk."
+        }
+        Tool::Tree => {
+            "What takes the space, folder by folder. Enter opens, Backspace goes up, d deletes."
+        }
+        Tool::People => {
+            "Who can get in. Enter switches an account off or on, o gives or takes sudo. New users: sudo tw account add."
+        }
+    }
 }
 
 pub struct ToolScreen {
@@ -91,6 +131,7 @@ fn history_items(changes: &[Change]) -> Vec<Item> {
         .enumerate()
         .map(|(at, c)| Item {
             key: String::new(),
+            more: Vec::new(),
             label: format!("{}  {}", utc(c.unix_time), c.what.join(", ")),
             detail: format!(
                 "When: {} UTC\nState: {}\nChanged: {}\n\n{}",
@@ -126,12 +167,14 @@ fn diagnosis_items() -> Vec<Item> {
     let mut items = vec![match crate::diagnose::run(Path::new("/"), 5, None) {
         Ok(d) => Item {
             key: String::new(),
+            more: Vec::new(),
             label: "What is slow right now".into(),
             detail: d.render(),
             action: None,
         },
         Err(e) => Item {
             key: String::new(),
+            more: Vec::new(),
             label: "What is slow right now".into(),
             detail: format!("Could not diagnose: {e:#}"),
             action: None,
@@ -139,39 +182,12 @@ fn diagnosis_items() -> Vec<Item> {
     }];
     items.push(Item {
         key: String::new(),
+        more: Vec::new(),
         label: "Containers".into(),
         detail: crate::containers::scan().map_or_else(|e| format!("{e:#}"), |r| r.render()),
         action: None,
     });
     items
-}
-
-fn service_items() -> Vec<Item> {
-    match ops::services_to_restart() {
-        Ok(list) => list
-            .into_iter()
-            .map(|name| {
-                let allowed = ops::may_restart(&name);
-                Item {
-                    detail: if allowed {
-                        "Runs code that has since been updated.\n\nPress Enter to restart it. The service is unavailable for a moment."
-                    } else {
-                        "Runs code that has since been updated.\n\nTunewright does not restart this one: it can cut off your session. It restarts at the next reboot."
-                    }
-                    .to_owned(),
-                    action: allowed.then(|| ("RESTART", format!("Restart {name}?"))),
-                    label: name,
-                    key: String::new(),
-                }
-            })
-            .collect(),
-        Err(e) => vec![Item {
-            key: String::new(),
-            label: "Cannot check".into(),
-            detail: format!("{e:#}"),
-            action: None,
-        }],
-    }
 }
 
 impl ToolScreen {
@@ -206,7 +222,7 @@ impl ToolScreen {
         std::thread::spawn(move || {
             let _ = tx.send(match tool {
                 Tool::Diagnose => diagnosis_items(),
-                Tool::Services => service_items(),
+                Tool::Services => tui_care::services(),
                 Tool::Tree => tui_care::folder(&folder),
                 other => tui_care::items(other),
             });
@@ -266,13 +282,17 @@ impl ToolScreen {
                 let change = self.changes[self.selected].clone();
                 Box::new(move || ops::undo(&change).map(|_| "Rolled back.".to_owned()))
             }
-            Tool::Services => {
-                let name = self.items[self.selected].label.clone();
-                Box::new(move || {
-                    ops::restart_service(&name).map(|()| format!("{name} was restarted."))
-                })
-            }
             tool => tui_care::job(tool, key, word),
+        }
+    }
+
+    fn ask(&mut self, action: Option<(&'static str, String)>) {
+        if let Some((word, question)) = action {
+            self.stage = Stage::Consent {
+                input: String::new(),
+                word,
+                question,
+            };
         }
     }
 
@@ -283,29 +303,26 @@ impl ToolScreen {
             Stage::Loading(_) => return code != KeyCode::Esc,
             Stage::Working(_) => {}
             Stage::Message { .. } => self.reload(),
-            Stage::Consent { input } => match code {
+            Stage::Consent { input, word, .. } => match code {
                 KeyCode::Esc => self.stage = Stage::Browse,
                 KeyCode::Backspace => {
                     input.pop();
                 }
                 KeyCode::Char(c) if input.len() < 16 => input.push(c),
                 KeyCode::Enter => {
-                    let word = action
-                        .filter(|(word, _)| input.trim() == *word)
-                        .map(|(word, _)| word);
-                    self.stage = match word {
-                        None => Stage::Message {
+                    let word = *word;
+                    self.stage = if input.trim() != word {
+                        Stage::Message {
                             title: "Nothing changed",
                             text: "The confirmation did not match.".into(),
-                        },
-                        Some(word) => {
-                            let job = self.job(word);
-                            let (tx, rx) = mpsc::channel();
-                            std::thread::spawn(move || {
-                                let _ = tx.send(job());
-                            });
-                            Stage::Working(rx)
                         }
+                    } else {
+                        let job = self.job(word);
+                        let (tx, rx) = mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(job());
+                        });
+                        Stage::Working(rx)
                     };
                 }
                 _ => {}
@@ -344,15 +361,14 @@ impl ToolScreen {
                         self.reload();
                     }
                 }
-                KeyCode::Char('d') if self.tool == Tool::Tree && action.is_some() => {
-                    self.stage = Stage::Consent {
-                        input: String::new(),
-                    };
-                }
-                KeyCode::Enter if action.is_some() => {
-                    self.stage = Stage::Consent {
-                        input: String::new(),
-                    };
+                KeyCode::Char('d') if self.tool == Tool::Tree => self.ask(action),
+                KeyCode::Enter => self.ask(action),
+                KeyCode::Char(c) => {
+                    let found = self
+                        .items
+                        .get(self.selected)
+                        .and_then(|i| i.more.iter().find(|m| m.0 == c).map(|m| (m.1, m.2.clone())));
+                    self.ask(found);
                 }
                 _ => {}
             },
@@ -380,18 +396,26 @@ impl ToolScreen {
                 "Folders",
                 "Empty, or not readable without sudo. Backspace goes up.",
             ),
-            Tool::Services => (
-                "Services to restart",
-                "No service is waiting for a restart. Run with sudo for a complete answer.",
-            ),
+            Tool::Services => ("Services", "systemd does not answer."),
+            Tool::People => ("People", "Nobody to show."),
         };
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(3), Constraint::Min(5)])
+            .split(area);
+        frame.render_widget(
+            Paragraph::new(about(self.tool))
+                .style(Style::default().fg(MUTED))
+                .wrap(Wrap { trim: true }),
+            rows[0],
+        );
         let cols = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([
                 Constraint::Length((area.width * 40 / 100).clamp(30, 56)),
                 Constraint::Min(30),
             ])
-            .split(area);
+            .split(rows[1]);
         let title = if self.tool == Tool::Tree {
             format!("{title}: {}", self.folder)
         } else {
@@ -467,14 +491,13 @@ impl ToolScreen {
                     open,
                 );
             }
-            Stage::Consent { input } => {
-                let (word, question) = self
-                    .items
-                    .get(self.selected)
-                    .and_then(|i| i.action.clone())
-                    .unwrap_or_default();
+            Stage::Consent {
+                input,
+                word,
+                question,
+            } => {
                 let lines = vec![
-                    Line::from(question),
+                    Line::from(question.clone()),
                     Line::from(""),
                     Line::from(format!("Type {word} and press Enter:")),
                     Line::from(vec![

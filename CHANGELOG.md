@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.6
+- Services: every system service with start, stop, restart, start at boot and its log. SSH and the network cannot be stopped.
+- People: users and groups, new users with an SSH key (which can be made on your computer), switching off, folder permissions. TUI screen N.
+- Every tab and TUI screen says what it is for.
+- Passwords can be remembered in the system keychain.
+- Disk cleanup columns line up; readable badges.
+- Linux: the window opens (0.2.5 ran without showing one).
+- Release files are named alike: `Tunewright-<version>-<server|window>-<system>-<processor>`.
+
 ## 0.2.5
 - First release with the window for Linux (x86-64). No Mac disk image in this release: build it with `packaging/macos/build-app.sh`.
 - What ate the disk: open folders one inside another and delete data (system folders and login keys are refused). Large logs that nothing rotates get a daily rule, removable again.
