@@ -1,5 +1,6 @@
 //! Servers, running jobs and changes that wait for confirmation. Passwords live only here, in
 //! memory; the file on disk keeps addresses and names.
+use crate::keychain;
 use crate::{
     actions::{self, Output, Step},
     report,
@@ -63,6 +64,8 @@ pub struct Saved {
     pub auth: String,
     pub key_path: String,
     pub group: String,
+    /// Keep the passwords of this server in the system's password store.
+    pub remember: bool,
 }
 
 /// Where a server is and how to log in there.
@@ -294,6 +297,18 @@ impl From<&str> for Failure {
     }
 }
 
+/// The name a password has in the password store: tied to the address it was typed for.
+fn secret_name(saved: &Saved, kind: &str) -> String {
+    let port = saved.port.unwrap_or(22);
+    format!("{kind}:{}@{}:{port}", saved.user, saved.host)
+}
+
+fn forget_secrets(saved: &Saved) {
+    for kind in ["login", "passphrase", "sudo"] {
+        keychain::delete(&secret_name(saved, kind));
+    }
+}
+
 impl App {
     pub fn new(config_dir: PathBuf, bin_dir: Option<PathBuf>) -> Self {
         let mut inner = Inner::default();
@@ -303,7 +318,22 @@ impl App {
             .unwrap_or_default();
         for entry in saved.into_iter().filter(|s| validate(s).is_ok()) {
             inner.next += 1;
-            inner.servers.push(Server::new(inner.next, entry));
+            let mut server = Server::new(inner.next, entry);
+            if server.saved.remember {
+                for (kind, slot) in [
+                    ("login", &mut server.password),
+                    ("passphrase", &mut server.passphrase),
+                    ("sudo", &mut server.sudo_password),
+                ] {
+                    if let Some(kept) = keychain::load(&secret_name(&server.saved, kind))
+                        && let Ok(secret) = Secret::new(&kept)
+                    {
+                        *slot = secret;
+                    }
+                }
+                server.has_password = !server.password.is_empty();
+            }
+            inner.servers.push(server);
         }
         Self {
             inner: Mutex::new(inner),
@@ -353,6 +383,7 @@ impl App {
             auth: text("auth"),
             key_path: text("key_path"),
             group: text("group"),
+            remember: body["remember"] == true,
         };
         if saved.user.is_empty() {
             saved.user = "root".into();
@@ -395,6 +426,10 @@ impl App {
             server.overview = None;
         }
         let moved_id = moved.then_some(server.id);
+        // What was kept for another address, or is no longer wanted, is taken away.
+        if server.saved.remember && (moved || !saved.remember) {
+            forget_secrets(&server.saved);
+        }
         server.saved = saved;
         for (slot, value) in [
             (&mut server.password, password),
@@ -406,6 +441,17 @@ impl App {
             }
         }
         server.has_password = !server.password.is_empty();
+        if server.saved.remember {
+            for (kind, secret) in [
+                ("login", &server.password),
+                ("passphrase", &server.passphrase),
+                ("sudo", &server.sudo_password),
+            ] {
+                if !secret.is_empty() {
+                    keychain::store(&secret_name(&server.saved, kind), secret.expose());
+                }
+            }
+        }
         server.probe = None;
         server.state = "new";
         server.message.clear();
@@ -424,6 +470,13 @@ impl App {
 
     pub fn remove_server(&self, id: u64) -> Result<(), String> {
         let mut inner = locked(&self.inner);
+        if let Some(gone) = inner
+            .servers
+            .iter()
+            .find(|s| s.id == id && s.saved.remember)
+        {
+            forget_secrets(&gone.saved);
+        }
         inner.servers.retain(|s| s.id != id);
         inner.pending.retain(|p| p.server != id);
         inner.host_keys.remove(&id);

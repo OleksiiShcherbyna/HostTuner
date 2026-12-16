@@ -189,6 +189,7 @@ pub struct ServerForm {
     group: Entity<InputState>,
     error: Option<String>,
     has_password: bool,
+    remember: bool,
 }
 
 impl ServerForm {
@@ -207,6 +208,8 @@ impl ServerForm {
             .unwrap_or("password")
             .to_owned();
         let has_password = server.is_some_and(|s| s["has_password"] == true);
+        // On for a new server, as it was chosen for one that exists.
+        let remember = server.is_none_or(|s| s["remember"] == true);
         let port = server
             .and_then(|s| s["port"].as_u64())
             .map(|p| p.to_string())
@@ -252,6 +255,7 @@ impl ServerForm {
                 group: plain(window, cx, value("group"), ""),
                 error: None,
                 has_password,
+                remember,
             }
         });
         let title = if server.is_some() {
@@ -271,6 +275,7 @@ impl ServerForm {
             "user": text(&self.user), "auth": self.auth, "password": text(&self.password),
             "key_path": text(&self.key_path), "passphrase": text(&self.passphrase),
             "sudo_password": text(&self.sudo_password), "group": text(&self.group),
+            "remember": self.remember,
         });
         if let Some(id) = self.id {
             request["id"] = json!(id);
@@ -346,6 +351,18 @@ impl Render for ServerForm {
             };
             form = form.child(self.field(cx, key, &self.sudo_password));
         }
+        form = form.child(
+            ui::row()
+                .child(
+                    gpui_component::checkbox::Checkbox::new("remember-secrets")
+                        .checked(self.remember)
+                        .on_click(cx.listener(|this, on: &bool, _, cx| {
+                            this.remember = *on;
+                            cx.notify();
+                        })),
+                )
+                .child(div().text_sm().child(t(lang, "rememberSecrets"))),
+        );
         form = form
             .child(self.field(cx, "group", &self.group))
             .child(ui::muted(cx, t(lang, "memoryOnly")));
