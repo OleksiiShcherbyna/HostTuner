@@ -440,21 +440,31 @@ pub fn scan() -> Vec<Cleanable> {
     let docker = run("docker", &["system", "df", "--format", "{{json .}}"])
         .map(|t| parse_docker_df(&t))
         .unwrap_or_default();
-    CLEANUPS
-        .iter()
-        .filter_map(|id| {
-            let found = look(id, &docker);
-            // Stopped containers take little, but are what one looks for.
-            let worth = found.bytes > WORTH || (*id == "docker-containers" && found.count > 0);
-            worth.then(|| Cleanable {
-                id: (*id).to_owned(),
-                bytes: found.bytes,
-                careful: CAREFUL.contains(id),
-                count: found.count,
-                items: found.items,
+    // Each kind is counted on its own: side by side.
+    std::thread::scope(|scope| {
+        let looking: Vec<_> = CLEANUPS
+            .iter()
+            .map(|id| {
+                let docker = &docker;
+                (id, scope.spawn(move || look(id, docker)))
             })
-        })
-        .collect()
+            .collect();
+        looking
+            .into_iter()
+            .filter_map(|(id, found)| {
+                let found = found.join().ok()?;
+                // Stopped containers take little, but are what one looks for.
+                let worth = found.bytes > WORTH || (*id == "docker-containers" && found.count > 0);
+                worth.then(|| Cleanable {
+                    id: (*id).to_owned(),
+                    bytes: found.bytes,
+                    careful: CAREFUL.contains(id),
+                    count: found.count,
+                    items: found.items,
+                })
+            })
+            .collect()
+    })
 }
 
 /// Empties a file without following a link that may have taken its place.

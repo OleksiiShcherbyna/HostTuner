@@ -703,10 +703,13 @@ pub fn catalog() -> Result<Vec<Entry>> {
         if !entry.installed && is_present(entry.name) {
             entry.installed = true;
         }
-        if entry.installed && !entry.managed {
-            entry.method = method_of(entry.name);
-        }
     }
+    // `dpkg -S` for each one found: side by side.
+    std::thread::scope(|scope| {
+        for entry in list.iter_mut().filter(|e| e.installed && !e.managed) {
+            scope.spawn(move || entry.method = method_of(entry.name));
+        }
+    });
     Ok(list)
 }
 

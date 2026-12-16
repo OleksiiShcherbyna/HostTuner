@@ -331,6 +331,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             list(&["metrics", "--json"])
         }
         "docker" => list(&["docker", "list", "--json"]),
+        "docker-usage" => list(&["docker", "usage"]),
         "nettool" => {
             minutes = 2;
             let tool = choice(

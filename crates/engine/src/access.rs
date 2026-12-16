@@ -271,41 +271,57 @@ pub fn read() -> Access {
             shell,
         })
         .collect();
-    let journal = output(
-        "journalctl",
-        &[
-            "-u",
-            "ssh",
-            "-u",
-            "sshd",
-            "--since",
-            "24 hours ago",
-            "--no-pager",
-            "-o",
-            "cat",
-        ],
-        None,
-    )
-    .unwrap_or_default();
-    let (failed_total, failed_top) = parse_failures(&journal);
-    let logins = output("last", &["-n", "12", "-F", "-w"], None)
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with("reboot") && !l.starts_with("wtmp"))
-        .map(str::to_owned)
-        .collect();
-    let fail2ban = output("fail2ban-client", &["status"], None)
-        .filter(|t| t.contains("Jail"))
-        .map(|t| t.lines().map(str::trim).collect::<Vec<_>>().join(" · "));
-    Access {
-        users,
-        ssh: parse_sshd(&output("sshd", &["-T"], None).unwrap_or_default()),
-        failed_total,
-        failed_top,
-        logins,
-        fail2ban,
-        firewall: firewall(),
-    }
+    // The slow ones side by side: the journal of a day under attack alone takes seconds.
+    std::thread::scope(|scope| {
+        let journal = scope.spawn(|| {
+            output(
+                "journalctl",
+                // By the name the daemon logs under: much faster than by unit.
+                &[
+                    "-t",
+                    "sshd",
+                    "-t",
+                    "sshd-session",
+                    "--since",
+                    "24 hours ago",
+                    "--no-pager",
+                    "-o",
+                    "cat",
+                ],
+                None,
+            )
+            .unwrap_or_default()
+        });
+        let last = scope.spawn(|| output("last", &["-n", "12", "-F", "-w"], None));
+        let fail2ban = scope.spawn(|| output("fail2ban-client", &["status"], None));
+        let sshd = scope.spawn(|| output("sshd", &["-T"], None));
+        let firewall = firewall();
+        let (failed_total, failed_top) = parse_failures(&journal.join().unwrap_or_default());
+        let logins = last
+            .join()
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with("reboot") && !l.starts_with("wtmp"))
+            .map(str::to_owned)
+            .collect();
+        let fail2ban = fail2ban
+            .join()
+            .ok()
+            .flatten()
+            .filter(|t| t.contains("Jail"))
+            .map(|t| t.lines().map(str::trim).collect::<Vec<_>>().join(" · "));
+        Access {
+            users,
+            ssh: parse_sshd(&sshd.join().ok().flatten().unwrap_or_default()),
+            failed_total,
+            failed_top,
+            logins,
+            fail2ban,
+            firewall,
+        }
+    })
 }
 
 /// The port SSH listens on now; a rule for it is never removed or denied from here.

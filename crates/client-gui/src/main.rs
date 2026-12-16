@@ -67,7 +67,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
 
 /// The tabs of one server, in order.
 /// What is read ahead for a server, with the name to show while it is read.
-const PRELOAD: [(&str, &str); 13] = [
+const PRELOAD: [(&str, &str); 14] = [
     ("fixes", "t_security"),
     ("access", "t_access"),
     ("accounts", "ppTitle"),
@@ -81,7 +81,11 @@ const PRELOAD: [(&str, &str); 13] = [
     ("logs", "t_logs"),
     ("kernel-check", "t_kernel"),
     ("disk", "t_disk"),
+    ("docker-usage", "t_containers"),
 ];
+
+/// Read in the background without holding the bar: these can take half a minute.
+const PRELOAD_LATER: [&str; 2] = ["disk", "docker-usage"];
 
 pub const TABS: [&str; 16] = [
     "overview",
@@ -576,7 +580,7 @@ impl Twc {
         if self.preload.contains(&id) {
             if PRELOAD
                 .iter()
-                .all(|(action, _)| !self.m.is_busy(id, action))
+                .all(|(action, _)| PRELOAD_LATER.contains(action) || !self.m.is_busy(id, action))
             {
                 self.preload.remove(&id);
                 cx.notify();
@@ -610,11 +614,12 @@ impl Twc {
     fn loading_card(&self, id: u64, cx: &mut Context<Self>) -> AnyElement {
         let waiting: Vec<String> = PRELOAD
             .iter()
+            .filter(|(action, _)| !PRELOAD_LATER.contains(action))
             .filter(|(action, _)| !self.preload.contains(&id) || self.m.is_busy(id, action))
             .map(|(_, name)| self.tr(name))
             .collect();
         // The first check is one step of its own.
-        let total = PRELOAD.len() + 1;
+        let total = PRELOAD.len() - PRELOAD_LATER.len() + 1;
         let done = if self.preload.contains(&id) {
             total - waiting.len()
         } else {

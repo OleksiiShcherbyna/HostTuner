@@ -188,12 +188,24 @@ fn simulated_removals(args: &[String]) -> Result<Vec<Package>> {
 }
 
 fn removal_plan(action: &Action) -> Result<Vec<Package>> {
-    let direct = simulated_removals(&simulate_args(action)?)?;
-    let mut sweeping = simulate_args(action)?;
+    let plain = simulate_args(action)?;
+    let mut sweeping = plain.clone();
     sweeping.push("--auto-remove".into());
-    let with_unused = simulated_removals(&sweeping)?;
-    let before = simulated_removals(&["-s".into(), "autoremove".into(), "--purge".into()])?;
-    Ok(own_removals(&direct, with_unused, &before))
+    let unused = ["-s".to_owned(), "autoremove".into(), "--purge".into()];
+    // Three dry runs that only read: side by side they take as long as one.
+    std::thread::scope(|scope| {
+        let direct = scope.spawn(|| simulated_removals(&plain));
+        let with_unused = scope.spawn(|| simulated_removals(&sweeping));
+        let before = simulated_removals(&unused)?;
+        let joined = |r: std::thread::Result<Result<Vec<Package>>>| {
+            r.map_err(|_| anyhow::anyhow!("the dry run failed"))?
+        };
+        Ok(own_removals(
+            &joined(direct.join())?,
+            joined(with_unused.join())?,
+            &before,
+        ))
+    })
 }
 
 /// The repositories `apt-get update` could not read, from its output: address and reason.

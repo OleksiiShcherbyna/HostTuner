@@ -533,16 +533,55 @@ pub fn private(path: &Path, mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The script that receives `tw` on its standard input, runs it once and removes it. It runs
-/// as root and keeps the file in a directory only root can open, so nobody can swap it.
-/// After the binary the rest of the input goes to `tw`: these are the typed consent words.
-pub fn payload_script(marker: &str, size: usize, args: &[String]) -> String {
-    let args = args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
+/// Where a copy of `tw` stays between tasks: only root can write there.
+const STORE: &str = "/var/lib/tunewright/bin";
+
+/// The exit status of `stored_script` when the server has no copy of this build yet.
+pub const NOT_STORED: i32 = 94;
+
+/// The name a build is kept under: a different build gets a different name.
+pub fn stored_name(binary: &[u8]) -> String {
+    use std::hash::Hasher;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    hash.write(binary);
+    format!("tw-{:016x}-{}", hash.finish(), binary.len())
+}
+
+fn skip_to(marker: &str) -> String {
+    format!(
+        r#"line=
+while IFS= read -r line; do [ "$line" = {marker} ] && break; done
+[ "$line" = {marker} ] || exit 95"#
+    )
+}
+
+fn quoted(args: &[String]) -> String {
+    args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ")
+}
+
+/// Runs the copy that is already on the server; nothing is sent but the typed consent words.
+pub fn stored_script(marker: &str, name: &str, size: usize, args: &[String]) -> String {
+    let (skip, args) = (skip_to(marker), quoted(args));
+    format!(
+        r#"{skip}
+bin={STORE}/{name}
+[ -f "$bin" ] && [ -x "$bin" ] && [ "$(wc -c < "$bin")" -eq {size} ] || exit {NOT_STORED}
+umask 022
+echo "@step run" >&2
+exec "$bin" {args}
+"#
+    )
+}
+
+/// The script that receives `tw` on its standard input and runs it. It runs as root and
+/// receives the file in a directory only root can open, so nobody can swap it; a copy is
+/// then kept for the next tasks. After the binary the rest of the input goes to `tw`: these
+/// are the typed consent words.
+pub fn payload_script(marker: &str, size: usize, name: &str, args: &[String]) -> String {
+    let (skip, args) = (skip_to(marker), quoted(args));
     format!(
         r#"umask 077
-line=
-while IFS= read -r line; do [ "$line" = {marker} ] && break; done
-[ "$line" = {marker} ] || exit 95
+{skip}
 dir=
 for base in /var/tmp /run /root /tmp; do
   d=$(mktemp -d "$base/tw-client.XXXXXXXX" 2>/dev/null) || continue
@@ -559,6 +598,13 @@ head -c {size} > "$dir/tw"
 chmod 700 "$dir/tw"
 # The strict mask was for the copy. apt, packages and tw itself need the usual one.
 umask 022
+# Keep it, with the two builds before it. Not being able to is no reason to stop.
+if [ "$(id -u)" = 0 ] && mkdir -p {STORE} 2>/dev/null; then
+  chmod 700 {STORE}/.. 2>/dev/null
+  cp "$dir/tw" "{STORE}/.new.$$" 2>/dev/null && chmod 755 "{STORE}/.new.$$" && mv -f "{STORE}/.new.$$" "{STORE}/{name}"
+  rm -f "{STORE}/.new.$$"
+  ls -t {STORE}/tw-* 2>/dev/null | tail -n +4 | while IFS= read -r old; do rm -f "$old"; done
+fi
 echo "@step run" >&2
 "$dir/tw" {args}
 "#
@@ -604,7 +650,7 @@ mod tests {
     #[test]
     fn the_payload_quotes_every_argument() {
         assert_eq!(quote("a'b"), "'a'\\''b'");
-        let script = payload_script("M", 3, &["x; rm -rf /".into(), "$(id)".into()]);
+        let script = payload_script("M", 3, "tw-x", &["x; rm -rf /".into(), "$(id)".into()]);
         assert!(script.contains("\"$dir/tw\" 'x; rm -rf /' '$(id)'"));
         assert!(script.contains("head -c 3"));
     }
@@ -614,7 +660,7 @@ mod tests {
     fn the_payload_runs_the_bytes_it_receives_and_cleans_up() {
         // A shell script stands in for the binary.
         let tool = b"#!/bin/sh\nread word; echo \"$1 $word $(dirname \"$0\") $(umask)\"\n";
-        let script = payload_script("MARK", tool.len(), &["hello".into()]);
+        let script = payload_script("MARK", tool.len(), "tw-test", &["hello".into()]);
         let mut child = Command::new("sh")
             .args(["-c", &script])
             .stdin(Stdio::piped())

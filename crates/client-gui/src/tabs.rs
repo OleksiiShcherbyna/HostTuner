@@ -4583,7 +4583,11 @@ impl Twc {
                 .child(div().flex_1().min_w(px(200.)).child(Input::new(&search)))
                 .into_any_element(),
         );
-        let usage = list(&r["usage"]);
+        let usage = self
+            .m
+            .result(id, "docker-usage")
+            .map(list)
+            .unwrap_or_default();
         if !usage.is_empty() {
             out.push(
                 ui::row()

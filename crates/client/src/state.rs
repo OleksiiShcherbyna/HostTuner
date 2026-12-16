@@ -838,9 +838,10 @@ impl App {
             server.sudo_password.clone()
         };
         let probe = match (&server.probe, &step) {
-            // With a sudo password it is checked again every time: a wrong one would make
-            // sudo read the data that follows as further attempts.
-            (Some(probe), Some(_)) if probe.sudo != "password" => probe.clone(),
+            // The password was proven when the server was probed. A task first runs the copy
+            // on the server, with next to nothing for a changed password to eat; any failure
+            // drops the probe, so it is proven again.
+            (Some(probe), Some(_)) => probe.clone(),
             _ => {
                 self.update_job(job.id, |j| j.step = "connect");
                 let probe = probe_server(&target, &sudo_password)?;
@@ -864,53 +865,79 @@ impl App {
         })?;
         let binary = read_binary(&path)?;
         let marker = format!("TWC-BEGIN-{}", crate::random_hex(8));
-        let script = ssh::payload_script(&marker, binary.len(), &step.args);
-        let quoted = ssh::quote(&script);
-        let mut input = Vec::new();
-        let remote = match probe.sudo {
-            "root" => format!("sh -c {quoted}"),
-            "nopasswd" => format!("sudo -n sh -c {quoted}"),
-            _ => {
-                input.extend_from_slice(sudo_password.expose().as_bytes());
-                input.push(b'\n');
-                format!("sudo -S -p '' -k sh -c {quoted}")
-            }
-        };
-        input.extend_from_slice(marker.as_bytes());
-        input.push(b'\n');
-        input.extend_from_slice(&binary);
-        let words = step.words.iter().copied();
-        for line in step.expect.as_deref().into_iter().chain(words) {
-            input.extend_from_slice(line.as_bytes());
+        let name = ssh::stored_name(&binary);
+        // The command and what goes to it: without the binary first, with it if the server
+        // has no copy of this build.
+        let request = |send: bool| {
+            let script = if send {
+                ssh::payload_script(&marker, binary.len(), &name, &step.args)
+            } else {
+                ssh::stored_script(&marker, &name, binary.len(), &step.args)
+            };
+            let quoted = ssh::quote(&script);
+            let mut input = Vec::new();
+            let remote = match probe.sudo {
+                "root" => format!("sh -c {quoted}"),
+                "nopasswd" => format!("sudo -n sh -c {quoted}"),
+                _ => {
+                    input.extend_from_slice(sudo_password.expose().as_bytes());
+                    input.push(b'\n');
+                    format!("sudo -S -p '' -k sh -c {quoted}")
+                }
+            };
+            input.extend_from_slice(marker.as_bytes());
             input.push(b'\n');
-        }
+            if send {
+                input.extend_from_slice(&binary);
+            }
+            let words = step.words.iter().copied();
+            for line in step.expect.as_deref().into_iter().chain(words) {
+                input.extend_from_slice(line.as_bytes());
+                input.push(b'\n');
+            }
+            (remote, input)
+        };
         let text_output = step.output == Output::Text;
         // Unfinished lines of the two outputs: they carry steps and progress.
         let mut unfinished = [Vec::new(), Vec::new()];
-        self.update_job(job.id, |j| j.step = "upload");
-        let mut out = ssh::run(
-            &target,
-            &remote,
-            input,
-            step.timeout,
-            // A confirmation proves a NEW login works, so it must not ride on an old one.
-            job.action != "fix-confirm",
-            &mut |is_error, data| {
-                if is_error || text_output {
-                    let lines = &mut unfinished[usize::from(is_error)];
-                    lines.extend_from_slice(data);
-                    let marks = if is_error {
-                        Marks::Steps
-                    } else if step.progress {
-                        Marks::Progress
-                    } else {
-                        Marks::None
-                    };
-                    let taken = take_lines(lines, marks);
-                    self.update_job(job.id, |j| taken.record(j));
-                }
-            },
-        )?;
+        let mut send = false;
+        let mut out = loop {
+            let (remote, input) = request(send);
+            if send {
+                self.update_job(job.id, |j| j.step = "upload");
+            }
+            let out = ssh::run(
+                &target,
+                &remote,
+                input,
+                step.timeout,
+                // A confirmation proves a NEW login works, so it must not ride on an old one.
+                job.action != "fix-confirm",
+                &mut |is_error, data| {
+                    if is_error || text_output {
+                        let lines = &mut unfinished[usize::from(is_error)];
+                        lines.extend_from_slice(data);
+                        let marks = if is_error {
+                            Marks::Steps
+                        } else if step.progress {
+                            Marks::Progress
+                        } else {
+                            Marks::None
+                        };
+                        let taken = take_lines(lines, marks);
+                        self.update_job(job.id, |j| taken.record(j));
+                    }
+                },
+            )?;
+            if !send && out.code == Some(ssh::NOT_STORED) {
+                send = true;
+                continue;
+            }
+            break out;
+        };
+        if out.code != Some(0) {
+            self.update_server(job, |s| s.probe = None);
+        }
         // The last line may lack its end.
         for mut lines in unfinished {
             if !lines.is_empty() {

@@ -2,7 +2,8 @@
 
 ## Unreleased
 - Opening a server reads all its tabs at once behind one progress bar.
-- Faster tasks: what is sent to the server is compressed.
+- Faster tasks: what is sent to the server is compressed, and `tw` is sent once per version, not before every task (a root-only copy stays in `/var/lib/tunewright/bin`).
+- Checks that waited for each other now run side by side: removal preview, disk analysis, containers, access.
 
 ## 0.2.6
 - Removing a program takes only it and what became unused because of it. Before, every unused package went with it (old kernels too), and the removal was refused.

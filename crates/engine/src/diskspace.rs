@@ -222,19 +222,23 @@ fn big_files() -> Vec<Dir> {
 /// `folders` adds the walk through the big folders: slow on a busy disk, so only on request.
 pub fn read(folders: bool) -> Disk {
     let filesystems = parse_df(&run("df", &["-P", "-T", "-B1"]).unwrap_or_default());
-    let mut dirs: Vec<Dir> = if folders {
-        ["/var", "/home", "/opt", "/srv", "/root"]
-            .iter()
-            .flat_map(|p| dir_sizes(p))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // Walking folders and asking Docker are the slow parts: all at once.
+    let (mut dirs, big_files, cleanable) = std::thread::scope(|scope| {
+        let walks: Vec<_> = ["/var", "/home", "/opt", "/srv", "/root"]
+            .into_iter()
+            .filter(|_| folders)
+            .map(|p| scope.spawn(move || dir_sizes(p)))
+            .collect();
+        let big = scope.spawn(move || if folders { big_files() } else { Vec::new() });
+        let cleanable = crate::cleanup::scan();
+        let dirs: Vec<Dir> = walks
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_default())
+            .collect();
+        (dirs, big.join().unwrap_or_default(), cleanable)
+    });
     dirs.sort_by_key(|d| std::cmp::Reverse(d.bytes));
     dirs.truncate(14);
-    let big_files = if folders { big_files() } else { Vec::new() };
-
-    let cleanable = crate::cleanup::scan();
 
     let mut smart = Vec::new();
     for dev in run("lsblk", &["-dn", "-o", "NAME,TYPE"])

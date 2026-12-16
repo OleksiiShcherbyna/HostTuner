@@ -111,16 +111,22 @@ pub fn usage() -> Vec<(String, String)> {
 }
 
 pub fn list() -> Result<Vec<Item>> {
-    let ps = docker(&["ps", "-a", "--no-trunc", "--format", "{{json .}}"])?;
+    // The counters take seconds to sample; ask for the list meanwhile.
+    let (ps, stats) = std::thread::scope(|scope| {
+        let stats = scope.spawn(|| {
+            docker(&["stats", "--no-stream", "--format", "{{json .}}"])
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default()
+        });
+        let ps = docker(&["ps", "-a", "--no-trunc", "--format", "{{json .}}"]);
+        (ps, stats.join().unwrap_or_default())
+    });
+    let ps = ps?;
     ensure!(
         ps.status.success(),
         "docker ps failed: {}",
         String::from_utf8_lossy(&ps.stderr).trim()
     );
-    // Without numbers for the stopped ones; a failure here only means no numbers.
-    let stats = docker(&["stats", "--no-stream", "--format", "{{json .}}"])
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
     Ok(parse(&String::from_utf8_lossy(&ps.stdout), &stats))
 }
 

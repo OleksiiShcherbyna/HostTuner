@@ -23,7 +23,7 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 
 A server collects trouble quietly: password logins left open, updates waiting, a disk filling with logs, a service that died last week. Tunewright finds it, says in plain words what each thing means, and fixes it one step at a time: **you see what will change, and nothing happens until you type a word.**
 
-- **No agent.** Nothing stays installed on your servers. The window copies `tw` there over your own `ssh`, runs it and removes it.
+- **No agent.** No service is installed on your servers. The window copies `tw` there over your own `ssh` and runs it; a copy stays in `/var/lib/tunewright/bin`, writable by root only, so the next task starts at once.
 - **One file.** `tw` is a static binary: no runtime, no libraries.
 - **For people who are not sysadmins too.** Every tab and screen says what it is for.
 
