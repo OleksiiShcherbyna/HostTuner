@@ -95,7 +95,7 @@ pub fn apply(root: &Path, id: &str) -> Result<String> {
 pub fn undo(root: &Path, id: &str) -> Result<String> {
     ensure!(known(id), "There is no fix `{id}`");
     let save = record(root, id);
-    let before = fs::read_to_string(&save).context("this fix was not applied by Tunewright")?;
+    let before = fs::read_to_string(&save).context("this fix was not applied by HostTuner")?;
     let (kind, target) = id.split_once(':').context("bad id")?;
     if kind == "sysctl" {
         let _ = fs::remove_file(dropin(root, target));

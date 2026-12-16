@@ -442,7 +442,7 @@ fn metric_verdicts(
 pub fn export_markdown(before: &Measurement, after: &Measurement) -> String {
     let issues = comparison_issues(before, after);
     let verdicts = metric_verdicts(before, after, issues.is_empty());
-    let mut doc = String::from("# Tunewright — measurement results\n\n");
+    let mut doc = String::from("# HostTuner — measurement results\n\n");
     if !issues.is_empty() {
         doc.push_str("**Result not confirmed.** Check the errors below. To roll back, run `sudo tw rollback latest`.\n\n");
     }

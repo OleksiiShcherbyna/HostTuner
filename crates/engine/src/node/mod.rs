@@ -69,7 +69,7 @@ pub struct Finding {
     pub level: Level,
     pub area: &'static str,
     pub text: String,
-    /// Advice only. Tunewright never applies these automatically.
+    /// Advice only. HostTuner never applies these automatically.
     pub advice: Option<String>,
 }
 
@@ -364,7 +364,7 @@ pub fn findings(scan: &NodeScan, declared_mainnet: bool) -> Vec<Finding> {
     };
     if scan.clients.is_empty() {
         add(Level::Warn, "clients", "No Ethereum execution, consensus or validator client was detected from the process list.".into(),
-            Some("Tell Tunewright which clients you run, or start them and scan again. Tunewright never starts or stops clients.".into()));
+            Some("Tell HostTuner which clients you run, or start them and scan again. HostTuner never starts or stops clients.".into()));
     }
     for c in &scan.clients {
         let layer = match c.layer {
@@ -387,7 +387,7 @@ pub fn findings(scan: &NodeScan, declared_mainnet: bool) -> Vec<Finding> {
         );
         if c.network != NetworkClass::Testnet && !declared_mainnet {
             add(Level::Problem, "network", format!("{} is not clearly on a testnet, but you did not declare mainnet.", c.name),
-                Some("Tunewright treats an unknown network like mainnet. Re-run with --network mainnet and read the strong warning, or fix the client flags.".into()));
+                Some("HostTuner treats an unknown network like mainnet. Re-run with --network mainnet and read the strong warning, or fix the client flags.".into()));
         }
     }
     if scan
@@ -434,7 +434,7 @@ pub fn findings(scan: &NodeScan, declared_mainnet: bool) -> Vec<Finding> {
                 "mount",
                 format!("{} is mounted without noatime.", d.mount_point),
                 Some(format!(
-                    "Optional: add noatime to the options of {} in /etc/fstab and remount. Tunewright never edits /etc/fstab.",
+                    "Optional: add noatime to the options of {} in /etc/fstab and remount. HostTuner never edits /etc/fstab.",
                     d.mount_point
                 )),
             );
@@ -480,7 +480,7 @@ pub fn findings(scan: &NodeScan, declared_mainnet: bool) -> Vec<Finding> {
                     l.pid
                 ),
                 Some(format!(
-                    "Suggested LimitNOFILE={suggest} in a systemd drop-in for that service, then restart it yourself. Tunewright does not restart services."
+                    "Suggested LimitNOFILE={suggest} in a systemd drop-in for that service, then restart it yourself. HostTuner does not restart services."
                 )),
             );
         }
@@ -491,7 +491,7 @@ pub fn findings(scan: &NodeScan, declared_mainnet: bool) -> Vec<Finding> {
     }
     if scan.udp_rcvbuf_errors_delta.unwrap_or(0) > 0 {
         add(Level::Warn, "network", "UDP receive-buffer errors grew during the sample.".into(),
-            Some("Consider larger net.core.rmem_max after checking available memory. Tunewright does not pick this number for you.".into()));
+            Some("Consider larger net.core.rmem_max after checking available memory. HostTuner does not pick this number for you.".into()));
     }
     if !scan.bare_metal {
         add(Level::Info, "platform", "This host is virtual. CPU governor changes are skipped, and real IRQ and latency behaviour cannot be verified here.".into(), None);

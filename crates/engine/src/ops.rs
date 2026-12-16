@@ -52,7 +52,7 @@ fn read_json_dir(dir: &Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Everything Tunewright changed on this server, newest first. Needs root to read the journals.
+/// Everything HostTuner changed on this server, newest first. Needs root to read the journals.
 pub fn history(root: &Path) -> Vec<Change> {
     let text = |v: &serde_json::Value, key: &str| v[key].as_str().unwrap_or_default().to_owned();
     let time = |id: &str| {
@@ -170,7 +170,7 @@ pub fn restart_service(service: &str) -> Result<()> {
     crate::tui::ensure_root()?;
     anyhow::ensure!(
         may_restart(service),
-        "Tunewright does not restart {service}: restart it yourself or reboot at a time that suits you."
+        "HostTuner does not restart {service}: restart it yourself or reboot at a time that suits you."
     );
     let out = Command::new("systemctl")
         .args(["restart", service])

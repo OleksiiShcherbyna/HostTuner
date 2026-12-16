@@ -239,11 +239,11 @@
   "cpu-mitigations-off": {
    "en": {
     "title": "CPU vulnerability protection is off",
-    "why": "The kernel runs with mitigations=off. Tunewright never does this."
+    "why": "The kernel runs with mitigations=off. HostTuner never does this."
    },
    "ru": {
     "title": "Защита от уязвимостей процессора выключена",
-    "why": "Ядро запущено с mitigations=off. Tunewright этого никогда не делает: уберите параметр из загрузчика."
+    "why": "Ядро запущено с mitigations=off. HostTuner этого никогда не делает: уберите параметр из загрузчика."
    }
   },
   "platform-unsupported": {
@@ -439,11 +439,11 @@
   "reboot-required": {
    "en": {
     "title": "A reboot is needed",
-    "why": "Updates take full effect after it. Tunewright never reboots."
+    "why": "Updates take full effect after it. HostTuner never reboots."
    },
    "ru": {
     "title": "Нужна перезагрузка",
-    "why": "Обновления заработают полностью после неё. Tunewright сам не перезагружает."
+    "why": "Обновления заработают полностью после неё. HostTuner сам не перезагружает."
    }
   },
   "file-mode": {
@@ -511,7 +511,7 @@
   "A virtual disk does not show real controller behaviour.": "Виртуальный диск не показывает поведение настоящего контроллера.",
   "Disks": "Диски",
   "Show huge page support and the current reservation. The database must be configured to use them.": "Показать поддержку huge pages и текущий резерв. База должна быть настроена на их использование.",
-  "Reserving memory can leave other processes without RAM. The needed amount depends on the database settings, so Tunewright never picks it.": "Резерв памяти может оставить другие процессы без RAM. Нужный объём зависит от настроек базы, поэтому Tunewright его не выбирает.",
+  "Reserving memory can leave other processes without RAM. The needed amount depends on the database settings, so HostTuner never picks it.": "Резерв памяти может оставить другие процессы без RAM. Нужный объём зависит от настроек базы, поэтому HostTuner его не выбирает.",
   "Never changed automatically.": "Автоматически не меняется.",
   "Huge pages": "Huge pages",
   "Show the Transparent Huge Pages mode. Many databases recommend madvise or never.": "Показать режим Transparent Huge Pages. Многие базы рекомендуют madvise или never.",
@@ -521,7 +521,7 @@
   "Fairer response times when many clients read at once.": "Более ровное время ответа, когда много клиентов читают одновременно.",
   "The disks sit behind a controller that manages its own queues": "Диски за контроллером, который сам управляет очередями",
   "SMB, NFS or FTP is being served and the scheduler is available": "Раздаются файлы по SMB, NFS или FTP, и планировщик доступен",
-  "TCP buffer sizes are changed only after an iperf3 run shows throughput below the link rate on a high-latency path. Tunewright never picks buffer sizes for you.": "Размеры TCP-буферов меняются только после того, как iperf3 покажет скорость ниже скорости линии на пути с большой задержкой. Tunewright не выбирает размеры буферов за вас.",
+  "TCP buffer sizes are changed only after an iperf3 run shows throughput below the link rate on a high-latency path. HostTuner never picks buffer sizes for you.": "Размеры TCP-буферов меняются только после того, как iperf3 покажет скорость ниже скорости линии на пути с большой задержкой. HostTuner не выбирает размеры буферов за вас.",
   "Larger buffers use more memory per connection.": "Большие буферы занимают больше памяти на каждое соединение.",
   "A local network test says nothing about a real link.": "Тест в локальной сети ничего не говорит о настоящем канале.",
   "Network": "Сеть",

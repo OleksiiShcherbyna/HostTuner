@@ -32,7 +32,7 @@ import json
 data=json.load(open('report.json'))
 assert data['before']['baseline_id']==data['after']['baseline_id']
 assert data['comparison']==open('comparison').read()
-assert open('report.md').read().startswith('# Tunewright')
+assert open('report.md').read().startswith('# HostTuner')
 for stage in ['before','after']:
     m=data[stage]
     assert len(m['cpu_runs'])==5

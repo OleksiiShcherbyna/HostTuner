@@ -30,7 +30,7 @@ pub struct Check {
     pub status: Status,
     /// An ID for `cisfix`, when this can be changed and put back.
     pub fix: Option<String>,
-    /// Tunewright changed it and can undo that.
+    /// HostTuner changed it and can undo that.
     pub applied: bool,
 }
 

@@ -39,6 +39,7 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
+// The folder keeps the program's former name, so that saved servers are still found.
 pub fn config_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("TWC_CONFIG_DIR") {
         return dir.into();
@@ -1372,7 +1373,7 @@ fn is_linux_binary(path: &Path, arch: &str) -> bool {
 fn default_dirs(program_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![
         program_dir.to_owned(),
-        // Inside Tunewright.app the binaries are in Contents/Resources.
+        // Inside HostTuner.app the binaries are in Contents/Resources.
         program_dir.join("../Resources"),
     ];
     // `target/debug/twc` in a source tree.

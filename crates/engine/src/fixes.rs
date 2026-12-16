@@ -1,6 +1,6 @@
 //! Security fixes, applied one at a time. Each fix is one drop-in file for sshd with a preview,
 //! a validation by `sshd -t`, a persistent rollback timer and a confirmation from a NEW session.
-//! Tunewright never edits the main sshd_config and never overwrites a file it did not write.
+//! HostTuner never edits the main sshd_config and never overwrites a file it did not write.
 use crate::{apply::OperationLock, network_guard::RollbackGuard};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,7 @@ pub const FIXES: [FixInfo; 4] = [
         title: "Turn off root login over SSH",
         settings: &[("PermitRootLogin", "no")],
         effect: "Nobody can log in as root over SSH. Administrators use their own account and sudo.",
-        risk: "If root is the only account you can log in with, you lose SSH access. Tunewright refuses when no other admin account exists.",
+        risk: "If root is the only account you can log in with, you lose SSH access. HostTuner refuses when no other admin account exists.",
     },
     FixInfo {
         kind: FixKind::Ssh,
@@ -52,7 +52,7 @@ pub const FIXES: [FixInfo; 4] = [
             ("KbdInteractiveAuthentication", "no"),
         ],
         effect: "Only SSH keys can log in. Password guessing attacks stop working.",
-        risk: "If your key does not work you lose SSH access. Tunewright requires a key login seen in the log and a typed confirmation, and rolls back unless you confirm from a NEW session.",
+        risk: "If your key does not work you lose SSH access. HostTuner requires a key login seen in the log and a typed confirmation, and rolls back unless you confirm from a NEW session.",
     },
     FixInfo {
         kind: FixKind::AutoUpdates,
@@ -62,7 +62,7 @@ pub const FIXES: [FixInfo; 4] = [
             ("APT::Periodic::Update-Package-Lists", "1"),
             ("APT::Periodic::Unattended-Upgrade", "1"),
         ],
-        effect: "The package list is refreshed daily and security updates are installed by the unattended-upgrades package. Tunewright does not install that package and never reboots.",
+        effect: "The package list is refreshed daily and security updates are installed by the unattended-upgrades package. HostTuner does not install that package and never reboots.",
         risk: "An update can restart a service or, rarely, break an application. Kernel updates still need a manual reboot. Do not use it on a node where an unplanned restart of a client or validator is not acceptable.",
     },
     FixInfo {
@@ -476,17 +476,17 @@ pub fn preconditions(root: &Path, fix: &FixInfo, ssh: &dyn SshControl) -> anyhow
         "auto-updates-on" => {
             anyhow::ensure!(
                 root.join("usr/bin/unattended-upgrade").exists(),
-                "Refused: the unattended-upgrades package is not installed. Install it first (apt install unattended-upgrades); Tunewright does not install packages."
+                "Refused: the unattended-upgrades package is not installed. Install it first (apt install unattended-upgrades); HostTuner does not install packages."
             );
         }
         "firewall-ufw" => {
             anyhow::ensure!(
                 ssh.ufw_installed(),
-                "Refused: ufw is not installed. Install it first (apt install ufw); Tunewright does not install packages."
+                "Refused: ufw is not installed. Install it first (apt install ufw); HostTuner does not install packages."
             );
             anyhow::ensure!(
                 !ssh.ufw_active()?,
-                "Refused: ufw is already on. Tunewright only turns it on from the off state, so it never changes rules you made."
+                "Refused: ufw is already on. HostTuner only turns it on from the off state, so it never changes rules you made."
             );
             let ports = firewall_rules(ssh)?;
             anyhow::ensure!(
@@ -544,7 +544,7 @@ pub fn preview(root: &Path, id: &str, ssh: &dyn SshControl) -> anyhow::Result<St
     }
     text.push_str(&format!("\nEffect: {}\nRisk: {}\n", fix.effect, fix.risk));
     if fix.kind == FixKind::AutoUpdates {
-        text.push_str("\nSafety:\n  - only a file Tunewright wrote is touched; it cannot cut off access, so no timer is needed\n  - undo by hand: sudo tw fix rollback ID\n");
+        text.push_str("\nSafety:\n  - only a file HostTuner wrote is touched; it cannot cut off access, so no timer is needed\n  - undo by hand: sudo tw fix rollback ID\n");
     } else {
         text.push_str(&format!(
         "\nSafety:\n  - sshd -t checks the configuration before it is used\n  - existing sessions stay open\n  - unless you confirm from a NEW session within {} minutes, the change is undone automatically\n  - undo by hand: sudo tw fix rollback ID\n",
@@ -640,7 +640,7 @@ pub fn apply(
         Ok(old) => {
             anyhow::ensure!(
                 old.starts_with(HEADER),
-                "Refused: {} exists and was not written by Tunewright",
+                "Refused: {} exists and was not written by HostTuner",
                 path.display()
             );
             Some(old)
@@ -714,7 +714,7 @@ fn apply_auto_updates(root: &Path, fix: &FixInfo) -> anyhow::Result<String> {
         Ok(old) => {
             anyhow::ensure!(
                 old.starts_with(APT_HEADER),
-                "Refused: {} exists and was not written by Tunewright",
+                "Refused: {} exists and was not written by HostTuner",
                 path.display()
             );
             Some(old)
@@ -828,7 +828,7 @@ fn apply_firewall(
     Ok(txid)
 }
 
-/// Switches ufw off, removes the rules Tunewright added and restores the old incoming policy.
+/// Switches ufw off, removes the rules HostTuner added and restores the old incoming policy.
 fn undo_firewall(ssh: &dyn SshControl, extra: &[String]) -> anyhow::Result<()> {
     let mut errors = Vec::new();
     if let Err(e) = ssh.ufw(&["disable"]) {
@@ -1409,7 +1409,7 @@ mod tests {
         assert_eq!(
             u.added,
             vec!["443/tcp".to_owned()],
-            "only rules Tunewright added are removed"
+            "only rules HostTuner added are removed"
         );
         assert_eq!(u.policy, "allow", "the old policy ACCEPT is restored");
     }

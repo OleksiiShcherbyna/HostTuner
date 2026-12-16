@@ -71,7 +71,7 @@ enum Stage {
 /// What the screen is for, in words for someone who does not run servers.
 fn about(tool: Tool) -> &'static str {
     match tool {
-        Tool::History => "What Tunewright changed here. Enter on a line rolls that change back.",
+        Tool::History => "What HostTuner changed here. Enter on a line rolls that change back.",
         Tool::Diagnose => {
             "For when the server is slow: what is short and who uses it. Changes nothing."
         }
@@ -501,7 +501,7 @@ impl ToolScreen {
         let (title, empty) = match self.tool {
             Tool::History => (
                 "History",
-                "Tunewright has not changed anything here yet, or the journals need sudo to read.",
+                "HostTuner has not changed anything here yet, or the journals need sudo to read.",
             ),
             Tool::Diagnose => ("Diagnosis", "Sampling the server…"),
             Tool::Cleanup => ("Cleanup", "Nothing to clean."),

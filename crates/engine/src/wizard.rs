@@ -173,7 +173,7 @@ fn node_gate(
     }
     writeln!(
         out,
-        "\nWARNING: MAINNET. This host may hold real funds and a live validator. A bad change can cause missed duties, penalties or slashing. Tunewright never starts, stops or restarts clients and never reads keys, but the changes it applies still affect a live node. Test on a testnet first.\nTo continue, type MAINNET:"
+        "\nWARNING: MAINNET. This host may hold real funds and a live validator. A bad change can cause missed duties, penalties or slashing. HostTuner never starts, stops or restarts clients and never reads keys, but the changes it applies still affect a live node. Test on a testnet first.\nTo continue, type MAINNET:"
     )?;
     anyhow::ensure!(
         ask(input)? == "MAINNET",

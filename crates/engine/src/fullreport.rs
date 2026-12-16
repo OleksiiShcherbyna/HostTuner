@@ -1,4 +1,4 @@
-//! One Markdown or HTML file with everything Tunewright knows about the host: the review for a person to read or keep.
+//! One Markdown or HTML file with everything HostTuner knows about the host: the review for a person to read or keep.
 use crate::{HostScan, Recommendation, audit, lowlat};
 
 pub struct Parts<'a> {
@@ -51,7 +51,7 @@ pub fn collect(root: &std::path::Path, profile: &str) -> anyhow::Result<String> 
 
 pub fn render(p: &Parts) -> String {
     let h = p.host;
-    let mut m = String::from("# Tunewright report\n\n");
+    let mut m = String::from("# HostTuner report\n\n");
     m.push_str(
         "This report was written by a read-only run. Nothing was changed to produce it.\n\n",
     );
@@ -251,7 +251,7 @@ pub fn to_html(markdown: &str) -> String {
     let mut html = String::from(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>Tunewright report</title>\n<style>\n\
+         <title>HostTuner report</title>\n<style>\n\
          body{font:15px/1.5 system-ui,sans-serif;max-width:62rem;margin:2rem auto;padding:0 1rem}\n\
          table{border-collapse:collapse;display:block;overflow-x:auto}\n\
          th,td{border:1px solid #bbb;padding:.3rem .6rem;text-align:left;vertical-align:top}\n\
@@ -337,7 +337,7 @@ mod tests {
         };
         let text = render(&parts);
         for part in [
-            "# Tunewright report",
+            "# HostTuner report",
             "## This server",
             "## Security audit",
             "## Plan: Web",

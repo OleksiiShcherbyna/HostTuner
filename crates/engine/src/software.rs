@@ -574,7 +574,7 @@ pub enum Method {
 }
 
 impl Method {
-    /// Tunewright can take it off by this way.
+    /// HostTuner can take it off by this way.
     pub fn removable(&self) -> bool {
         matches!(self, Method::Apt(_) | Method::Snap(_) | Method::Files(_))
     }
@@ -697,7 +697,7 @@ pub fn catalog() -> Result<Vec<Entry>> {
         Path::new("/usr/bin/snap").exists(),
     );
     // Installed some other way than the package of this name: from a maker's repository,
-    // by hand, from a snap. It counts as there, and Tunewright neither installs a second copy
+    // by hand, from a snap. It counts as there, and HostTuner neither installs a second copy
     // on top of it nor removes it.
     for entry in &mut list {
         if !entry.installed && is_present(entry.name) {

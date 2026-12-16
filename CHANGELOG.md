@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The program is now called **HostTuner** (it was Tunewright, a name others use too). The commands stay `tw` and `twc`; folders and files on servers and saved settings keep the old name, so nothing has to be moved.
 - The edge of the sidebar is a hairline with a quiet grip that fades in under the pointer, no longer a blue bar.
 - A button to reboot the server where a reboot is asked for (`tw reboot`).
 - Upgrading everything also installs kernels that need new packages; nothing is removed.

@@ -69,7 +69,7 @@ pub fn store(key: &str, secret: &str) -> bool {
     } else {
         let args = [
             "store",
-            "--label=Tunewright",
+            "--label=HostTuner",
             "service",
             SERVICE,
             "account",

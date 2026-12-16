@@ -15,7 +15,7 @@ pub struct Purpose {
     pub id: String,
     pub title: Text,
     pub about: Text,
-    /// What Tunewright looks at for this purpose.
+    /// What HostTuner looks at for this purpose.
     pub looks: Vec<Text>,
     #[serde(default)]
     pub warning: Option<Text>,

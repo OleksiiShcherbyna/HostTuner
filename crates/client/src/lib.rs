@@ -1,4 +1,4 @@
-//! The part of the Tunewright client that does not draw anything: the server list, the job queue,
+//! The part of the HostTuner client that does not draw anything: the server list, the job queue,
 //! and everything that goes through the system `ssh`. The window is in `crates/client-gui`.
 /// On Windows a program without a console would open one for every command it starts.
 pub(crate) fn quiet(command: &mut std::process::Command) -> &mut std::process::Command {

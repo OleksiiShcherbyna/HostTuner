@@ -20,7 +20,7 @@ pub struct Service {
     pub sub: String,
     /// `enabled`, `disabled`, `static`, `masked` or empty when unknown.
     pub boot: String,
-    /// Whether Tunewright will start, restart or switch it on.
+    /// Whether HostTuner will start, restart or switch it on.
     pub controllable: bool,
     /// Whether it will also stop it or switch it off at boot.
     pub stoppable: bool,
@@ -147,11 +147,11 @@ pub fn control(action: &str, name: &str) -> Result<()> {
     ensure!(ACTIONS.contains(&action), "unknown action: {action}");
     ensure!(
         ops::may_restart(name),
-        "Tunewright does not {action} {name}: the session, the network or every container depends on it."
+        "HostTuner does not {action} {name}: the session, the network or every container depends on it."
     );
     ensure!(
         !matches!(action, "stop" | "disable") || may_stop(name),
-        "Tunewright does not {action} {name}: you could lose your way into the server."
+        "HostTuner does not {action} {name}: you could lose your way into the server."
     );
     let out = output("systemctl", &[action, name])?;
     ensure!(

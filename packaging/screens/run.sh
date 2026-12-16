@@ -13,4 +13,4 @@ docker run --rm --cpus 4 --memory 8g \
   -v "$PWD/target/screens/build":/build \
   -v "$PWD/target/screens/cargo":/opt/cargo/registry \
   -v "$PWD/target/screens/shots":/shots \
-  tunewright-screens bash /src/packaging/screens/shoot.sh "$@"
+  -e WAIT="${WAIT:-12}" tunewright-screens bash /src/packaging/screens/shoot.sh "$@"

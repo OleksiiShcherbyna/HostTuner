@@ -29,7 +29,7 @@ impl Twc {
             .into_any_element()
     }
 
-    /// The templates as cards: what the server is for, what Tunewright will and will not do.
+    /// The templates as cards: what the server is for, what HostTuner will and will not do.
     pub(crate) fn profile_cards(
         &self,
         cx: &mut Context<Self>,

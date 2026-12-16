@@ -454,7 +454,7 @@ pub fn title_parts(os: &str) -> (Line<'static>, Line<'static>) {
             Style::default().fg(ACCENT2),
         ),
         Span::styled(
-            "TUNEWRIGHT",
+            "HOSTTUNER",
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         ),
         Span::styled("  server tuning wizard ", Style::default().fg(MUTED)),

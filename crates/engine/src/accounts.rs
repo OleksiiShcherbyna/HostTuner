@@ -237,7 +237,7 @@ pub fn set_group(name: &str, group: &str, member: bool) -> Result<()> {
     crate::tui::ensure_root()?;
     ensure!(
         OFFERED.contains(&group),
-        "Tunewright does not manage the group {group}"
+        "HostTuner does not manage the group {group}"
     );
     let user = person(name)?;
     ensure!(user.uid != 0, "root needs no groups");

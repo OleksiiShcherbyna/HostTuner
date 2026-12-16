@@ -55,7 +55,7 @@ pub fn to_html(markdown: &str) -> String {
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>Tunewright report</title>\n<style>\n\
+         <title>HostTuner report</title>\n<style>\n\
          body{font:15px/1.5 system-ui,sans-serif;max-width:62rem;margin:2rem auto;padding:0 1rem}\n\
          table{border-collapse:collapse;display:block;overflow-x:auto}\n\
          th,td{border:1px solid #bbb;padding:.3rem .6rem;text-align:left;vertical-align:top}\n\

@@ -31,7 +31,7 @@ pub fn set(lang: Lang, cx: &mut App) {
     let item = |key: &str| t(lang, key);
     let menus = || {
         vec![
-            Menu::new("Tunewright").items([
+            Menu::new("HostTuner").items([
                 MenuItem::action(item("mnSettings"), OpenSettings),
                 MenuItem::separator(),
                 MenuItem::action(item("mnQuit"), Quit),

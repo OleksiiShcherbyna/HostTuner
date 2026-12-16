@@ -12,7 +12,7 @@ ssh-keygen -q -A
 ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/id_ed25519
 cp /root/.ssh/id_ed25519.pub /root/.ssh/authorized_keys
 /usr/sbin/sshd
-cp /src/target/x86_64-unknown-linux-musl/release/tw /bin-dir/Tunewright-0.0.0-server-linux-x86_64
+cp /src/target/x86_64-unknown-linux-musl/release/tw /bin-dir/HostTuner-0.0.0-server-linux-x86_64
 chmod -R go-w /bin-dir
 printf '[{"name":"demo","host":"127.0.0.1","port":null,"user":"root","auth":"key","key_path":"/root/.ssh/id_ed25519","group":"","remember":false}]' >/cfg/servers.json
 

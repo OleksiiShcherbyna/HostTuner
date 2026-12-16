@@ -288,7 +288,7 @@ pub fn run() -> anyhow::Result<()> {
                     Line::from(vec![Span::styled(format!("{}  ", purpose_icon(id)), Style::default().fg(purpose_color(id))), Span::styled(id_title, Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))]),
                     Line::from(about),
                     Line::from(""),
-                    Line::from(Span::styled("What Tunewright looks at", Style::default().add_modifier(Modifier::BOLD))),
+                    Line::from(Span::styled("What HostTuner looks at", Style::default().add_modifier(Modifier::BOLD))),
                 ];
                 for c in changes { info.push(Line::from(vec![Span::styled("  • ", Style::default().fg(DIM)), Span::raw(c)])); }
                 info.push(Line::from(""));

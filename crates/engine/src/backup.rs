@@ -1,5 +1,5 @@
 //! Nightly archives of chosen folders, made by a small script and a systemd timer that need
-//! nothing from Tunewright afterwards; a check that the newest archive really unpacks; and a
+//! nothing from HostTuner afterwards; a check that the newest archive really unpacks; and a
 //! restore into a folder of its own, never over the originals. A copy of each archive can also
 //! be sent to another server over SSH or to an S3 bucket, and the databases dumped into it.
 use anyhow::{Context, Result, ensure};
@@ -266,13 +266,13 @@ pub fn set_up(
     fs::write(
         SERVICE,
         format!(
-            "[Unit]\nDescription=Tunewright backup\n[Service]\nType=oneshot\nExecStart={SCRIPT}\n\
+            "[Unit]\nDescription=HostTuner backup\n[Service]\nType=oneshot\nExecStart={SCRIPT}\n\
              Nice=15\nIOSchedulingClass=idle\n"
         ),
     )?;
     fs::write(
         TIMER,
-        "[Unit]\nDescription=Tunewright backup every night\n[Timer]\nOnCalendar=*-*-* 03:30\n\
+        "[Unit]\nDescription=HostTuner backup every night\n[Timer]\nOnCalendar=*-*-* 03:30\n\
          RandomizedDelaySec=15m\nPersistent=true\n[Install]\nWantedBy=timers.target\n",
     )?;
     must("systemctl", &["daemon-reload"])?;

@@ -16,7 +16,7 @@ pub struct Log {
     pub bytes: u64,
     /// The configuration file that already names it.
     pub covered_by: Option<String>,
-    /// That file was written by Tunewright, so it can be taken back.
+    /// That file was written by HostTuner, so it can be taken back.
     pub ours: bool,
 }
 

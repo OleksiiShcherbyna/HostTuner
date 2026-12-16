@@ -217,12 +217,12 @@ pub fn install(image: &Path, app: &Path) -> Result<(), String> {
         ],
     )?;
     let result = (|| {
-        let fresh = mount.join("Tunewright.app");
+        let fresh = mount.join("HostTuner.app");
         if !fresh.is_dir() {
-            return Err("the image holds no Tunewright.app".to_owned());
+            return Err("the image holds no HostTuner.app".to_owned());
         }
-        let staged = parent.join(".Tunewright-new.app");
-        let old = parent.join(".Tunewright-old.app");
+        let staged = parent.join(".HostTuner-new.app");
+        let old = parent.join(".HostTuner-old.app");
         let _ = std::fs::remove_dir_all(&staged);
         let _ = std::fs::remove_dir_all(&old);
         run("ditto", &[fresh.as_os_str(), staged.as_os_str()])
@@ -301,7 +301,7 @@ mod tests {
             "tag_name": "v0.3.0",
             "assets": [
                 {"name": "tw-0.3.0-x86_64-linux-musl", "browser_download_url": "https://github.com/a"},
-                {"name": "Tunewright-0.3.0-macos-arm64.dmg", "browser_download_url": "https://github.com/b"},
+                {"name": "HostTuner-0.3.0-macos-arm64.dmg", "browser_download_url": "https://github.com/b"},
                 {"name": "SHA256SUMS", "browser_download_url": "https://github.com/c"},
             ]
         });
@@ -320,7 +320,7 @@ mod tests {
             json!({
                 "tag_name": tag, "prerelease": pre, "draft": false,
                 "assets": [
-                    {"name": format!("Tunewright-{}-macos-arm64.dmg", tag.trim_start_matches('v')), "browser_download_url": "https://github.com/b"},
+                    {"name": format!("HostTuner-{}-macos-arm64.dmg", tag.trim_start_matches('v')), "browser_download_url": "https://github.com/b"},
                     {"name": "SHA256SUMS", "browser_download_url": "https://github.com/c"},
                 ]
             })
@@ -339,14 +339,14 @@ mod tests {
     fn the_checksum_is_looked_up_by_exact_name() {
         let hash = "a".repeat(64);
         let sums = format!(
-            "{hash}  Tunewright-0.3.0-macos-arm64.dmg\n{}  other\n",
+            "{hash}  HostTuner-0.3.0-macos-arm64.dmg\n{}  other\n",
             "b".repeat(64)
         );
         assert_eq!(
-            checksum_for(&sums, "Tunewright-0.3.0-macos-arm64.dmg"),
+            checksum_for(&sums, "HostTuner-0.3.0-macos-arm64.dmg"),
             Some(hash)
         );
-        assert_eq!(checksum_for(&sums, "Tunewright-0.3.0"), None);
+        assert_eq!(checksum_for(&sums, "HostTuner-0.3.0"), None);
         assert_eq!(checksum_for("short  file", "file"), None);
     }
 

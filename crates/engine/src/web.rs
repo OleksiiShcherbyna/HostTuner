@@ -20,7 +20,7 @@ pub struct Site {
     /// Where requests go: an address behind it, or a folder.
     pub target: String,
     pub https: bool,
-    /// Made by Tunewright, so it can be removed here.
+    /// Made by HostTuner, so it can be removed here.
     pub own: bool,
 }
 

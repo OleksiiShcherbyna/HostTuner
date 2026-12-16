@@ -44,7 +44,7 @@ impl OperationLock {
                 let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
                 anyhow::ensure!(
                     result == 0,
-                    "Could not take the Tunewright lock: {}",
+                    "Could not take the HostTuner lock: {}",
                     std::io::Error::last_os_error()
                 );
             }

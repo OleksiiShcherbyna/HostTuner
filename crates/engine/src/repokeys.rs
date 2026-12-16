@@ -1,5 +1,5 @@
 //! A repository whose signing key was replaced by its maker: apt then stops reading it. The new
-//! key is taken only from the address Tunewright knows for that maker (or from
+//! key is taken only from the address HostTuner knows for that maker (or from
 //! `/etc/tunewright/repos.toml`), and only if it contains the very key apt says it is missing.
 use crate::software::{self, Vendor};
 use anyhow::{Context, Result, ensure};
@@ -161,7 +161,7 @@ pub fn repair() -> Result<String> {
     for (url, id) in missing {
         let Some(vendor) = software::known_vendor(&url) else {
             left.push(format!(
-                "{url}: not a repository Tunewright knows, renew its key by hand"
+                "{url}: not a repository HostTuner knows, renew its key by hand"
             ));
             continue;
         };

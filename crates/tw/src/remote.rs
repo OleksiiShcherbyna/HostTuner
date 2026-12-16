@@ -278,7 +278,7 @@ pub enum RotateAction {
     },
     /// Rotate this log daily (word ROTATE).
     Add { path: String },
-    /// Take back the rule Tunewright wrote for this log (word UNDO).
+    /// Take back the rule HostTuner wrote for this log (word UNDO).
     Remove { path: String },
 }
 
@@ -1363,7 +1363,7 @@ pub fn updates_command(action: UpdatesAction) -> Result<()> {
             follow(&action, progress)?;
             println!("Done.");
             if updates::reboot_required() {
-                println!("A reboot is required. Tunewright never reboots by itself.");
+                println!("A reboot is required. HostTuner never reboots by itself.");
             }
         }
     }
@@ -1446,7 +1446,7 @@ fn preview_removal(names: &[String]) -> Result<(Vec<String>, Vec<String>, Vec<up
     );
     anyhow::ensure!(
         !chosen.removable.is_empty() || !chosen.files.is_empty(),
-        "Tunewright could not tell how these programs were installed, so it leaves them alone"
+        "HostTuner could not tell how these programs were installed, so it leaves them alone"
     );
     let plan = if chosen.removable.is_empty() {
         Vec::new()
@@ -1671,7 +1671,7 @@ pub fn services_command(action: ServicesAction) -> Result<()> {
             crate::require_root()?;
             // All names are checked before the first restart.
             for name in &names {
-                anyhow::ensure!(ops::may_restart(name), "Tunewright does not restart {name}");
+                anyhow::ensure!(ops::may_restart(name), "HostTuner does not restart {name}");
             }
             ask(
                 &mut std::io::stdout(),

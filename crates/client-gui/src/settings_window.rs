@@ -309,7 +309,7 @@ impl Render for SettingsView {
         let busy = matches!(state_now, updater::State::Checking);
         let (owner_check, owner_install) = (owner.clone(), owner.clone());
         let (check_label, now_label) = (t(lang, "upCheck"), t(lang, "updateNow"));
-        let current = format!("Tunewright {}", env!("CARGO_PKG_VERSION"));
+        let current = format!("HostTuner {}", env!("CARGO_PKG_VERSION"));
         let updates = SettingPage::new(text("stUpdates"))
             .icon(ui::icon("refresh-cw", 16., cx.theme().foreground))
             .group(
@@ -492,7 +492,7 @@ impl Render for SettingsView {
                     .gap_3()
                     .child(ui::text(
                         cx,
-                        format!("Tunewright {}", env!("CARGO_PKG_VERSION")),
+                        format!("HostTuner {}", env!("CARGO_PKG_VERSION")),
                     ))
                     .child(ui::muted(cx, about_note.clone()))
                     .child(buttons)

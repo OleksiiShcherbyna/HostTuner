@@ -170,7 +170,7 @@ fn smoke(vm: &Vm, log: &mut Log) -> Result<()> {
 
 fn release(vm: &Vm, log: &mut Log) -> Result<()> {
     let version = workspace_version()?;
-    let name = format!("Tunewright-{version}-server-linux-x86_64");
+    let name = format!("HostTuner-{version}-server-linux-x86_64");
     let file = PathBuf::from("dist").join(&name);
     ensure!(
         file.exists(),
@@ -1369,7 +1369,7 @@ fn bench(vm: &Vm, log: &mut Log) -> Result<()> {
         "the exported comparison differs from the printed one"
     );
     ensure!(
-        md.stdout.starts_with("# Tunewright"),
+        md.stdout.starts_with("# HostTuner"),
         "markdown does not start with the title"
     );
     let want = [

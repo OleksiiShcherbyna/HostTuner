@@ -2,7 +2,7 @@
 <rect width="100%" height="100%" rx="10" fill="#0f172a"/>
 <g font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="15" xml:space="preserve">
 <text x="21" y="26" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">╭</text>
-<text x="48" y="26" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">TUNEWRIGHT</text>
+<text x="48" y="26" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" font-weight="bold" style="white-space:pre">HOSTTUNER</text>
 <text x="138" y="26" textLength="207" lengthAdjust="spacingAndGlyphs" fill="#94a3b8" style="white-space:pre">  server tuning wizard </text>
 <text x="345" y="26" textLength="378" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">──────────────────────────────────────────</text>
 <text x="723" y="26" textLength="261" lengthAdjust="spacingAndGlyphs" fill="#64748b" style="white-space:pre"> Ubuntu 24.04.5 LTS · v0.1.0 </text>
@@ -73,7 +73,7 @@
 <text x="93" y="216" textLength="315" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" style="white-space:pre">Low latency                        </text>
 <text x="408" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="417" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
-<text x="444" y="216" textLength="216" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" font-weight="bold" style="white-space:pre">What Tunewright looks at</text>
+<text x="444" y="216" textLength="216" lengthAdjust="spacingAndGlyphs" fill="#e2e8f0" font-weight="bold" style="white-space:pre">What HostTuner looks at</text>
 <text x="984" y="216" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre">│</text>
 <text x="21" y="235" textLength="9" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">│</text>
 <text x="66" y="235" textLength="27" lengthAdjust="spacingAndGlyphs" fill="#5adc82" style="white-space:pre">•  </text>

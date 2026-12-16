@@ -61,7 +61,7 @@ pub fn summarize(
     problems: &[String],
     reboot: bool,
 ) -> Summary {
-    let mut lines = vec![format!("Tunewright check of {host}")];
+    let mut lines = vec![format!("HostTuner check of {host}")];
     for p in problems {
         lines.push(format!("PROBLEM: {p}"));
     }
@@ -171,10 +171,7 @@ pub fn send(notify: &Notify, text: &str) -> Result<Vec<&'static str>> {
         mail.args(["--", &notify.email]);
         let result = feed(
             mail,
-            format!(
-                "To: {}\nSubject: Tunewright check\n\n{text}\n",
-                notify.email
-            ),
+            format!("To: {}\nSubject: HostTuner check\n\n{text}\n", notify.email),
         );
         match result {
             Ok(()) => sent.push("e-mail"),
@@ -212,9 +209,9 @@ pub fn load_notify() -> Result<Notify> {
 pub fn units(binary: &str) -> (String, String) {
     (
         format!(
-            "[Unit]\nDescription=Tunewright daily check (read-only)\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart={binary} check --notify\nNice=10\n"
+            "[Unit]\nDescription=HostTuner daily check (read-only)\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart={binary} check --notify\nNice=10\n"
         ),
-        "[Unit]\nDescription=Run the Tunewright check every day\n\n[Timer]\nOnCalendar=daily\nRandomizedDelaySec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n".to_owned(),
+        "[Unit]\nDescription=Run the HostTuner check every day\n\n[Timer]\nOnCalendar=daily\nRandomizedDelaySec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n".to_owned(),
     )
 }
 

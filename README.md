@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="docs/images/logo.png" width="112" alt="Tunewright">
+<img src="docs/images/logo.png" width="112" alt="HostTuner">
 
-# Tunewright
+# HostTuner
+
+<sub>formerly Tunewright</sub>
 
 **Check, secure, maintain and tune Ubuntu and Debian servers.**<br>
 One static binary with a terminal UI, and a desktop window that manages your servers over SSH.
@@ -21,7 +23,7 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 
 ## Why
 
-A server collects trouble quietly: password logins left open, updates waiting, a disk filling with logs, a service that died last week. Tunewright finds it, says in plain words what each thing means, and fixes it one step at a time: **you see what will change, and nothing happens until you type a word.**
+A server collects trouble quietly: password logins left open, updates waiting, a disk filling with logs, a service that died last week. HostTuner finds it, says in plain words what each thing means, and fixes it one step at a time: **you see what will change, and nothing happens until you type a word.**
 
 - **No agent.** No service is installed on your servers. The window copies `tw` there over your own `ssh` and runs it; a copy stays in `/var/lib/tunewright/bin`, writable by root only, so the next task starts at once.
 - **One file.** `tw` is a static binary: no runtime, no libraries.
@@ -45,17 +47,17 @@ Take a file from **[Releases](https://github.com/OleksiiShcherbyna/tunewright/re
 
 | You want | File |
 |---|---|
-| `tw` on a server, Intel or AMD | `Tunewright-*-server-linux-x86_64` |
-| `tw` on a server, ARM | `Tunewright-*-server-linux-aarch64` |
-| The window on a Linux desktop (x86-64) | `Tunewright-*-window-linux-x86_64.tar.gz` |
-| The window on Windows 10 or 11 (x86-64) | `Tunewright-*-window-windows-x86_64.zip` |
-| The window on a Mac (Apple Silicon) | `Tunewright-*-window-macos-arm64.dmg`, when the release has one |
+| `tw` on a server, Intel or AMD | `HostTuner-*-server-linux-x86_64` |
+| `tw` on a server, ARM | `HostTuner-*-server-linux-aarch64` |
+| The window on a Linux desktop (x86-64) | `HostTuner-*-window-linux-x86_64.tar.gz` |
+| The window on Windows 10 or 11 (x86-64) | `HostTuner-*-window-windows-x86_64.zip` |
+| The window on a Mac (Apple Silicon) | `HostTuner-*-window-macos-arm64.dmg`, when the release has one |
 
 **On a server:**
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS      # must print: OK
-sudo install -m 0755 Tunewright-*-server-linux-$(uname -m) /usr/local/bin/tw
+sudo install -m 0755 HostTuner-*-server-linux-$(uname -m) /usr/local/bin/tw
 sudo tw
 ```
 
@@ -67,10 +69,10 @@ sudo tw
 
 ```sh
 git clone https://github.com/OleksiiShcherbyna/tunewright.git && cd tunewright
-packaging/macos/build-app.sh && open dist/Tunewright.app
+packaging/macos/build-app.sh && open dist/HostTuner.app
 ```
 
-The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy: `xattr -dr com.apple.quarantine /Applications/Tunewright.app`.
+The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy: `xattr -dr com.apple.quarantine /Applications/HostTuner.app`.
 
 ## The window: `twc`
 
@@ -163,23 +165,23 @@ crates/client-gui  the window itself
 
 ## Try it safely on a Mac
 
-Tunewright tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there is no macOS binary. On a Linux machine run `tests/release.sh` (it builds `x86_64` and `aarch64` static files and one `SHA256SUMS`). Copy `dist/` to the Mac and run `tests/multipass.sh` (read-only checks) or `tests/multipass.sh apply` (also measures, applies and rolls back inside the VM). The script deletes its VM when it ends and never touches the Mac.
+HostTuner tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there is no macOS binary. On a Linux machine run `tests/release.sh` (it builds `x86_64` and `aarch64` static files and one `SHA256SUMS`). Copy `dist/` to the Mac and run `tests/multipass.sh` (read-only checks) or `tests/multipass.sh apply` (also measures, applies and rolls back inside the VM). The script deletes its VM when it ends and never touches the Mac.
 
 ## Limits
 
 - Ubuntu 24.04 and Debian 13 only. x86-64 is tested in QEMU guests. aarch64 was checked on Ubuntu 24.04 in Multipass on Apple Silicon, not on Debian. Other systems get diagnostics, not changes.
-- Tunewright is tested in QEMU virtual machines. A virtual machine does not show real CPU governor, IRQ, disk controller or network behaviour. Charts from a VM prove the program works, not that your hardware gets faster. The program says so when it detects a hypervisor.
+- HostTuner is tested in QEMU virtual machines. A virtual machine does not show real CPU governor, IRQ, disk controller or network behaviour. Charts from a VM prove the program works, not that your hardware gets faster. The program says so when it detects a hypervisor.
 - A measurement error, a timeout or a different target means "unconfirmed"; the program then recommends a rollback.
 - Settings that need evidence (swap pressure, NVMe, a running database or file service, bare metal) stay off without it.
-- Reboot-dependent settings need separate consent; Tunewright never reboots the server.
-- Ethereum nodes: Tunewright never reads, copies or prints keys, keystores or passwords and never starts, stops or restarts clients or validators. Testnet is the default; mainnet needs a separate typed confirmation.
+- Reboot-dependent settings need separate consent; HostTuner never reboots the server.
+- Ethereum nodes: HostTuner never reads, copies or prints keys, keystores or passwords and never starts, stops or restarts clients or validators. Testnet is the default; mainnet needs a separate typed confirmation.
 - The auto-rollback timer protects network and SSH changes. It cannot help when the server hangs or the machine is unreachable at the network level.
 - Updates, services, history, the daily check, cleanup, log rotation, CIS fixes, backups and deleting have unit tests only. Try them in a VM first.
 - Not covered yet: other bootloaders than GRUB and non-Debian-family systems.
 
 ## Support the project
 
-Tunewright is free and open source. If it saves you time, you can
+HostTuner is free and open source. If it saves you time, you can
 [support its development on Patreon](https://patreon.com/Tunewright): it pays for new
 features, testing on real servers and fixes.
 

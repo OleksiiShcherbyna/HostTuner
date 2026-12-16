@@ -122,13 +122,13 @@ fn disarm_kind(kind: &str, id: &str) -> anyhow::Result<()> {
 
 fn unit_timer(kind: &str, id: &str) -> String {
     format!(
-        "[Unit]\nDescription=Tunewright persistent rollback watchdog {id}\n[Timer]\nOnCalendar=*-*-* *:*:0/5\nPersistent=true\nAccuracySec=1s\nUnit=tunewright-{kind}-{id}.service\n[Install]\nWantedBy=timers.target\n"
+        "[Unit]\nDescription=HostTuner persistent rollback watchdog {id}\n[Timer]\nOnCalendar=*-*-* *:*:0/5\nPersistent=true\nAccuracySec=1s\nUnit=tunewright-{kind}-{id}.service\n[Install]\nWantedBy=timers.target\n"
     )
 }
 
 fn unit_service(kind: &str, id: &str, executable: &str) -> String {
     format!(
-        "[Unit]\nDescription=Tunewright rollback guard {id}\n[Service]\nType=oneshot\nExecStart={executable} {} {id}\n",
+        "[Unit]\nDescription=HostTuner rollback guard {id}\n[Service]\nType=oneshot\nExecStart={executable} {} {id}\n",
         subcommand(kind)
     )
 }

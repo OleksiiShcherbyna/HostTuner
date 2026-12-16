@@ -8,7 +8,7 @@ mod remote;
 #[command(
     name = "tw",
     version,
-    about = "Tunewright — safe tuning for Linux servers"
+    about = "HostTuner — safe tuning for Linux servers"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -54,7 +54,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// What Tunewright changed here and how to undo it (needs sudo).
+    /// What HostTuner changed here and how to undo it (needs sudo).
     History {
         #[arg(long)]
         json: bool,
@@ -365,7 +365,7 @@ enum KernelAction {
     Check,
     /// Show the kernel configuration template for a profile.
     Template { profile: String },
-    /// Write a build script for a SEPARATE machine. Tunewright never builds a kernel itself.
+    /// Write a build script for a SEPARATE machine. HostTuner never builds a kernel itself.
     BuildScript {
         profile: String,
         #[arg(long)]
@@ -677,7 +677,7 @@ fn main() -> anyhow::Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&list)?);
             } else if list.is_empty() {
-                println!("Nothing has been changed by Tunewright.");
+                println!("Nothing has been changed by HostTuner.");
             } else {
                 for c in list {
                     println!(
@@ -920,7 +920,7 @@ fn main() -> anyhow::Result<()> {
                 );
             } else if network {
                 println!(
-                    "Settings are applied temporarily; the effect is not yet confirmed by a measurement. Check SSH access within 2 minutes: sudo tw confirm {id}. If the later measurement fails, roll back: sudo tw rollback {id}. Without SSH confirmation Tunewright will cancel the network change automatically."
+                    "Settings are applied temporarily; the effect is not yet confirmed by a measurement. Check SSH access within 2 minutes: sudo tw confirm {id}. If the later measurement fails, roll back: sudo tw rollback {id}. Without SSH confirmation HostTuner will cancel the network change automatically."
                 );
             } else {
                 println!(
@@ -1096,7 +1096,7 @@ fn main() -> anyhow::Result<()> {
                     require_root()?;
                     let pre = kernel::gather(root);
                     ask(
-                        "The NEXT boot (only) will use the candidate kernel; Tunewright does not reboot. Make sure you have console access. Type TRIAL BOOT:",
+                        "The NEXT boot (only) will use the candidate kernel; HostTuner does not reboot. Make sure you have console access. Type TRIAL BOOT:",
                         "TRIAL BOOT",
                     )?;
                     let entry = kernel::trial(root, &release, &pre, &kernel::RealKernelSystem)?;

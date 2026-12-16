@@ -272,7 +272,7 @@ pub fn services() -> Vec<Item> {
                 detail.push_str("\n\nRuns code that has since been updated: restart it.");
             }
             if !s.controllable {
-                detail.push_str("\n\nTunewright does not touch this one: it can cut you off.");
+                detail.push_str("\n\nHostTuner does not touch this one: it can cut you off.");
             }
             let mut item = row(
                 format!(

@@ -1,5 +1,5 @@
-//! `twc`: the Tunewright client as a window of its own (GPUI, the toolkit of the Zed editor).
-//! It drives Tunewright on servers over the system `ssh`; the part that does this is `tw-client`.
+//! `twc`: the HostTuner client as a window of its own (GPUI, the toolkit of the Zed editor).
+//! It drives HostTuner on servers over the system `ssh`; the part that does this is `tw-client`.
 // Without this Windows opens a console beside the window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod alerts_tab;
@@ -55,9 +55,9 @@ use tw_client::{
     state::{self, App as Client},
 };
 
-const USAGE: &str = "twc — Tunewright client\n\n\
+const USAGE: &str = "twc — HostTuner client\n\n\
 Usage: twc [--bin-dir DIR]\n\n\
-  --bin-dir DIR   directory with the server files Tunewright-*-server-linux-{x86_64,aarch64}\n";
+  --bin-dir DIR   directory with the server files HostTuner-*-server-linux-{x86_64,aarch64}\n";
 
 /// Width of the server list until it is dragged.
 const SIDEBAR: f32 = 230.;
@@ -296,7 +296,7 @@ fn main() {
             let options = WindowOptions {
                 window_min_size: Some(size(px(900.), px(600.))),
                 titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("Tunewright".into()),
+                    title: Some("HostTuner".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -772,7 +772,7 @@ impl Twc {
             };
             self.toast(NotificationType::Warning, text.clone(), window, cx);
             if self.prefs.notify_minutes > 0 {
-                notify::system("Tunewright", &text);
+                notify::system("HostTuner", &text);
             }
         }
     }
@@ -1141,7 +1141,7 @@ impl Twc {
                 |d, text| d.child(text),
             )
             .child(div().flex_1())
-            .child(format!("Tunewright {}", env!("CARGO_PKG_VERSION")))
+            .child(format!("HostTuner {}", env!("CARGO_PKG_VERSION")))
             .into_any_element()
     }
 
@@ -1165,7 +1165,7 @@ impl Twc {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child("tw"),
+                    .child("ht"),
             )
             // Where the menu is in the window, its first item already says the name.
             .when(self.menu_bar.is_none(), |d| {
@@ -1173,7 +1173,7 @@ impl Twc {
                     div()
                         .text_sm()
                         .text_color(cx.theme().foreground)
-                        .child("Tunewright"),
+                        .child("HostTuner"),
                 )
             })
             .when_some(self.menu_bar.clone(), |d, bar| d.child(bar))

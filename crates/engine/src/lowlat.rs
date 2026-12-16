@@ -387,7 +387,7 @@ pub fn housekeeping(l: &Latency) -> Vec<usize> {
 }
 
 /// Example isolation: every CPU except the housekeeping ones. The administrator must adjust it
-/// to the real application; Tunewright does not know how many cores the workload needs.
+/// to the real application; HostTuner does not know how many cores the workload needs.
 pub fn example_isolation(l: &Latency) -> Option<(Vec<usize>, Vec<usize>)> {
     if l.cpu_count < 4 {
         return None;
@@ -472,7 +472,7 @@ pub fn findings(l: &Latency, isolate: Option<&[usize]>) -> Vec<Finding> {
                 format_cpulist(&iso)
             ),
             &format!(
-                "Add to GRUB_CMDLINE_LINUX in /etc/default/grub: {}  — then update-grub and reboot. Keep console access and the old boot entry; Tunewright cannot undo this for you if the machine does not come back.",
+                "Add to GRUB_CMDLINE_LINUX in /etc/default/grub: {}  — then update-grub and reboot. Keep console access and the old boot entry; HostTuner cannot undo this for you if the machine does not come back.",
                 boot_line(&hk, &iso)
             ),
         );
@@ -579,7 +579,7 @@ pub fn findings(l: &Latency, isolate: Option<&[usize]>) -> Vec<Finding> {
         add(
             "Memory",
             Level::Info,
-            "No huge pages are reserved. Programs that use them (databases, DPDK, some trading engines) need a size taken from the program's own documentation or measured use; Tunewright does not guess it.".into(),
+            "No huge pages are reserved. Programs that use them (databases, DPDK, some trading engines) need a size taken from the program's own documentation or measured use; HostTuner does not guess it.".into(),
             "",
         );
     }
@@ -599,7 +599,7 @@ pub fn findings(l: &Latency, isolate: Option<&[usize]>) -> Vec<Finding> {
             format!(
                 "The open-file limit of this shell is {n}. A busy server (many connections, a node's database) can hit it; the limit that matters is the one of the service itself."
             ),
-            "Set LimitNOFILE= in the service's systemd unit (systemctl edit NAME), then restart that service yourself. Tunewright does not restart services.",
+            "Set LimitNOFILE= in the service's systemd unit (systemctl edit NAME), then restart that service yourself. HostTuner does not restart services.",
         );
     }
     if !l.strict_atime_mounts.is_empty() {
@@ -802,7 +802,7 @@ pub fn render(l: &Latency, items: &[Finding]) -> String {
             }
         }
     }
-    out.push_str("\nA candidate is something worth testing, not a promise. Measure with `tw bench` before and after, on the real hardware.\nBoot parameters are never written by Tunewright; a wrong choice can stop the machine from booting.\n");
+    out.push_str("\nA candidate is something worth testing, not a promise. Measure with `tw bench` before and after, on the real hardware.\nBoot parameters are never written by HostTuner; a wrong choice can stop the machine from booting.\n");
     out
 }
 

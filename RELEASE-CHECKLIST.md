@@ -16,7 +16,7 @@ Stop and ask for help if a step does not give the result shown.
 ## B. Build the release file
 
 - [ ] `rustup target add x86_64-unknown-linux-musl` (once).
-- [ ] `tests/release.sh` ends with a line like `dist/Tunewright-X.Y.Z-server-linux-x86_64` and `OK` for the checksum.
+- [ ] `tests/release.sh` ends with a line like `dist/HostTuner-X.Y.Z-server-linux-x86_64` and `OK` for the checksum.
 - [ ] `dist/` now holds the binary and `SHA256SUMS`. Do not rebuild after the next step: you test THIS file.
 
 ## C. Test the same file in clean virtual machines
@@ -35,7 +35,7 @@ Stop and ask for help if a step does not give the result shown.
 
 - [ ] You accept the limits listed in the README ("Limits").
 - [ ] You choose where the files will be published and who may download them.
-- [ ] Only then publish `dist/Tunewright-*-server-linux-x86_64` together with `dist/SHA256SUMS`, and tag the version in git.
+- [ ] Only then publish `dist/HostTuner-*-server-linux-x86_64` together with `dist/SHA256SUMS`, and tag the version in git.
 
 Never publish a file you did not test in step C. Never skip the checksum.
 

@@ -1,4 +1,4 @@
-# Tunewright reference
+# HostTuner reference
 
 The details behind the [README](../README.md).
 
@@ -66,17 +66,17 @@ sudo tw fix confirm ID              # run it from a NEW SSH session; asks ACCESS
 sudo tw fix rollback ID
 ```
 
-- Each fix is one small file in `/etc/ssh/sshd_config.d/`. Tunewright never edits the main `sshd_config` and never overwrites a file it did not write.
+- Each fix is one small file in `/etc/ssh/sshd_config.d/`. HostTuner never edits the main `sshd_config` and never overwrites a file it did not write.
 - The configuration is checked with `sshd -t`, the running sshd reloads it, and `sshd -T` must show the new value. If an earlier setting wins, the fix is undone at once.
 - A persistent systemd timer undoes the change after 5 minutes unless you confirm from a NEW session. Your current session stays open throughout.
 - Password login is not turned off until an SSH key exists in `authorized_keys` and the log shows a successful key login in the last 7 days. Both password and keyboard-interactive logins are turned off together.
 - Root login is not turned off when no other account has sudo rights.
-- `firewall-ufw` turns ufw on only from the off state (so none of your rules is touched). It allows every port that listens on a public address right now plus the SSH port, denies other incoming traffic and keeps outgoing traffic open. It has the same 5-minute timer: unless you confirm from a NEW session, ufw is switched off and only the rules Tunewright added are removed. Start a node's clients before using it, so their peer-to-peer ports are listening. Containers that publish ports can bypass ufw.
-- `auto-updates-on` writes one apt file that turns on daily package-list refresh and unattended security updates. It needs the `unattended-upgrades` package to be installed already (Tunewright installs no packages) and never reboots.
+- `firewall-ufw` turns ufw on only from the off state (so none of your rules is touched). It allows every port that listens on a public address right now plus the SSH port, denies other incoming traffic and keeps outgoing traffic open. It has the same 5-minute timer: unless you confirm from a NEW session, ufw is switched off and only the rules HostTuner added are removed. Start a node's clients before using it, so their peer-to-peer ports are listening. Containers that publish ports can bypass ufw.
+- `auto-updates-on` writes one apt file that turns on daily package-list refresh and unattended security updates. It needs the `unattended-upgrades` package to be installed already (HostTuner installs no packages) and never reboots.
 
 ## Custom kernel (advanced, optional)
 
-Only the `low-latency` profile has a kernel template; for the other purposes a stock kernel is enough and Tunewright says so.
+Only the `low-latency` profile has a kernel template; for the other purposes a stock kernel is enough and HostTuner says so.
 
 ```sh
 tw kernel check                                   # read-only; also lists what fallback cannot cover
@@ -90,7 +90,7 @@ sudo tw kernel promote                            # only after a clean measureme
 sudo tw kernel revert
 ```
 
-Tunewright never compiles a kernel and never reboots. The build script downloads the source from kernel.org and stops if the PGP signature check fails. The kernel gets the suffix `-tw-<profile>` and installs next to the old one. The old kernel stays the default until `promote`, so a kernel that fails to start falls back to it on the next boot. Install checks free space in `/boot`, `update-initramfs`, Secure Boot (an unsigned kernel is refused at boot) and lists DKMS modules (they need the headers package from the same build).
+HostTuner never compiles a kernel and never reboots. The build script downloads the source from kernel.org and stops if the PGP signature check fails. The kernel gets the suffix `-tw-<profile>` and installs next to the old one. The old kernel stays the default until `promote`, so a kernel that fails to start falls back to it on the next boot. Install checks free space in `/boot`, `update-initramfs`, Secure Boot (an unsigned kernel is refused at boot) and lists DKMS modules (they need the headers package from the same build).
 
 **What this fallback does not cover:** a kernel that starts and later hangs; one that boots without a working network or SSH; a damaged boot loader; an initramfs missing your disk or encryption drivers; a server you cannot reach with a console or rescue mode. Do not try a custom kernel without console access.
 
@@ -141,7 +141,7 @@ The text conditions help you decide. The program checks interface availability, 
 
 The plan splits settings into four groups: Apply, Already configured, Not supported, and Dangerous — skipped. Only the Apply group enters the transaction. "Already configured" means the value matches. "Not supported" means the interface or mode is missing. "Dangerous" holds conflicts and changes without enough grounds. If an active TuneD service or its PID file is found, automatic changes are blocked. This check is conservative, including for a PID file left over after a crash.
 
-If a file in `/etc/sysctl.d` already sets a parameter, Tunewright skips it. Before writing, the program checks conflicts again under a lock. It does not replace existing files, even under its own name. On error the steps are undone in reverse order. If someone replaced a created file or changed its content, rollback keeps that file and reports an error; check the content manually and use the transaction ID from the journal in `/var/lib/tunewright/transactions`. The lock protects against parallel Tunewright commands; other programs may still change settings independently.
+If a file in `/etc/sysctl.d` already sets a parameter, HostTuner skips it. Before writing, the program checks conflicts again under a lock. It does not replace existing files, even under its own name. On error the steps are undone in reverse order. If someone replaced a created file or changed its content, rollback keeps that file and reports an error; check the content manually and use the transaction ID from the journal in `/var/lib/tunewright/transactions`. The lock protects against parallel HostTuner commands; other programs may still change settings independently.
 
 ## What the `low-latency` profile does
 

@@ -110,10 +110,10 @@ fn systemctl(args: &[&str]) -> Result<()> {
 fn units(binary: &str, minutes: u16) -> (String, String) {
     (
         format!(
-            "[Unit]\nDescription=Tunewright alerts (read-only check)\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart={binary} alerts watch\nNice=10\n"
+            "[Unit]\nDescription=HostTuner alerts (read-only check)\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart={binary} alerts watch\nNice=10\n"
         ),
         format!(
-            "[Unit]\nDescription=Tunewright alerts every {minutes} minutes\n\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec={minutes}min\n\n[Install]\nWantedBy=timers.target\n"
+            "[Unit]\nDescription=HostTuner alerts every {minutes} minutes\n\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec={minutes}min\n\n[Install]\nWantedBy=timers.target\n"
         ),
     )
 }
@@ -204,7 +204,7 @@ fn host() -> String {
 
 pub fn test() -> Result<String> {
     let to = monitor::load_notify()?;
-    let sent = monitor::send(&to, &format!("Tunewright: a test message from {}", host()))?;
+    let sent = monitor::send(&to, &format!("HostTuner: a test message from {}", host()))?;
     Ok(format!("Sent by {}.", sent.join(" and ")))
 }
 
@@ -344,10 +344,7 @@ pub fn watch() -> Result<String> {
     }
     if !lines.is_empty() {
         let to = monitor::load_notify()?;
-        monitor::send(
-            &to,
-            &format!("Tunewright, {}\n{}", host(), lines.join("\n")),
-        )?;
+        monitor::send(&to, &format!("HostTuner, {}\n{}", host(), lines.join("\n")))?;
     }
     let state = Seen {
         active: now.keys().cloned().collect(),

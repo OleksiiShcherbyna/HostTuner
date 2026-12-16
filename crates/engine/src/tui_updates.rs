@@ -350,7 +350,7 @@ impl UpdateScreen {
                     "\nPackages may have restarted their own services. Others that still need a restart are listed in the log.",
                 );
                 if updates::reboot_required() {
-                    text.push_str("\nA reboot is required. Tunewright never reboots by itself.");
+                    text.push_str("\nA reboot is required. HostTuner never reboots by itself.");
                 }
             }
             text.push_str(&format!(

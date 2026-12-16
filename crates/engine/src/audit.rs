@@ -239,7 +239,7 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
         .as_deref()
         .is_some_and(|s| s.contains("mitigations=off"))
     {
-        add("cpu-mitigations-off", "cpu", Problem, "Parameter mitigations=off: CPU vulnerability protection is disabled. Tunewright never disables it.".into(), None, Vec::new());
+        add("cpu-mitigations-off", "cpu", Problem, "Parameter mitigations=off: CPU vulnerability protection is disabled. HostTuner never disables it.".into(), None, Vec::new());
     }
     if !scan.supported_platform {
         add("platform-unsupported", "platform", Warn, "The OS or architecture is outside the tested support list; settings cannot be applied.".into(), None, Vec::new());

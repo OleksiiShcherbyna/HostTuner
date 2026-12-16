@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1014 670" width="1014">
 <rect width="100%" height="100%" rx="10" fill="#0f172a"/>
 <g font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="15" xml:space="preserve">
-<text x="12" y="26" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> ╭  TUNEWRIGHT  server tuning wizard ────────────────────────────────────────── Ubuntu 24.04.5 LTS · v0.1.0 ╮ </text>
+<text x="12" y="26" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> ╭  HOSTTUNER  server tuning wizard ────────────────────────────────────────── Ubuntu 24.04.5 LTS · v0.1.0 ╮ </text>
 <text x="12" y="45" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │  2  Step 2 of 9   What the server is for                                                            16%  │ </text>
 <text x="12" y="64" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │  ━━━━━━━━━━━ ━━━━━━━━━━━ ─────────── ─────────── ────────── ────────── ────────── ────────── ──────────  │ </text>
 <text x="12" y="83" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │  Check       Task        Before      Plan        Consent    Apply      Access     After      Decide      │ </text>
@@ -11,7 +11,7 @@
 <text x="12" y="159" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │  ▌ •  Website                            ││  •  Website                                                  │ </text>
 <text x="12" y="178" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │    •  Database                           ││  A site or API that many clients connect to.                 │ </text>
 <text x="12" y="197" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │    •  Blockchain node                    ││                                                              │ </text>
-<text x="12" y="216" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │    •  Low latency                        ││  What Tunewright looks at                                    │ </text>
+<text x="12" y="216" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │    •  Low latency                        ││  What HostTuner looks at                                    │ </text>
 <text x="12" y="235" textLength="990" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │    •  File server                        ││    • Connection queue size (net.core.somaxconn), only if     │ </text>
 <text x="12" y="254" textLength="189" lengthAdjust="spacingAndGlyphs" fill="#475569" style="white-space:pre"> │    •  Not sure (di</text>
 <text x="201" y="254" textLength="216" lengthAdjust="spacingAndGlyphs" fill="#a78bfa" style="white-space:pre">╭───────────────────────</text>
