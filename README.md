@@ -103,7 +103,7 @@ The same work on the server itself. Without `sudo` it only looks.
 | `f` | problems and their fixes | `U` / `P` | updates, programs |
 | `D` / `X` | what is slow, what has failed | `S` / `N` | services, people |
 | `B` / `V` | CIS check, updates by CVE | `C` / `T` / `L` | cleanup, folders, logs |
-| `K` | backups | `H` / `w` | history and rollback, report |
+| `K` / `F` | backups, files | `H` / `w` | history and rollback, report |
 | `Enter`, `m`, `a` | plan, measure, apply | `?` | all keys |
 
 | | |

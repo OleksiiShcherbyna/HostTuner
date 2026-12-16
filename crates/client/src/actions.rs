@@ -392,7 +392,10 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             minutes = 3;
             list(&["tree", folder_path(params)?])
         }
-        "delete" => vec!["delete".into(), folder_path(params)?.into()],
+        "delete" => {
+            output = Output::Text;
+            vec!["delete".into(), folder_path(params)?.into()]
+        }
         "files" => {
             let path = if text(params, "path").is_empty() {
                 "/"
@@ -602,6 +605,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         }
         "clean" => {
             minutes = 30;
+            output = Output::Text;
             const KINDS: [&str; 14] = [
                 "apt-cache",
                 "unused-packages",
@@ -627,6 +631,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             args
         }
         "firewall" => {
+            output = Output::Text;
             let action = choice(params, "action", &["allow", "deny", "delete"])?;
             let port = params["port"]
                 .as_u64()
@@ -658,6 +663,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         ],
         "docker-remove" => {
             minutes = 3;
+            output = Output::Text;
             let mut args = vec!["docker".into(), "remove".into(), container(params)?];
             if params["volumes"] == true {
                 args.push("--volumes".into());
@@ -889,6 +895,27 @@ mod tests {
 
     fn consent(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| (*w).to_owned()).collect()
+    }
+
+    /// A change answers in words, not in data: reading it as data reports a success as a
+    /// failure.
+    #[test]
+    fn changes_are_read_as_text() {
+        for (action, params) in [
+            ("clean", json!({"what":["apt-cache"]})),
+            ("delete", json!({"path":"/srv/a"})),
+            (
+                "firewall",
+                json!({"action":"allow","port":80,"proto":"tcp"}),
+            ),
+            ("docker-remove", json!({"name":"web"})),
+            ("repo-keys", json!({})),
+            ("file-mkdir", json!({"path":"/srv/a"})),
+        ] {
+            let words = required_words(action, &params);
+            let step = build(action, &params, &consent(&words)).unwrap();
+            assert!(step.output == Output::Text, "{action}");
+        }
     }
 
     #[test]

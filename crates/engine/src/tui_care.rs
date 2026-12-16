@@ -362,6 +362,81 @@ fn people() -> Vec<Item> {
         .collect()
 }
 
+/// The entries of a folder for the file browser; the key of a folder ends with `/`.
+pub fn files(path: &str) -> Vec<Item> {
+    let found = match crate::files::list(path) {
+        Ok(found) => found,
+        Err(e) => {
+            return vec![Item {
+                label: "This folder cannot be opened".into(),
+                detail: format!("{e:#}"),
+                key: String::new(),
+                action: None,
+                more: Vec::new(),
+            }];
+        }
+    };
+    let base = found.path.trim_end_matches('/').to_owned();
+    found
+        .entries
+        .into_iter()
+        .map(|e| {
+            let slash = if e.folder { "/" } else { "" };
+            Item {
+                label: format!("{}{slash}", e.name),
+                detail: format!(
+                    "{}{slash}\n\nSize: {} bytes\nChanged: {}\nOwner: {}:{}\nPermissions: {}\n\n{}",
+                    e.name,
+                    e.size,
+                    crate::tui_tools::utc(u64::try_from(e.modified).unwrap_or(0)),
+                    e.owner,
+                    e.group,
+                    e.mode,
+                    if e.folder {
+                        "Enter opens the folder."
+                    } else {
+                        "Enter shows the contents."
+                    }
+                ),
+                key: format!("{base}/{}{slash}", e.name),
+                action: None,
+                more: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+pub fn contents(path: &str) -> String {
+    match crate::files::view(path) {
+        Ok(v) if v.binary => format!("{path}\n\nNot a text file, {} bytes.", v.size),
+        Ok(v) => {
+            // Control characters in a file must not reach the terminal.
+            let text: String = v
+                .text
+                .chars()
+                .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                .collect();
+            let cut = if v.truncated {
+                "\n… only the beginning is shown"
+            } else {
+                ""
+            };
+            format!("{path}\n\n{}{cut}", text.replace('\t', "    "))
+        }
+        Err(e) => format!("{path}\n\n{e:#}"),
+    }
+}
+
+pub fn file_job(kind: char, from: String, to: String) -> Job {
+    Box::new(move || match kind {
+        'n' => crate::files::make_folder(&to),
+        'm' => crate::files::transfer(&from, &to, false),
+        'c' => crate::files::transfer(&from, &to, true),
+        'p' => crate::files::set_mode(&from, &to),
+        _ => crate::files::delete(&from),
+    })
+}
+
 pub fn items(tool: Tool) -> Vec<Item> {
     match tool {
         Tool::Cleanup => cleanups(),

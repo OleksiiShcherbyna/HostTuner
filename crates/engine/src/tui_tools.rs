@@ -31,6 +31,7 @@ pub enum Tool {
     Backups,
     Tree,
     People,
+    Files,
 }
 
 pub struct Item {
@@ -51,6 +52,13 @@ enum Stage {
         input: String,
         word: &'static str,
         question: String,
+    },
+    /// A new name or place for a file operation, typed before the word.
+    Ask {
+        input: String,
+        prompt: &'static str,
+        kind: char,
+        from: String,
     },
     /// A confirmed action is running; the screen stays until it ends.
     Working(mpsc::Receiver<anyhow::Result<String>>),
@@ -89,6 +97,9 @@ fn about(tool: Tool) -> &'static str {
         Tool::Tree => {
             "What takes the space, folder by folder. Enter opens, Backspace goes up, d deletes."
         }
+        Tool::Files => {
+            "Files of the server. Enter opens, Backspace goes up. n new folder, m move, c copy, p permissions, d delete."
+        }
         Tool::People => {
             "Who can get in. Enter switches an account off or on, o gives or takes sudo. New users: sudo tw account add."
         }
@@ -103,8 +114,10 @@ pub struct ToolScreen {
     scroll: u16,
     right_focus: bool,
     stage: Stage,
-    /// The folder shown by the tree.
+    /// The folder shown by the tree or the file browser.
     folder: String,
+    /// The file change waiting for its word: kind, path, new name or mode.
+    change: Option<(char, String, String)>,
 }
 
 /// Seconds since the epoch as `YYYY-MM-DD HH:MM` UTC (civil-from-days).
@@ -200,7 +213,8 @@ impl ToolScreen {
             scroll: 0,
             right_focus: tool == Tool::Diagnose,
             stage: Stage::Browse,
-            folder: "/var".into(),
+            folder: if tool == Tool::Files { "/" } else { "/var" }.into(),
+            change: None,
         };
         screen.reload();
         screen
@@ -224,6 +238,7 @@ impl ToolScreen {
                 Tool::Diagnose => diagnosis_items(),
                 Tool::Services => tui_care::services(),
                 Tool::Tree => tui_care::folder(&folder),
+                Tool::Files => tui_care::files(&folder),
                 other => tui_care::items(other),
             });
         });
@@ -265,7 +280,7 @@ impl ToolScreen {
         match self.stage {
             Stage::Loading(_) => Some(50),
             Stage::Working(_) => Some(53),
-            Stage::Consent { .. } => Some(51),
+            Stage::Consent { .. } | Stage::Ask { .. } => Some(51),
             Stage::Message { .. } => Some(52),
             Stage::Browse => None,
         }
@@ -277,6 +292,9 @@ impl ToolScreen {
             .get(self.selected)
             .map(|i| i.key.clone())
             .unwrap_or_default();
+        if let Some((kind, from, to)) = self.change.clone() {
+            return tui_care::file_job(kind, from, to);
+        }
         match self.tool {
             Tool::History => {
                 let change = self.changes[self.selected].clone();
@@ -296,15 +314,114 @@ impl ToolScreen {
         }
     }
 
+    /// Enter in the file browser: into a folder, or the contents of a file beside the list.
+    fn open_entry(&mut self) {
+        let Some(item) = self.items.get_mut(self.selected) else {
+            return;
+        };
+        if let Some(folder) = item.key.strip_suffix('/') {
+            self.folder = if folder.is_empty() { "/" } else { folder }.to_owned();
+            self.reload();
+        } else {
+            item.detail = tui_care::contents(&item.key);
+            self.scroll = 0;
+            self.right_focus = true;
+        }
+    }
+
+    fn start_file_change(&mut self, kind: char) {
+        let from = self
+            .items
+            .get(self.selected)
+            .map(|i| i.key.trim_end_matches('/').to_owned())
+            .unwrap_or_default();
+        let prompt = match kind {
+            'n' => "Name of the new folder:",
+            'm' => "Move to (a full path, or a new name):",
+            'c' => "Copy to (a full path, or a new name):",
+            'p' => "Permissions, such as 644 or 755:",
+            _ => "",
+        };
+        if kind != 'n' && from.is_empty() {
+            return;
+        }
+        if kind == 'd' {
+            self.confirm_file(kind, from, String::new());
+        } else {
+            self.stage = Stage::Ask {
+                input: String::new(),
+                prompt,
+                kind,
+                from,
+            };
+        }
+    }
+
+    fn confirm_file(&mut self, kind: char, from: String, typed: String) {
+        let in_folder = |name: &str| {
+            if name.starts_with('/') {
+                name.to_owned()
+            } else {
+                format!("{}/{name}", self.folder.trim_end_matches('/'))
+            }
+        };
+        let (word, question, to) = match kind {
+            'n' => {
+                let to = in_folder(&typed);
+                ("CREATE", format!("Create the folder {to}?"), to)
+            }
+            'm' | 'c' => {
+                let to = in_folder(&typed);
+                let (word, verb) = if kind == 'm' {
+                    ("MOVE", "Move")
+                } else {
+                    ("COPY", "Copy")
+                };
+                (word, format!("{verb} {from} to {to}?"), to)
+            }
+            'p' => ("CHANGE", format!("Set {from} to {typed}?"), typed),
+            _ => (
+                "DELETE",
+                format!("Delete {from} for good? This cannot be undone."),
+                String::new(),
+            ),
+        };
+        self.change = Some((kind, from, to));
+        self.ask(Some((word, question)));
+    }
+
     /// Handles a key. `false` means the screen should close.
     pub fn key(&mut self, code: KeyCode) -> bool {
         let action = self.items.get(self.selected).and_then(|i| i.action.clone());
         match &mut self.stage {
             Stage::Loading(_) => return code != KeyCode::Esc,
             Stage::Working(_) => {}
-            Stage::Message { .. } => self.reload(),
-            Stage::Consent { input, word, .. } => match code {
+            Stage::Message { .. } => {
+                self.change = None;
+                self.reload();
+            }
+            Stage::Ask {
+                input,
+                prompt: _,
+                kind,
+                from,
+            } => match code {
                 KeyCode::Esc => self.stage = Stage::Browse,
+                KeyCode::Backspace => {
+                    input.pop();
+                }
+                KeyCode::Char(c) if input.len() < 400 => input.push(c),
+                KeyCode::Enter if !input.trim().is_empty() => {
+                    let (kind, from, typed) = (*kind, from.clone(), input.trim().to_owned());
+                    self.confirm_file(kind, from, typed);
+                }
+                _ => {}
+            },
+            Stage::Consent { input, word, .. } => match code {
+                KeyCode::Esc => {
+                    self.change = None;
+                    self.stage = Stage::Browse;
+                }
                 KeyCode::Backspace => {
                     input.pop();
                 }
@@ -343,12 +460,16 @@ impl ToolScreen {
                     self.scroll = 0;
                 }
                 KeyCode::Char('r') => self.reload(),
-                KeyCode::Backspace if self.tool == Tool::Tree => {
+                KeyCode::Backspace if matches!(self.tool, Tool::Tree | Tool::Files) => {
                     let up = Path::new(&self.folder).parent();
                     if let Some(up) = up.map(|p| p.display().to_string()) {
                         self.folder = up;
                         self.reload();
                     }
+                }
+                KeyCode::Enter if self.tool == Tool::Files => self.open_entry(),
+                KeyCode::Char(c @ ('n' | 'm' | 'c' | 'p' | 'd')) if self.tool == Tool::Files => {
+                    self.start_file_change(c);
                 }
                 // In the tree Enter opens a folder, and deleting has a key of its own.
                 KeyCode::Enter if self.tool == Tool::Tree => {
@@ -398,6 +519,7 @@ impl ToolScreen {
             ),
             Tool::Services => ("Services", "systemd does not answer."),
             Tool::People => ("People", "Nobody to show."),
+            Tool::Files => ("Files", "Empty. n makes a folder, Backspace goes up."),
         };
         let rows = Layout::default()
             .direction(Direction::Vertical)
@@ -416,7 +538,7 @@ impl ToolScreen {
                 Constraint::Min(30),
             ])
             .split(rows[1]);
-        let title = if self.tool == Tool::Tree {
+        let title = if matches!(self.tool, Tool::Tree | Tool::Files) {
             format!("{title}: {}", self.folder)
         } else {
             title.to_owned()
@@ -466,6 +588,26 @@ impl ToolScreen {
         );
         match &self.stage {
             Stage::Browse => {}
+            Stage::Ask { input, prompt, .. } => {
+                let lines = vec![
+                    Line::from((*prompt).to_owned()),
+                    Line::from(vec![
+                        Span::styled("› ", Style::default().fg(ACCENT)),
+                        Span::raw(input.clone()),
+                        Span::styled("▌", Style::default().fg(DIM)),
+                    ]),
+                ];
+                modal(
+                    frame,
+                    "Files",
+                    ACCENT,
+                    lines,
+                    &[("Enter", "next"), ("Esc", "cancel")],
+                    70,
+                    0,
+                    open,
+                );
+            }
             Stage::Working(_) => {
                 let lines = vec![
                     Line::from(pulse_bar(48, tick)),
