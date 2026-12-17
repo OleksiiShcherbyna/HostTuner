@@ -304,8 +304,8 @@ fn scrollbars(p: &Palette, cx: &mut App) {
 
 fn colours(t: &mut Theme, p: &Palette) {
     let c = |hex: u32| -> Hsla { gpui::rgb(hex).into() };
-    t.radius = px(4.);
-    t.radius_lg = px(6.);
+    t.radius = px(8.);
+    t.radius_lg = px(12.);
     let on_accent = if p.dark { c(p.background) } else { c(0xffffff) };
     let lighter = |hex: u32| c(hex).opacity(0.85);
     let k = &mut t.colors;

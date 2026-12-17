@@ -198,7 +198,7 @@ impl Twc {
                     .items_center()
                     .px_2()
                     .py_1()
-                    .rounded_md()
+                    .rounded_lg()
                     .hover(|d| d.bg(theme.list_hover))
                     .child(div().w(px(16.)).flex_none().child(ui::icon(
                         if is_archive { "inbox" } else { "folder-open" },

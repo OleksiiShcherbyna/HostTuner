@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Softer corners everywhere: inputs, menus and dialogs follow the rounder buttons (radius 8 and 12), small rounded boxes brought to the same radius as cards.
 - Figures with a share (Diagnosis) are rings like on Monitoring; lists of processes use rows of name, thin bar and figure (`ui::bars`); the server list is a little narrower.
 - Buttons are contour pills everywhere (one helper, `ui::pill`); cards are flat tinted areas without frames; notices have a tint and no frame.
 - Layout after the reference picture: the tabs are a narrow rail of one-colour icons (names in tooltips) at the left edge, the open tab a solid accent block across the rail; then the server list, then the page. Tab heads use the accent colour and a thin title. The HostTuner theme is now neutral charcoal with a teal accent (pick it in Settings → Appearance if another theme is chosen).
