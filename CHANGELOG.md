@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Follow** on the Logs tab: with it on, the log is read again every three seconds (search and the marked-only filter keep working on each new reading).
 - **Image vulnerabilities** on the Containers tab: lists the images of the containers and scans one with Trivy (run as a container, nothing installed): critical and high counts, how many have a fix, the worst thirty with package, version and fixed version. `ht images list|scan IMAGE`.
 - Speed: a window nobody is looking at (not the active one) with nothing running checks for news every two seconds instead of twice a second; tabs fade in a little faster.
 - **Automatic security updates in one button** on the Updates tab: installs `unattended-upgrades` when missing and switches the daily run on (never reboots); a second button takes our setting away. `ht autoupdates status|on|off`.

@@ -216,6 +216,9 @@ pub struct Twc {
     pub shown_log: HashMap<u64, String>,
     /// Journals narrowed to the marked lines.
     pub log_marked: HashSet<u64>,
+    /// Servers whose log is read again every few seconds, and when it was last asked for.
+    pub log_follow: HashSet<u64>,
+    pub log_follow_at: Option<std::time::Instant>,
     /// The summary of all servers is shown while this server is the selected one.
     pub fleet: Option<Option<u64>>,
     pub prefs: tw_client::watch::Prefs,
@@ -428,6 +431,8 @@ impl Twc {
             file_views: HashMap::new(),
             shown_log: HashMap::new(),
             log_marked: HashSet::new(),
+            log_follow: HashSet::new(),
+            log_follow_at: None,
             fleet: None,
             prefs: tw_client::watch::Prefs::load(&state::config_dir()),
             settings_window: None,
@@ -551,6 +556,7 @@ impl Twc {
         }
         self.update_seen = shown;
         self.poll_metrics(window, cx);
+        self.follow_logs(window, cx);
         self.auto_check(window, cx);
         self.preload_tabs(window, cx);
         self.announce_sites(window, cx);
@@ -604,6 +610,40 @@ impl Twc {
         if changed {
             cx.notify();
         }
+    }
+
+    /// With "Follow" on, the log of the open server is asked for again every three seconds,
+    /// never two at once.
+    fn follow_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else { return };
+        if TABS[self.tab] != "logs"
+            || !self.log_follow.contains(&id)
+            || self.m.is_busy(id, "logs")
+            || self
+                .log_follow_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+        {
+            return;
+        }
+        let Some(r) = self.m.result(id, "logs").cloned() else {
+            return;
+        };
+        let unit = self
+            .log_inputs
+            .get(&id)
+            .map(|(unit, _)| unit.read(cx).value().trim().to_owned())
+            .unwrap_or_default();
+        self.log_follow_at = Some(std::time::Instant::now());
+        self.act(
+            id,
+            "logs",
+            json!({
+                "priority": s_of(&r, "priority"), "since": s_of(&r, "since"),
+                "lines": 500, "unit": unit
+            }),
+            window,
+            cx,
+        );
     }
 
     /// While the monitoring tab is open, one reading every two seconds, never two at once and

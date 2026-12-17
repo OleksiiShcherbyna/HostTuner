@@ -503,6 +503,17 @@ impl Twc {
                 self.trf("logWarn", &[("n", warn.to_string())]),
             ))
             .child(
+                ui::button(SharedString::from(format!("log-follow-{id}")))
+                    .label(self.tr("logFollow"))
+                    .when(self.log_follow.contains(&id), |b| b.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.log_follow.remove(&id) {
+                            this.log_follow.insert(id);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
                 ui::button(SharedString::from(format!("log-marked-{id}")))
                     .label(self.tr("logOnly"))
                     .when(only, |b| b.primary())
