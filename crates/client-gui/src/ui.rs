@@ -475,7 +475,7 @@ pub fn table(cx: &App, header: Vec<String>, rows: Vec<Vec<String>>) -> Div {
                 .child(text.to_uppercase())
         } else {
             d.text_color(cx.theme().foreground).child(text)
-        
+        }
     };
     let mut t = v_flex().child(
         h_flex()
