@@ -479,13 +479,21 @@ impl Twc {
                     .await;
                 let seen = view.update_in(cx, |this, window, cx| {
                     this.tick(window, cx);
-                    this.m.data["jobs"].as_array().is_some_and(|jobs| {
+                    let busy = this.m.data["jobs"].as_array().is_some_and(|jobs| {
                         jobs.iter()
                             .any(|j| matches!(j["state"].as_str(), Some("queued" | "running")))
-                    })
+                    });
+                    (busy, window.is_window_active())
                 });
                 match seen {
-                    Ok(busy) => wait = if busy { 60 } else { 500 },
+                    // A window nobody looks at, with nothing running, wakes up rarely.
+                    Ok((busy, active)) => {
+                        wait = match (busy, active) {
+                            (true, _) => 60,
+                            (false, true) => 500,
+                            (false, false) => 2000,
+                        }
+                    }
                     Err(_) => break,
                 }
             }
@@ -2197,7 +2205,7 @@ impl Twc {
             .children(self.tab_content(&server, window, cx))
             .with_animation(
                 gpui::SharedString::from(key),
-                Animation::new(Duration::from_millis(320)).with_easing(gpui::ease_out_quint()),
+                Animation::new(Duration::from_millis(240)).with_easing(gpui::ease_out_quint()),
                 |d, t| d.opacity(0.2 + 0.8 * t).mt(px(12. * (1. - t))),
             );
         body.child(content).into_any_element()

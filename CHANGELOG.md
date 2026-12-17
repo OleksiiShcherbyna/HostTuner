@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Speed: a window nobody is looking at (not the active one) with nothing running checks for news every two seconds instead of twice a second; tabs fade in a little faster.
 - **Automatic security updates in one button** on the Updates tab: installs `unattended-upgrades` when missing and switches the daily run on (never reboots); a second button takes our setting away. `ht autoupdates status|on|off`.
 - Softer, pastel colours in the HostTuner theme: text a little dimmer, accent, red, yellow and green all muted.
 - **Notice of changes:** the alerts timer now also says when a new login user, a new SSH key (any `authorized_keys`) or a new listening port appears. The first round is only the baseline, so nothing is sent for what was already there. A box on the Alerts tab switches it off; `"changes": false` for `ht alerts`.
