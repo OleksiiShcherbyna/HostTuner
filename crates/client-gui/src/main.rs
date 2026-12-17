@@ -1115,8 +1115,6 @@ impl Twc {
                 .py_1p5()
                 .items_center()
                 .bg(ground)
-                .border_b_1()
-                .border_color(cx.theme().primary)
                 .child(ui::icon("circle-arrow-up", 18., cx.theme().primary))
                 .child(
                     v_flex()
@@ -1563,9 +1561,7 @@ impl Twc {
             .rounded_lg()
             .items_center()
             .cursor_pointer()
-            .border_l_2()
-            .border_color(gpui::transparent_black())
-            .when(active, |d| d.bg(theme.primary.opacity(0.12)).border_color(theme.primary))
+            .when(active, |d| d.bg(theme.primary.opacity(0.14)))
             .when(!active, |d| d.hover(|d| d.bg(theme.list_hover)))
             .on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1885,10 +1881,8 @@ impl Twc {
                         .gap_3()
                         .p_3()
                         .my_2()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(theme.primary.opacity(0.45))
-                        .bg(theme.background.opacity(0.5))
+                        .rounded_xl()
+                        .bg(theme.foreground.opacity(0.04))
                         .child(
                             h_flex()
                                 .gap_2()
@@ -1965,9 +1959,8 @@ impl Twc {
                     .gap_3()
                     .p_3()
                     .items_center()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(cx.theme().warning)
+                    .rounded_xl()
+                    .bg(cx.theme().warning.opacity(0.10))
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::MEDIUM)
@@ -2264,7 +2257,14 @@ impl Twc {
     /// The tabs of a server, in groups. ⌘1… ⌘0 still follow the order of `TABS`.
     /// The rail of tabs: icons only, a hair between the groups, the open one a solid block of
     /// the accent colour across the whole width.
-    fn nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn nav(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // Every icon has to fit without scrolling: the rows shrink with the window, down to a
+        // size that is still easy to hit; below that the rail scrolls and says so with a fade.
+        let count: usize = GROUPS.iter().map(|g| g.1.len()).sum();
+        let seps = GROUPS.len().saturating_sub(1) as f32 * 17.;
+        let room = f32::from(window.viewport_size().height) - 104. - seps;
+        let row = (room / count as f32).clamp(30., 44.);
+        let overflows = row * count as f32 + seps + 104. > f32::from(window.viewport_size().height);
         let mut column = v_flex()
             .id("nav")
             .w(px(64.))
@@ -2298,7 +2298,8 @@ impl Twc {
                 };
                 let item = div()
                         .w_full()
-                        .h(px(44.))
+                        .h(px(row))
+                        .flex_none()
                         .flex()
                         .items_center()
                         .justify_center()
@@ -2328,7 +2329,32 @@ impl Twc {
                 });
             }
         }
-        column.into_any_element()
+        // The rail is taller than the window: a quiet arrow at the foot says there is more.
+        let hint = overflows.then(|| {
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(px(28.))
+                .flex()
+                .items_end()
+                .justify_center()
+                .pb_1()
+                .bg(gpui::linear_gradient(
+                    180.,
+                    gpui::linear_color_stop(cx.theme().sidebar.opacity(0.), 0.),
+                    gpui::linear_color_stop(cx.theme().sidebar, 1.),
+                ))
+                .child(ui::icon("chevron-down", 14., cx.theme().muted_foreground))
+        });
+        div()
+            .relative()
+            .h_full()
+            .flex_none()
+            .child(column)
+            .children(hint)
+            .into_any_element()
     }
 
     fn confirm_remove(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -2447,7 +2473,7 @@ impl Render for Twc {
             && self.checked.len() <= 1
             && self.fleet != Some(self.selected)
             && self.selected.is_some();
-        let nav = one.then(|| self.nav(cx));
+        let nav = one.then(|| self.nav(window, cx));
         // The edge of the list: drag to resize, double click for the usual width.
         let edge = div()
             .id("sidebar-edge")

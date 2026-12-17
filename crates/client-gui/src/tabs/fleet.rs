@@ -160,14 +160,15 @@ impl Twc {
                     .flex_1()
                     .min_w(px(210.))
                     .gap_2()
-                    .p_3()
-                    .rounded_lg()
-                    .bg(theme.background.opacity(0.4))
+                    .p_4()
+                    .rounded_xl()
+                    .bg(theme.foreground.opacity(0.03))
                     .child(
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(ui::icon(icon, 15., theme.primary))
+                            .pb_1()
+                            .child(ui::icon(icon, 15., theme.muted_foreground))
                             .child(
                                 div()
                                     .text_sm()
@@ -216,12 +217,28 @@ impl Twc {
         let names = ui::row().gap_1().children(
             ids.iter()
                 .filter_map(|id| self.m.server(*id))
-                .map(|sv| ui::chip(cx.theme().primary, s(sv, "name"))),
+                .map(|sv| ui::chip(cx.theme().muted_foreground, s(sv, "name"))),
         );
         let mut out = vec![
-            ui::heading(cx, self.trf("selected", &[("n", ids.len().to_string())]))
+            h_flex()
+                .w_full()
+                .gap_3()
+                .items_center()
+                .child(ui::icon_tile("layers", cx.theme().primary, 40.))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(22.))
+                                .font_weight(gpui::FontWeight::LIGHT)
+                                .text_color(cx.theme().foreground)
+                                .child(self.trf("selected", &[("n", ids.len().to_string())])),
+                        )
+                        .child(names),
+                )
                 .into_any_element(),
-            names.into_any_element(),
             toolbar.into_any_element(),
             command_card,
         ];
@@ -256,7 +273,7 @@ impl Twc {
                     .px_3()
                     .py_2()
                     .rounded_lg()
-                    .bg(color.opacity(0.10))
+                    .bg(cx.theme().foreground.opacity(0.04))
                     .child(
                         div()
                             .text_size(px(22.))
@@ -639,7 +656,7 @@ impl Twc {
                 .items_center()
                 .child(ui::icon_tile(
                     "layout-dashboard",
-                    gpui::rgb(0x60a5fa).into(),
+                    cx.theme().primary,
                     40.,
                 ))
                 .child(

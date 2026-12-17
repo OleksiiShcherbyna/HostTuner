@@ -595,7 +595,7 @@ impl Twc {
     fn terminal_tabs(&self, id: u64, full: bool, cx: &mut Context<Self>) -> AnyElement {
         let shells = self.terminals.get(&id);
         let theme = cx.theme();
-        let (ground, accent) = (theme.background, theme.primary);
+        let ground = theme.background;
         let (bright, quiet, hover) = (theme.foreground, theme.muted_foreground, theme.list_hover);
         let mut strip = h_flex()
             .w_full()
@@ -628,7 +628,6 @@ impl Twc {
                 .pr_1()
                 .max_w(px(260.))
                 .rounded_t_md()
-                .border_t_2()
                 .cursor_pointer()
                 .text_sm()
                 .on_click(
@@ -649,10 +648,9 @@ impl Twc {
                         })),
                 );
             tab = if active {
-                tab.bg(ground).border_color(accent).text_color(bright)
+                tab.bg(ground).text_color(bright)
             } else {
-                tab.border_color(gpui::transparent_black())
-                    .text_color(quiet)
+                tab.text_color(quiet)
                     .hover(|d| d.bg(hover))
             };
             strip = strip.child(tab);

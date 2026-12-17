@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Side menu fits**: the icon rows shrink with the window so all tabs show without scrolling; when the window is too low even so, a fade and an arrow at the foot say there is more.
+- **No coloured vertical lines**: the open server in the list, the open terminal tab, the update banner and framed notices are plain tints now.
+- The page for several ticked servers is redone like the others (title with icon, flat groups, neutral tiles); long button labels shortened.
 - **Network diagram** on Monitoring: the internet, the interfaces, the server, the Docker networks and the containers as blocks joined by lines; dots run along the lines (the denser and faster, the more traffic; the line is thicker the same way), incoming and outgoing apart. A click on a block shows its speed, its totals since the start and its own graph. The server now reports each interface and each running container (`metrics` carries a `links` list; read from `/proc/net/dev` and `/proc/<pid>/net/dev`), so the server needs the new `ht` (the window says so while it waits).
 
 ## 0.3.12
