@@ -35,6 +35,7 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 - **History for days:** a timer on the server keeps a light reading a minute for eight days; the Monitoring tab draws 6 hours, a day or a week.
 - **Security:** automatic security updates in one button · vulnerability scan of container images (Trivy, run as a container) · alerts for a new user, SSH key or listening port.
 - **Several servers:** rolling update one by one that stops on the first failure · deeper comparison of two servers.
+- **Network diagram:** the internet, interfaces, server, Docker networks and containers as an animated block diagram with traffic on the lines; click a block for its graph.
 - **Also:** follow mode for logs · PostgreSQL and MySQL/MariaDB card · Windows keeps remembered passwords in the Credential Manager.
 
 Details of every release: [CHANGELOG.md](CHANGELOG.md).
@@ -43,7 +44,7 @@ Details of every release: [CHANGELOG.md](CHANGELOG.md).
 
 | | |
 |---|---|
-| **Check** | diagnostics of CPU, memory, disk and network · live graphs, plus a day and week of history kept by a timer on the server · the system journal and a follow mode · PostgreSQL and MySQL/MariaDB status and sizes · failed services and containers · a report in HTML or PDF |
+| **Check** | diagnostics of CPU, memory, disk and network · live graphs and an animated network diagram by interface and container, plus a day and week of history kept by a timer on the server · the system journal and a follow mode · PostgreSQL and MySQL/MariaDB status and sizes · failed services and containers · a report in HTML or PDF |
 | **Files** | a file browser for the server: folders, viewing, upload, download, move, copy, delete, permissions and owner; system files are shown only |
 | **Secure** | audit with one-at-a-time fixes and automatic undo · a selection of CIS recommendations · security updates sorted by CVE, attacked ones first · automatic security updates in one button · vulnerabilities of container images (Trivy) · fail2ban · alerts for a new user, SSH key or open port · SSH keys, firewall, login attempts |
 | **Maintain** | package updates · install and remove programs · disk cleanup and "what ate the disk" · log rotation · nightly backups · services · containers grouped by application |

@@ -1,5 +1,6 @@
 //! What each tab of a server shows and does. A port of the first (web) interface, tab by tab.
 mod backup;
+mod netmap;
 mod containers;
 mod diagnose;
 mod disk;

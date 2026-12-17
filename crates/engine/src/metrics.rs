@@ -32,6 +32,20 @@ pub struct Bytes {
     pub write: u64,
 }
 
+/// A node of the network picture: an interface of the server or a container, bytes since the
+/// start (`rx` received, `tx` sent).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Link {
+    pub name: String,
+    /// `physical`, `bridge`, `virtual` or `container`.
+    pub kind: String,
+    pub up: bool,
+    pub rx: u64,
+    pub tx: u64,
+    /// For a container the docker network it sits on (`bridge`, `host`, a custom one).
+    pub network: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Snapshot {
     /// Seconds since the server started: the clock the rates are computed against.
@@ -46,6 +60,8 @@ pub struct Snapshot {
     /// Real interfaces only, bytes since the start: `read` is received, `write` is sent.
     pub net: Bytes,
     pub tcp_established: u64,
+    /// Every interface that carries something, and the running containers.
+    pub links: Vec<Link>,
 }
 
 pub fn parse_stat(text: &str) -> Cpu {
@@ -104,6 +120,115 @@ fn real_interface(name: &str) -> bool {
         ]
         .iter()
         .any(|p| name.starts_with(p)))
+}
+
+/// Every interface line of `/proc/net/dev`: name, received, sent.
+pub fn parse_net_all(text: &str) -> Vec<(String, u64, u64)> {
+    text.lines()
+        .skip(2)
+        .filter_map(|line| {
+            let (name, rest) = line.split_once(':')?;
+            let v: Vec<u64> = rest
+                .split_whitespace()
+                .filter_map(|x| x.parse().ok())
+                .collect();
+            Some((name.trim().to_owned(), *v.first()?, *v.get(8)?))
+        })
+        .collect()
+}
+
+/// What an interface is, from its name and what `/sys/class/net/<name>` holds.
+pub fn kind_of(name: &str, has_device: bool, is_bridge: bool) -> &'static str {
+    if has_device {
+        "physical"
+    } else if is_bridge || name.starts_with("docker") || name.starts_with("br-") {
+        "bridge"
+    } else {
+        "virtual"
+    }
+}
+
+/// `docker inspect --format '{{.Name}}|{{.State.Pid}}|{{.HostConfig.NetworkMode}}'` lines.
+pub fn parse_inspect(text: &str) -> Vec<(String, u32, String)> {
+    text.lines()
+        .filter_map(|l| {
+            let mut f = l.trim().split('|');
+            let name = f.next()?.trim_start_matches('/').to_owned();
+            let pid: u32 = f.next()?.parse().ok()?;
+            let network = f.next()?.to_owned();
+            (pid > 0 && !name.is_empty()).then_some((name, pid, network))
+        })
+        .collect()
+}
+
+fn read_links() -> Vec<Link> {
+    let mut out = Vec::new();
+    let dev = fs::read_to_string("/proc/net/dev").unwrap_or_default();
+    for (name, rx, tx) in parse_net_all(&dev) {
+        // Containers are drawn as themselves, not by their cable.
+        if name == "lo" || name.starts_with("veth") {
+            continue;
+        }
+        let sys = format!("/sys/class/net/{name}");
+        let up = fs::read_to_string(format!("{sys}/operstate"))
+            .is_ok_and(|s| matches!(s.trim(), "up" | "unknown"));
+        out.push(Link {
+            kind: kind_of(
+                &name,
+                std::path::Path::new(&format!("{sys}/device")).exists(),
+                std::path::Path::new(&format!("{sys}/bridge")).exists(),
+            )
+            .into(),
+            name,
+            up,
+            rx,
+            tx,
+            network: String::new(),
+        });
+    }
+    if std::path::Path::new("/var/run/docker.sock").exists() {
+        let ids = Command::new("docker")
+            .args(["ps", "-q"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let ids: Vec<&str> = ids.split_whitespace().collect();
+        if !ids.is_empty() {
+            let mut args = vec![
+                "inspect",
+                "--format",
+                "{{.Name}}|{{.State.Pid}}|{{.HostConfig.NetworkMode}}",
+            ];
+            args.extend(ids);
+            let inspected = Command::new("docker")
+                .args(args)
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default();
+            for (name, pid, network) in parse_inspect(&inspected) {
+                // A container on the host network has the host's own counters.
+                let (rx, tx) = if network == "host" {
+                    (0, 0)
+                } else {
+                    parse_net_all(
+                        &fs::read_to_string(format!("/proc/{pid}/net/dev")).unwrap_or_default(),
+                    )
+                    .into_iter()
+                    .filter(|(n, _, _)| n != "lo")
+                    .fold((0, 0), |a, (_, r, t)| (a.0 + r, a.1 + t))
+                };
+                out.push(Link {
+                    name,
+                    kind: "container".into(),
+                    up: true,
+                    rx,
+                    tx,
+                    network,
+                });
+            }
+        }
+    }
+    out
 }
 
 pub fn parse_net_dev(text: &str) -> Bytes {
@@ -215,6 +340,7 @@ pub fn read() -> Snapshot {
         net: parse_net_dev(&file("/proc/net/dev")),
         tcp_established: count_established(&file("/proc/net/tcp"))
             + count_established(&file("/proc/net/tcp6")),
+        links: read_links(),
     }
 }
 
@@ -247,6 +373,25 @@ mod tests {
         assert_eq!(
             parse_loadavg("0.52 0.40 0.31 1/300 1234\n"),
             [0.52, 0.40, 0.31]
+        );
+    }
+
+    #[test]
+    fn every_interface_and_container_is_read() {
+        let text = "h1\nh2\n    lo: 9 1 0 0 0 0 0 0 9 1 0 0 0 0 0 0\n  eth0: 1000 5 0 0 0 0 0 0 400 3 0 0 0 0 0 0\nveth1: 7 1 0 0 0 0 0 0 8 1 0 0 0 0 0 0\n";
+        let all = parse_net_all(text);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[1], ("eth0".to_owned(), 1000, 400));
+        assert_eq!(kind_of("eth0", true, false), "physical");
+        assert_eq!(kind_of("docker0", false, true), "bridge");
+        assert_eq!(kind_of("wg0", false, false), "virtual");
+        let c = parse_inspect("/web|1234|bridge\n/old|0|bridge\n/db|99|appnet\nnonsense\n");
+        assert_eq!(
+            c,
+            [
+                ("web".to_owned(), 1234, "bridge".to_owned()),
+                ("db".to_owned(), 99, "appnet".to_owned())
+            ]
         );
     }
 

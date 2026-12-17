@@ -464,6 +464,9 @@ impl Twc {
                 .collect();
             out.push(ui::card(cx, Some(self.tr("mSpace")), rows).into_any_element());
         }
+        if let Some(card) = self.net_map_card(id, cx) {
+            out.push(card);
+        }
         out.push(ui::muted(cx, self.tr("monitorNote")).into_any_element());
         out.push(self.trend_card(id, cx));
         out

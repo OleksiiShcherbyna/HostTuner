@@ -216,6 +216,8 @@ pub struct Twc {
     pub shown_log: HashMap<u64, String>,
     /// Journals narrowed to the marked lines.
     pub log_marked: HashSet<u64>,
+    /// The block of the network picture that is chosen, per server.
+    pub net_sel: HashMap<u64, String>,
     /// How many hours of the server's own history are shown, per server.
     pub trend_hours: HashMap<u64, u64>,
     /// The next upgrade of several servers goes one server at a time.
@@ -435,6 +437,7 @@ impl Twc {
             file_views: HashMap::new(),
             shown_log: HashMap::new(),
             log_marked: HashSet::new(),
+            net_sel: HashMap::new(),
             trend_hours: HashMap::new(),
             rolling: false,
             log_follow: HashSet::new(),

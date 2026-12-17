@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- **Network diagram** on Monitoring: the internet, the interfaces, the server, the Docker networks and the containers as blocks joined by lines; dots run along the lines (the denser and faster, the more traffic; the line is thicker the same way), incoming and outgoing apart. A click on a block shows its speed, its totals since the start and its own graph. The server now reports each interface and each running container (`metrics` carries a `links` list; read from `/proc/net/dev` and `/proc/<pid>/net/dev`), so the server needs the new `ht` (the window says so while it waits).
+
 ## 0.3.12
 - Speed: while a job runs the window redraws for the clock once a second (it was about eight times a second); what the job reports still shows at once.
 - **Windows:** "Remember" now keeps a server password in the Windows Credential Manager (through PowerShell; the values travel in the environment of that one process, never on a command line), like the Keychain on a Mac. It compiles for Windows and the script is written to the API, but it has not been run on a real Windows yet.

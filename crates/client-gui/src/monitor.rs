@@ -2,7 +2,7 @@
 //! open and draws the difference as graphs. Nothing is installed on the server and nothing is kept
 //! on it; the graphs start when the tab is opened and hold the last ten minutes.
 use serde_json::Value;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 pub const KEEP: usize = 200;
 /// Seconds between two readings.
@@ -31,8 +31,26 @@ struct Raw {
     write: u64,
 }
 
+/// One node of the network picture with its speed now, bytes a second.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkRate {
+    pub name: String,
+    pub kind: String,
+    pub network: String,
+    pub up: bool,
+    pub rx: f64,
+    pub tx: f64,
+    pub rx_total: u64,
+    pub tx_total: u64,
+}
+
 #[derive(Default)]
 pub struct Series {
+    /// The interfaces and containers at the last reading, with their speeds.
+    pub links: Vec<LinkRate>,
+    /// The last readings of each node, (received, sent) a second, for its own graph.
+    pub link_history: HashMap<String, VecDeque<(f64, f64)>>,
+    raw_links: HashMap<String, (u64, u64)>,
     raw: Option<Raw>,
     pub points: VecDeque<Point>,
     /// The last reading as it came: memory sizes, load, disks.
@@ -85,6 +103,51 @@ impl Series {
                 }
             }
         }
+        if let Some(prev) = self.raw {
+            let dt = raw.uptime - prev.uptime;
+            if dt < 0.0 {
+                self.raw_links.clear();
+                self.link_history.clear();
+            } else if dt > 0.2 {
+                let mut now = Vec::new();
+                let mut seen = HashMap::new();
+                for l in v["links"].as_array().into_iter().flatten() {
+                    let name = l["name"].as_str().unwrap_or_default().to_owned();
+                    let (rx, tx) = (n(&l["rx"]), n(&l["tx"]));
+                    let (prx, ptx) = self.raw_links.get(&name).copied().unwrap_or((rx, tx));
+                    let (drx, dtx) = (
+                        rx.saturating_sub(prx) as f64 / dt,
+                        tx.saturating_sub(ptx) as f64 / dt,
+                    );
+                    let hist = self.link_history.entry(name.clone()).or_default();
+                    hist.push_back((drx, dtx));
+                    while hist.len() > KEEP {
+                        hist.pop_front();
+                    }
+                    seen.insert(name.clone(), (rx, tx));
+                    now.push(LinkRate {
+                        name,
+                        kind: l["kind"].as_str().unwrap_or_default().to_owned(),
+                        network: l["network"].as_str().unwrap_or_default().to_owned(),
+                        up: l["up"] == true,
+                        rx: drx,
+                        tx: dtx,
+                        rx_total: rx,
+                        tx_total: tx,
+                    });
+                }
+                self.link_history.retain(|k, _| seen.contains_key(k));
+                self.raw_links = seen;
+                self.links = now;
+            }
+        } else {
+            for l in v["links"].as_array().into_iter().flatten() {
+                self.raw_links.insert(
+                    l["name"].as_str().unwrap_or_default().to_owned(),
+                    (n(&l["rx"]), n(&l["tx"])),
+                );
+            }
+        }
         self.raw = Some(raw);
         self.latest = v.clone();
     }
@@ -121,6 +184,26 @@ mod tests {
             "disk": {"read": 0, "write": 0},
             "tcp_established": 7,
         })
+    }
+
+    #[test]
+    fn each_link_gets_its_own_speed() {
+        let with = |up: f64, rx: u64| {
+            let mut v = reading(up, 1000, 800, 0);
+            v["links"] = json!([
+                {"name": "eth0", "kind": "physical", "up": true, "rx": rx, "tx": 0, "network": ""},
+                {"name": "web", "kind": "container", "up": true, "rx": rx / 2, "tx": 10, "network": "bridge"}
+            ]);
+            v
+        };
+        let mut s = Series::default();
+        s.push(&with(100.0, 1000));
+        assert!(s.links.is_empty());
+        s.push(&with(102.0, 5096));
+        assert_eq!(s.links.len(), 2);
+        assert_eq!(s.links[0].rx, 2048.0);
+        assert_eq!(s.links[1].network, "bridge");
+        assert_eq!(s.link_history["eth0"].len(), 1);
     }
 
     #[test]
