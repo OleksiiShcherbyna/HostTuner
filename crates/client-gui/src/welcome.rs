@@ -223,9 +223,10 @@ impl Render for Welcome {
 
         // The picture fills the left half; the name is above it, the promise below it.
         let art = div()
-            .relative()
-            .flex_1()
-            .h_full()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
             .overflow_hidden()
             .bg(rgb(0x0b1026))
             .child(
@@ -241,11 +242,11 @@ impl Render for Welcome {
                     .left_0()
                     .bottom_0()
                     .w_full()
-                    .h(relative(0.5))
+                    .h(relative(0.6))
                     .bg(linear_gradient(
                         180.,
                         linear_color_stop(rgba(0x05081e00), 0.),
-                        linear_color_stop(rgba(0x05081ee6), 1.),
+                        linear_color_stop(rgba(0x05081eb0), 1.),
                     )),
             )
             .child(
@@ -269,7 +270,7 @@ impl Render for Welcome {
                     .absolute()
                     .left_10()
                     .bottom_10()
-                    .right_10()
+                    .right(relative(0.5))
                     .gap_4()
                     .child(
                         div()
@@ -363,26 +364,43 @@ impl Render for Welcome {
         }
         form = form.child(crate::ui::muted(cx, t(lang, "accountNote")));
 
-        let panel = v_flex()
+        // A card of frosted glass over the picture, on the right: the form takes no stripe of
+        // its own, the picture runs behind everything.
+        let card = v_flex()
             .id("welcome-form")
-            .w(px(440.))
-            .h_full()
+            .w(px(420.))
+            .max_h_full()
             .flex_none()
-            .px_10()
+            .px_8()
             .py_8()
-            .justify_center()
+            .rounded_2xl()
+            .border_1()
+            .border_color(rgba(0xffffff26))
+            .bg(cx.theme().background.opacity(0.86))
+            .shadow_lg()
             .overflow_y_scroll()
-            .bg(cx.theme().background)
-            .border_l_1()
-            .border_color(cx.theme().border)
-            .child(form.with_animation(
+            .child(form);
+        let panel = div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .h_full()
+            .w(relative(0.5))
+            .min_w(px(500.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_8()
+            .child(card.with_animation(
                 "welcome-form-in",
-                Animation::new(Duration::from_millis(550)).with_easing(ease_out_quint()),
-                |form, delta| form.opacity(delta).mt(px(18. * (1. - delta))),
+                Animation::new(Duration::from_millis(700)).with_easing(ease_out_quint()),
+                |card, delta| card.opacity(delta).mt(px(28. * (1. - delta))),
             ));
 
-        h_flex()
+        div()
+            .relative()
             .size_full()
+            .overflow_hidden()
             .text_color(cx.theme().foreground)
             .child(art)
             .child(panel)

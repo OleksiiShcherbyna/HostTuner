@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.6
+- New sign-in page: a new picture runs behind the whole window and the form sits on a card of frosted glass on the right, with no dark stripe; the card slides in.
+
 ## 0.3.5
 - The server list is a real list now: each server is a card with its name, address and coloured labels (problems, security updates, reboot), groups show their count, and the pointing hand is only over what can be pressed, not over the whole list.
 
