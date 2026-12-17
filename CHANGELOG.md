@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.3
+- The window updates itself on Linux and Windows too, as it did on a Mac: it downloads the archive of the new version, checks it against `SHA256SUMS`, replaces the program and the server files in the folder it runs from, and starts again. It needs the folder of an unpacked release that you may write to; a build from the sources or a package manager install only shows the strip and opens the releases page. On Windows the old program file is removed at the next start.
+
 ## 0.3.2
 - Folders on servers and on your computer now carry the new name: `/var/lib/hosttuner`, `/etc/hosttuner`, `/var/backups/hosttuner`, `/usr/local/lib/hosttuner`, `/var/log/hosttuner`, and the settings folder of the window. The first run moves everything over once and leaves the old name as a link, so rollbacks, backups, timers and older copies keep working. Saved passwords in the keychain are found under the old name and moved on first use.
 - Where `ht` is installed in `/usr/local/bin`, the old `tw` there becomes a link to it, so timers made by older versions run the new program.

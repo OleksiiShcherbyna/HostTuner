@@ -65,7 +65,8 @@ fn look(state: &Arc<Mutex<State>>, asked: bool) {
     }
     match update::latest_version() {
         Ok(Some(version)) if update::is_newer(env!("CARGO_PKG_VERSION"), &version) => {
-            // Only an application folder on a Mac can replace itself.
+            // Only a Mac application folder, or an unpacked release on Linux or Windows, can
+            // replace itself.
             let release = update::running_app()
                 .and_then(|_| update::latest().ok().flatten())
                 .filter(|r| r.version == version);
@@ -73,7 +74,7 @@ fn look(state: &Arc<Mutex<State>>, asked: bool) {
                 return set(state, State::Available(version));
             };
             set(state, State::Loading(version.clone()));
-            match update::download(&release, &std::env::temp_dir().join("twc-update")) {
+            match update::download(&release, &std::env::temp_dir().join("htc-update")) {
                 Ok(image) => set(state, State::Ready { version, image }),
                 Err(_) => set(state, State::Available(version)),
             }
@@ -88,6 +89,7 @@ impl Updater {
     /// Looks at the start and every six hours. `TWC_NO_UPDATE=1` turns that off.
     pub fn start(auto: bool) -> Self {
         let off = std::env::var_os("TWC_NO_UPDATE").is_some();
+        update::clean_leftovers();
         let updater = Updater {
             state: Arc::default(),
             auto: Arc::new(AtomicBool::new(auto && !off)),

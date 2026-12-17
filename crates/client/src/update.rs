@@ -1,9 +1,11 @@
-//! The client updating itself: it asks GitHub for the latest release, downloads the disk image
-//! of a newer one, checks it against the release's `SHA256SUMS`, puts the new application in
-//! place of the running one and starts it again.
+//! The client updating itself: it asks GitHub for the latest release, downloads the package of a
+//! newer one for this system (a disk image on a Mac, a `.tar.gz` on Linux, a `.zip` on Windows),
+//! checks it against the release's `SHA256SUMS`, puts the new files in place of the running ones
+//! and starts the program again.
 //!
-//! The downloads use the system `curl`, the checksums `shasum`, the image `hdiutil` and `ditto`:
-//! all of them are part of macOS. Nothing here runs on a server.
+//! Only tools that come with the system are used: `curl` and `tar` (all three systems have them),
+//! `shasum` or `sha256sum` (Mac, Linux) or `certutil` (Windows), and on a Mac `hdiutil`, `ditto`.
+//! Nothing here runs on a server.
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -32,8 +34,22 @@ pub fn is_newer(current: &str, latest: &str) -> bool {
     matches!((parse_version(current), parse_version(latest)), (Some(c), Some(l)) if l > c)
 }
 
-/// The assets of a release as GitHub describes it: the macOS image and the checksum list.
-pub fn read_release(json: &Value) -> Option<Release> {
+/// The end of the name of the package that this system can install by itself, if there is one.
+pub fn package_suffix() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        Some("-macos-GUI-arm64.dmg")
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some("-linux-GUI-x86_64.tar.gz")
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        Some("-windows-GUI-x86_64.zip")
+    } else {
+        None
+    }
+}
+
+/// The assets of a release as GitHub describes it: the package ending in `suffix` and the
+/// checksum list.
+pub fn read_release(json: &Value, suffix: &str) -> Option<Release> {
     let version = json["tag_name"]
         .as_str()?
         .trim_start_matches('v')
@@ -49,7 +65,7 @@ pub fn read_release(json: &Value) -> Option<Release> {
             ))
         })
     };
-    let (image_name, image) = find(&|n| n.ends_with("-macos-GUI-arm64.dmg"))?;
+    let (image_name, image) = find(&|n| n.ends_with(suffix))?;
     let (_, sums) = find(&|n| n == "SHA256SUMS")?;
     Some(Release {
         version,
@@ -57,6 +73,16 @@ pub fn read_release(json: &Value) -> Option<Release> {
         image_name,
         sums,
     })
+}
+
+/// A child program without a console window flashing up, which a window program would show on Windows.
+fn quiet(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command
 }
 
 fn curl(url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
@@ -78,8 +104,7 @@ fn curl(url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
     if let Some(to) = to {
         command.arg("-o").arg(to);
     }
-    let out = command
-        .arg(url)
+    let out = quiet(command.arg(url))
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("could not run curl: {e}"))?;
@@ -94,12 +119,12 @@ fn curl(url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
 
 /// The highest version among the published releases that have the files this client needs.
 /// GitHub's own "latest" is the one made last, and builds finish in any order.
-pub fn highest(releases: &Value) -> Option<Release> {
+pub fn highest(releases: &Value, suffix: &str) -> Option<Release> {
     releases
         .as_array()?
         .iter()
         .filter(|r| r["draft"] != true && r["prerelease"] != true)
-        .filter_map(read_release)
+        .filter_map(|r| read_release(r, suffix))
         .max_by_key(|r| parse_version(&r.version))
 }
 
@@ -130,7 +155,10 @@ pub fn latest_version() -> Result<Option<String>, String> {
 }
 
 pub fn latest() -> Result<Option<Release>, String> {
-    Ok(highest(&releases()?))
+    let Some(suffix) = package_suffix() else {
+        return Ok(None);
+    };
+    Ok(highest(&releases()?, suffix))
 }
 
 /// The checksum a `SHA256SUMS` file lists for `name`.
@@ -144,9 +172,19 @@ pub fn checksum_for(sums: &str, name: &str) -> Option<String> {
     })
 }
 
+/// The hash in what `certutil -hashfile` prints: a line about the file, the hash (older versions
+/// write it in pairs of digits with spaces), a closing line.
+fn parse_certutil(text: &str) -> Option<String> {
+    text.lines().skip(1).find_map(|line| {
+        let hash: String = line.split_whitespace().collect();
+        (hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+            .then(|| hash.to_ascii_lowercase())
+    })
+}
+
 fn sha256(path: &Path) -> Result<String, String> {
     for (program, args) in [("shasum", &["-a", "256"][..]), ("sha256sum", &[][..])] {
-        if let Ok(out) = Command::new(program).args(args).arg(path).output()
+        if let Ok(out) = quiet(Command::new(program).args(args).arg(path)).output()
             && out.status.success()
         {
             let text = String::from_utf8_lossy(&out.stdout);
@@ -157,10 +195,22 @@ fn sha256(path: &Path) -> Result<String, String> {
                 .ok_or_else(|| "no checksum".into());
         }
     }
-    Err("neither shasum nor sha256sum is available".into())
+    if let Ok(out) = quiet(
+        Command::new("certutil")
+            .arg("-hashfile")
+            .arg(path)
+            .arg("SHA256"),
+    )
+    .output()
+        && out.status.success()
+    {
+        return parse_certutil(&String::from_utf8_lossy(&out.stdout))
+            .ok_or_else(|| "no checksum".into());
+    }
+    Err("no program to compute a checksum is available".into())
 }
 
-/// Downloads the image into `dir` and checks it. A file that does not match is deleted.
+/// Downloads the package into `dir` and checks it. A file that does not match is deleted.
 pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let sums = String::from_utf8_lossy(&curl(&release.sums, None)?).into_owned();
@@ -175,16 +225,152 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
     Ok(image)
 }
 
-/// The `.app` folder the running program lives in, if it runs from one.
+/// What a release package of Linux or Windows holds beside the program: the server files.
+fn has_server_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("HostTuner-") && name.contains("-linux-TUI-")
+        })
+    })
+}
+
+/// Where the running program lives, if it can replace itself there: the `.app` folder on a Mac;
+/// on Linux and Windows the program file in the folder of an unpacked release (the server files
+/// stand beside it) that this person may write to. A build made from the sources, or one installed
+/// by a package manager, is left alone.
 pub fn running_app() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let app = exe.ancestors().nth(3)?;
-    (app.extension()? == "app").then(|| app.to_path_buf())
+    if cfg!(target_os = "macos") {
+        let app = exe.ancestors().nth(3)?;
+        return (app.extension()? == "app").then(|| app.to_path_buf());
+    }
+    package_suffix()?;
+    let dir = exe.parent()?;
+    if !has_server_files(dir) {
+        return None;
+    }
+    let probe = dir.join(format!(".update-probe-{}", crate::random_hex(3)));
+    std::fs::write(&probe, b"").ok()?;
+    let _ = std::fs::remove_file(&probe);
+    Some(exe)
+}
+
+/// Removes what an update on Windows left behind: the program file that was running then.
+pub fn clean_leftovers() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+        && let Ok(entries) = std::fs::read_dir(dir)
+    {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().ends_with(".exe.old") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// Puts the files of `src` into `dst`. Everything is copied under a temporary name first, so that
+/// a failure changes nothing; then the names are switched. On Windows a running program cannot be
+/// overwritten but can be renamed, so the old file steps aside (`.old`) and is removed later.
+/// Server files of other versions are removed, the new ones having taken their place.
+pub fn install_files(src: &Path, dst: &Path) -> Result<(), String> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
+        if entry.path().is_file() {
+            names.push(entry.file_name());
+        }
+    }
+    if !names
+        .iter()
+        .any(|n| n.to_string_lossy().contains("-linux-TUI-"))
+    {
+        return Err("the package holds no server files".into());
+    }
+    let temp = |name: &std::ffi::OsStr| dst.join(format!(".{}.new", name.to_string_lossy()));
+    let copied: Result<(), String> = names.iter().try_for_each(|name| {
+        std::fs::copy(src.join(name), temp(name))
+            .map(|_| ())
+            .map_err(|e| format!("{e} (is {} writable?)", dst.display()))
+    });
+    if let Err(e) = copied {
+        for name in &names {
+            let _ = std::fs::remove_file(temp(name));
+        }
+        return Err(e);
+    }
+    for name in &names {
+        let target = dst.join(name);
+        if cfg!(windows) && target.exists() {
+            let old = dst.join(format!("{}.old", name.to_string_lossy()));
+            let _ = std::fs::remove_file(&old);
+            std::fs::rename(&target, &old).map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(temp(name), &target).map_err(|e| e.to_string())?;
+    }
+    if let Ok(entries) = std::fs::read_dir(dst) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let text = name.to_string_lossy();
+            if text.starts_with("HostTuner-")
+                && text.contains("-linux-TUI-")
+                && !names.contains(&name)
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Unpacks a package of Linux (`.tar.gz`) or Windows (`.zip`; `tar` there reads it too) and
+/// returns the folder with the files: the package's one top folder, or the place itself.
+fn unpack(package: &Path, into: &Path) -> Result<PathBuf, String> {
+    let flags = if package.extension().is_some_and(|e| e == "zip") {
+        "-xf"
+    } else {
+        "-xzf"
+    };
+    run(
+        "tar",
+        &[
+            std::ffi::OsStr::new(flags),
+            package.as_os_str(),
+            std::ffi::OsStr::new("-C"),
+            into.as_os_str(),
+        ],
+    )?;
+    let mut folders = Vec::new();
+    let mut files = 0;
+    for entry in std::fs::read_dir(into)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
+        if entry.path().is_dir() {
+            folders.push(entry.path());
+        } else {
+            files += 1;
+        }
+    }
+    Ok(match (files, folders.len()) {
+        (0, 1) => folders.remove(0),
+        _ => into.to_path_buf(),
+    })
+}
+
+/// Replaces the running program and the server files beside it with those of `package`.
+fn install_package(package: &Path, exe: &Path) -> Result<(), String> {
+    let dst = exe.parent().ok_or("the program has no folder")?;
+    let place = std::env::temp_dir().join(format!("htc-update-{}", crate::random_hex(4)));
+    std::fs::create_dir_all(&place).map_err(|e| e.to_string())?;
+    let result = unpack(package, &place).and_then(|src| install_files(&src, dst));
+    let _ = std::fs::remove_dir_all(&place);
+    let _ = std::fs::remove_file(package);
+    result
 }
 
 fn run(program: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
-    let out = Command::new(program)
-        .args(args)
+    let out = quiet(Command::new(program).args(args))
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("could not run {program}: {e}"))?;
@@ -201,6 +387,9 @@ fn run(program: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
 /// Puts the application from `image` in place of `app`, keeping the old one until the new one
 /// is in place. After this the caller starts the new program and quits.
 pub fn install(image: &Path, app: &Path) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return install_package(image, app);
+    }
     use std::ffi::OsStr;
     let parent = app.parent().ok_or("the application has no folder")?;
     let mount = std::env::temp_dir().join(format!("twc-update-{}", crate::random_hex(4)));
@@ -257,8 +446,18 @@ pub fn install(image: &Path, app: &Path) -> Result<(), String> {
     result
 }
 
-/// Starts `app` a moment from now, after this program has quit.
+/// Starts `app` (the program file on Linux and Windows) a moment from now, after this program has
+/// quit.
 pub fn relaunch(app: &Path) {
+    if !cfg!(target_os = "macos") {
+        // The new file is in the old one's place; the old process ends right after this.
+        let _ = quiet(&mut Command::new(app))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        return;
+    }
     let _ = Command::new("sh")
         .arg("-c")
         .arg("sleep 1; exec open \"$0\"")
@@ -274,6 +473,102 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const MAC: &str = "-macos-GUI-arm64.dmg";
+
+    #[test]
+    fn each_system_finds_its_own_package() {
+        let release = json!({
+            "tag_name": "v0.3.3",
+            "assets": [
+                {"name": "HostTuner-0.3.3-macos-GUI-arm64.dmg", "browser_download_url": "https://github.com/m"},
+                {"name": "HostTuner-0.3.3-linux-GUI-x86_64.tar.gz", "browser_download_url": "https://github.com/l"},
+                {"name": "HostTuner-0.3.3-windows-GUI-x86_64.zip", "browser_download_url": "https://github.com/w"},
+                {"name": "SHA256SUMS", "browser_download_url": "https://github.com/c"},
+            ]
+        });
+        let url = |suffix| read_release(&release, suffix).unwrap().image;
+        assert_eq!(url("-linux-GUI-x86_64.tar.gz"), "https://github.com/l");
+        assert_eq!(url("-windows-GUI-x86_64.zip"), "https://github.com/w");
+        assert_eq!(url(MAC), "https://github.com/m");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tar_package_is_unpacked_and_installed() {
+        let root = std::env::temp_dir().join(format!("htc-update-test-{}", crate::random_hex(6)));
+        let (pack, dst) = (
+            root.join("HostTuner-0.3.3-linux-GUI-x86_64"),
+            root.join("app"),
+        );
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(pack.join("htc"), "new").unwrap();
+        std::fs::write(pack.join("HostTuner-0.3.3-linux-TUI-x86_64"), "new").unwrap();
+        std::fs::write(dst.join("htc"), "old").unwrap();
+        let archive = root.join("p.tar.gz");
+        run(
+            "tar",
+            &[
+                "-czf".as_ref(),
+                archive.as_os_str(),
+                "-C".as_ref(),
+                root.as_os_str(),
+                "HostTuner-0.3.3-linux-GUI-x86_64".as_ref(),
+            ],
+        )
+        .unwrap();
+        install_package(&archive, &dst.join("htc")).unwrap();
+        assert_eq!(std::fs::read_to_string(dst.join("htc")).unwrap(), "new");
+        assert!(dst.join("HostTuner-0.3.3-linux-TUI-x86_64").is_file());
+        assert!(!archive.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn certutil_output_is_read() {
+        let hash = "ab".repeat(32);
+        let spaced: Vec<String> = hash
+            .as_bytes()
+            .chunks(2)
+            .map(|c| String::from_utf8_lossy(c).into_owned())
+            .collect();
+        let text = format!(
+            "SHA256 hash of f.zip:\r\n{}\r\nCertUtil: -hashfile command completed successfully.\r\n",
+            spaced.join(" ")
+        );
+        assert_eq!(parse_certutil(&text), Some(hash));
+        assert_eq!(parse_certutil("nothing here"), None);
+    }
+
+    #[test]
+    fn new_files_replace_old_ones_and_stale_server_files_go() {
+        let root = std::env::temp_dir().join(format!("htc-update-test-{}", crate::random_hex(6)));
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        for (dir, name, text) in [
+            (&dst, "htc", "old"),
+            (&dst, "HostTuner-0.3.2-linux-TUI-x86_64", "old"),
+            (&dst, "notes.txt", "mine"),
+            (&src, "htc", "new"),
+            (&src, "HostTuner-0.3.3-linux-TUI-x86_64", "new"),
+        ] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        install_files(&src, &dst).unwrap();
+        let read = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap();
+        assert_eq!(read("htc"), "new");
+        assert_eq!(read("HostTuner-0.3.3-linux-TUI-x86_64"), "new");
+        assert!(!dst.join("HostTuner-0.3.2-linux-TUI-x86_64").exists());
+        assert_eq!(read("notes.txt"), "mine");
+        // No temporary names are left, and a package without server files is refused.
+        assert!(!dst.join(".htc.new").exists());
+        std::fs::remove_file(src.join("HostTuner-0.3.3-linux-TUI-x86_64")).unwrap();
+        assert!(install_files(&src, &dst).is_err());
+        assert_eq!(read("htc"), "new");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_newer_version_is_seen_even_without_a_mac_image() {
         let releases = serde_json::json!([
@@ -282,7 +577,7 @@ mod tests {
             {"tag_name": "v0.3.0", "draft": true},
         ]);
         assert_eq!(newest_version(&releases).as_deref(), Some("0.2.10"));
-        assert!(highest(&releases).is_none());
+        assert!(highest(&releases, MAC).is_none());
     }
 
     #[test]
@@ -305,13 +600,13 @@ mod tests {
                 {"name": "SHA256SUMS", "browser_download_url": "https://github.com/c"},
             ]
         });
-        let r = read_release(&release).unwrap();
+        let r = read_release(&release, MAC).unwrap();
         assert_eq!(
             (r.version.as_str(), r.image.as_str()),
             ("0.3.0", "https://github.com/b")
         );
         let without = json!({"tag_name": "v0.3.0", "assets": [release["assets"][1].clone()]});
-        assert!(read_release(&without).is_none());
+        assert!(read_release(&without, MAC).is_none());
     }
 
     #[test]
@@ -331,8 +626,8 @@ mod tests {
             make("v0.2.2", false),
             make("v0.2.1", false)
         ]);
-        assert_eq!(highest(&list).unwrap().version, "0.2.2");
-        assert!(highest(&json!([])).is_none());
+        assert_eq!(highest(&list, MAC).unwrap().version, "0.2.2");
+        assert!(highest(&json!([]), MAC).is_none());
     }
 
     #[test]
