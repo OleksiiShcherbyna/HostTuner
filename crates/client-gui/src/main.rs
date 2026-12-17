@@ -1753,33 +1753,60 @@ impl Twc {
                             })),
                     ),
             )
-            .when_some(self.category_box.clone(), |d, (_, input)| {
+            .when_some(self.category_box.clone(), |d, (rename, input)| {
+                let theme = cx.theme().clone();
                 d.child(
-                    h_flex()
-                        .gap_1()
-                        .px_2()
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(Input::new(&input).small()))
+                    v_flex()
+                        .w_full()
+                        .gap_3()
+                        .p_3()
+                        .my_2()
+                        .rounded_xl()
+                        .border_1()
+                        .border_color(theme.primary.opacity(0.45))
+                        .bg(theme.background.opacity(0.5))
                         .child(
-                            Button::new("category-save")
-                                .cursor_pointer()
-                                .primary()
-                                .xsmall()
-                                .label("✓")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.save_category(window, cx)
-                                })),
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(ui::icon("folder-plus", 16., theme.primary))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(theme.foreground)
+                                        .child(self.tr(if rename.is_some() {
+                                            "catRename"
+                                        } else {
+                                            "catNew"
+                                        })),
+                                ),
                         )
+                        .child(div().w_full().child(Input::new(&input)))
                         .child(
-                            Button::new("category-cancel")
-                                .cursor_pointer()
-                                .ghost()
-                                .xsmall()
-                                .label("✕")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.category_box = None;
-                                    cx.notify();
-                                })),
+                            h_flex()
+                                .w_full()
+                                .gap_2()
+                                .justify_end()
+                                .child(
+                                    Button::new("category-cancel")
+                                        .cursor_pointer()
+                                        .ghost()
+                                        .label(self.tr("cancel"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.category_box = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("category-save")
+                                        .cursor_pointer()
+                                        .primary()
+                                        .label(self.tr("catCreate"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.save_category(window, cx)
+                                        })),
+                                ),
                         ),
                 )
             })
@@ -2231,31 +2258,6 @@ fn summary_chips(server: &Value, lang: Lang, cx: &App) -> Vec<(gpui::Hsla, Strin
         out.push((theme.warning, format!("⟳ {}", t(lang, "reboot"))));
     }
     out
-}
-
-pub(crate) fn summary_line(server: &Value, lang: Lang) -> Option<String> {
-    let s = &server["summary"];
-    if s.is_null() {
-        return None;
-    }
-    let mut parts = Vec::new();
-    match (
-        s["problems"].as_u64().unwrap_or(0),
-        s["warnings"].as_u64().unwrap_or(0),
-    ) {
-        (p, _) if p > 0 => parts.push(format!("! {p}")),
-        (_, w) if w > 0 => parts.push(format!("▲ {w}")),
-        _ => parts.push("✓".to_owned()),
-    }
-    if let Some(n) = s["security"].as_u64().filter(|n| *n > 0) {
-        parts.push(format!("{n} {}", t(lang, "security")));
-    } else if let Some(n) = s["updates"].as_u64().filter(|n| *n > 0) {
-        parts.push(format!("↑ {n}"));
-    }
-    if s["reboot"] == true {
-        parts.push(format!("⟳ {}", t(lang, "reboot")));
-    }
-    Some(parts.join(" · "))
 }
 
 impl Render for Twc {

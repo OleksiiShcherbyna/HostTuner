@@ -224,10 +224,63 @@ impl Twc {
                 .filter(|b| b.1.contains(id))
                 .and_then(|b| self.m.job(*id, &b.0))
                 .cloned();
+            let theme = cx.theme().clone();
+            let sm = &server["summary"];
+            let dot = match s(&server, "state").as_str() {
+                "ok" => theme.success,
+                "error" | "hostkey" => theme.danger,
+                _ => theme.muted_foreground,
+            };
+            let tile = |cx: &mut Context<Self>, n: u64, label: String, color: gpui::Hsla| {
+                let color = if n == 0 {
+                    cx.theme().muted_foreground
+                } else {
+                    color
+                };
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(color.opacity(0.10))
+                    .child(
+                        div()
+                            .text_size(px(22.))
+                            .font_semibold()
+                            .text_color(color)
+                            .child(n.to_string()),
+                    )
+                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(label))
+            };
             let mut body = vec![
-                ui::row()
-                    .child(ui::heading(cx, s(&server, "name")))
-                    .child(div().flex_1())
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .items_center()
+                    .child(div().size(px(9.)).rounded_full().bg(dot).flex_none())
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_semibold()
+                                    .truncate()
+                                    .text_color(theme.foreground)
+                                    .child(s(&server, "name")),
+                            )
+                            .child(
+                                ui::muted(
+                                    cx,
+                                    format!("{}@{}", s(&server, "user"), s(&server, "host")),
+                                )
+                                .text_xs()
+                                .truncate(),
+                            ),
+                    )
                     .child({
                         let id = *id;
                         ui::button(SharedString::from(format!("open-{id}")))
@@ -235,11 +288,41 @@ impl Twc {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.selected = Some(id);
                                 this.checked.clear();
+                                this.select_mode = false;
                                 cx.notify();
                             }))
                     })
                     .into_any_element(),
             ];
+            if !sm.is_null() {
+                body.push(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(tile(
+                            cx,
+                            sm["problems"].as_u64().unwrap_or(0),
+                            self.tr("problems"),
+                            theme.danger,
+                        ))
+                        .child(tile(
+                            cx,
+                            sm["warnings"].as_u64().unwrap_or(0),
+                            self.tr("warnings"),
+                            theme.warning,
+                        ))
+                        .child(tile(
+                            cx,
+                            sm["security"].as_u64().unwrap_or(0),
+                            self.tr("security"),
+                            theme.danger,
+                        ))
+                        .when(sm["reboot"] == true, |r| {
+                            r.child(tile(cx, 1, self.tr("reboot"), theme.warning))
+                        })
+                        .into_any_element(),
+                );
+            }
             body.extend(self.bulk_job(cx, &server, job.as_ref()));
             cards.push(
                 div()
@@ -406,9 +489,6 @@ impl Twc {
     ) -> Vec<AnyElement> {
         let id = server["id"].as_u64().unwrap_or_default();
         let mut out = Vec::new();
-        if let Some(line) = crate::summary_line(server, self.lang()) {
-            out.push(ui::muted(cx, line).into_any_element());
-        }
         let Some(job) = job else {
             if let Some(message) = server["message"].as_str().filter(|m| !m.is_empty()) {
                 out.push(ui::muted(cx, error_text(self.lang(), message)).into_any_element());
@@ -456,17 +536,9 @@ impl Twc {
                     .iter()
                     .filter(|a| a["severity"] == "problem" || a["severity"] == "warn")
                 {
-                    out.push(
-                        ui::finding(
-                            cx,
-                            &s(a, "severity"),
-                            &tw_client::i18n::audit_text(self.lang(), a)
-                                .map_or_else(|| s(a, "text"), |t| t.0),
-                            None,
-                            None,
-                        )
-                        .into_any_element(),
-                    );
+                    let text = tw_client::i18n::audit_text(self.lang(), a)
+                        .map_or_else(|| s(a, "text"), |t| t.0);
+                    out.push(compact_row(cx, &s(a, "severity"), text));
                 }
             }
             "diagnose" => {
@@ -475,10 +547,7 @@ impl Twc {
                     out.push(ui::muted(cx, self.tr("nothing")).into_any_element());
                 }
                 for x in &findings {
-                    out.push(
-                        ui::finding(cx, &s(x, "level").to_lowercase(), &s(x, "text"), None, None)
-                            .into_any_element(),
-                    );
+                    out.push(compact_row(cx, &s(x, "level").to_lowercase(), s(x, "text")));
                 }
             }
             "updates" => {
@@ -892,4 +961,28 @@ impl Twc {
         );
         ui::card(cx, Some(self.tr("sitesTitle")), body).into_any_element()
     }
+}
+
+/// One finding on one line: a small icon of its weight and the words.
+fn compact_row(cx: &App, severity: &str, text: String) -> AnyElement {
+    let theme = cx.theme();
+    let (icon, color) = match severity {
+        "problem" | "critical" | "serious" => ("circle-alert", theme.danger),
+        "warn" | "warning" => ("triangle-alert", theme.warning),
+        _ => ("info", theme.muted_foreground),
+    };
+    h_flex()
+        .w_full()
+        .gap_2()
+        .items_start()
+        .child(div().pt_0p5().flex_none().child(ui::icon(icon, 14., color)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .text_color(theme.foreground)
+                .child(text),
+        )
+        .into_any_element()
 }

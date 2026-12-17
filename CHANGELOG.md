@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.8
+- The sign-in picture is new: a glass window of the program with a dashboard, a chart and floating notices, over a deep violet-blue glow with fine dots; the form stays on its glass card.
+- The result card of each server on the page for several servers has a header (state, name, address, Open), tiles with the numbers of problems, warnings, security updates and reboot, and one-line findings.
+- A new category is made in a proper card: title, a full-width field, Cancel and Done, with room around.
+
 ## 0.3.7
 - The server list has no tick boxes and no row of coloured labels any more: a server is a name, an address and one label with the worst of what is known. Ticking is a mode (the tick button at the top); the edit and menu buttons of a row appear when the pointer is over it.
 - The page for several ticked servers is built in groups (checks, updates, fixes, software) with equal buttons and plain names of the fixes, the names of the servers at the top, and result cards side by side.
