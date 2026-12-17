@@ -54,6 +54,8 @@ enum Command {
         #[command(subcommand)]
         action: remote::TrendAction,
     },
+    /// PostgreSQL and MySQL/MariaDB: running, version, sizes, connections (needs sudo).
+    Databases,
     /// Swap: what there is, make a swap file, remove it (needs sudo).
     Swap {
         #[command(subcommand)]
@@ -540,6 +542,7 @@ fn main() -> anyhow::Result<()> {
         Command::Autoupdates { action } => remote::autoupdates_command(action)?,
         Command::Images { action } => remote::images_command(action)?,
         Command::Trend { action } => remote::trend_command(action)?,
+        Command::Databases => remote::databases_command()?,
         Command::Swap { action } => remote::swap_command(action)?,
         Command::System { action } => remote::system_command(action)?,
         Command::Compose { action } => remote::compose_command(action)?,

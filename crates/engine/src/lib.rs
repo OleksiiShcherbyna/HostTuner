@@ -16,6 +16,7 @@ pub mod compose;
 pub mod conflicts;
 pub mod containers;
 pub mod cve;
+pub mod databases;
 pub mod diagnose;
 pub mod diskspace;
 pub mod disktree;

@@ -2100,3 +2100,9 @@ pub fn trend_command(action: TrendAction) -> Result<()> {
         }
     }
 }
+
+pub fn databases_command() -> Result<()> {
+    crate::require_root()?;
+    print_json(&json!({"servers": tw_engine::databases::status()}));
+    Ok(())
+}

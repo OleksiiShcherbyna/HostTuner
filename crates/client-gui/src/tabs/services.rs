@@ -1,6 +1,62 @@
 use super::*;
 
 impl Twc {
+    /// PostgreSQL and MySQL/MariaDB: running, version, connections and the size of each database.
+    fn databases_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mut body = vec![
+            ui::muted(cx, self.tr("dbNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "dbs", &self.tr("f2bLoad"), json!({}), false))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["dbs"]));
+        if let Some(r) = self.m.result(id, "dbs").cloned() {
+            let servers = list(&r["servers"]);
+            if servers.is_empty() {
+                body.push(ui::muted(cx, self.tr("dbNone")).into_any_element());
+            }
+            for srv in servers {
+                let running = srv["running"] == true;
+                let name = if s(&srv, "kind") == "postgresql" { "PostgreSQL" } else { "MySQL / MariaDB" };
+                let mut head = ui::row()
+                    .child(div().font_weight(gpui::FontWeight::MEDIUM).child(name))
+                    .child(ui::chip(
+                        if running { theme.success } else { theme.warning },
+                        self.tr(if running { "f2bRunning" } else { "f2bStopped" }),
+                    ));
+                if let (Some(c), Some(m)) = (srv["connections"].as_u64(), srv["max_connections"].as_u64()) {
+                    head = head.child(ui::chip(
+                        if c * 10 >= m * 8 { theme.warning } else { theme.muted_foreground },
+                        self.trf("dbConns", &[("c", c.to_string()), ("m", m.to_string())]),
+                    ));
+                }
+                body.push(head.into_any_element());
+                body.push(ui::muted(cx, s(&srv, "version")).text_xs().into_any_element());
+                if !s(&srv, "note").is_empty() {
+                    body.push(ui::banner(cx, s(&srv, "note"), false).into_any_element());
+                }
+                let dbs = list(&srv["databases"]);
+                let top = dbs.iter().filter_map(|d| d["bytes"].as_u64()).max().unwrap_or(1).max(1);
+                if !dbs.is_empty() {
+                    body.push(
+                        ui::bars(
+                            cx,
+                            dbs.iter()
+                                .map(|d| {
+                                    let bytes = d["bytes"].as_u64().unwrap_or(0);
+                                    (s(d, "name"), bytes as f32 / top as f32, human(bytes), theme.primary)
+                                })
+                                .collect(),
+                        )
+                        .into_any_element(),
+                    );
+                }
+            }
+        }
+        ui::card(cx, Some(self.tr("dbTitle")), body).into_any_element()
+    }
+
     pub(crate) fn services_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![
             self.action_button(cx, id, "services", &self.tr("load"), json!({}), true)
@@ -8,6 +64,7 @@ impl Twc {
         ];
         out.extend(self.status_for(cx, id, &["services", "restart"]));
         out.push(self.health_card(id, cx));
+        out.push(self.databases_card(id, cx));
         out.push(self.all_services_card(id, cx));
         let Some(result) = self.m.result(id, "services").cloned() else {
             return out;
