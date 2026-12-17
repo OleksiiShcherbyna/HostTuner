@@ -332,23 +332,31 @@ impl Twc {
             self.action_button(cx, id, "access", &self.tr("load"), json!({}), true)
                 .into_any_element(),
         ];
-        out.extend(self.status_for(cx, id, &["access", "firewall"]));
+        out.extend(self.status_for(
+            cx,
+            id,
+            &["access", "firewall", "account-remove", "account-key-remove"],
+        ));
         let Some(a) = self.m.result(id, "access").cloned() else {
             out.extend(self.people_cards(id, window, cx));
             return out;
         };
         let theme = cx.theme().clone();
-        // Accounts and their keys.
+        // Accounts and their keys: one block for each person.
         let mut rows: Vec<AnyElement> = Vec::new();
         for u in list(&a["users"]) {
             let keys = list(&u["keys"]);
+            let name = s(&u, "name");
+            let removable = u["uid"].as_u64().unwrap_or(0) >= 1000;
             let mut head = ui::row()
+                .gap_2()
+                .child(ui::icon("user", 15., theme.muted_foreground))
                 .child(
                     div()
-                        .min_w(px(110.))
+                        .min_w(px(90.))
                         .font_semibold()
                         .text_color(theme.foreground)
-                        .child(s(&u, "name")),
+                        .child(name.clone()),
                 )
                 .when(u["sudo"] == true, |r| {
                     r.child(ui::chip(theme.warning, self.tr("accSudo")))
@@ -361,40 +369,89 @@ impl Twc {
                 .child(ui::chip(
                     theme.primary,
                     self.trf("accKeys", &[("n", keys.len().to_string())]),
-                ));
-            head = head.child(ui::muted(cx, s(&u, "shell")));
-            let mut col = v_flex().gap_1().py_1().child(head);
-            for k in keys {
-                col = col.child(
-                    div()
-                        .pl_4()
-                        .truncate()
-                        .text_xs()
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(theme.muted_foreground)
-                        .child(format!(
-                            "{} {} {}{}",
-                            s(&k, "kind"),
-                            s(&k, "fingerprint"),
-                            s(&k, "comment"),
-                            if k["restricted"] == true {
-                                format!("  ({})", self.tr("accRestricted"))
-                            } else {
-                                String::new()
-                            }
-                        )),
-                );
+                ))
+                .child(ui::muted(cx, s(&u, "shell")))
+                .child(div().flex_1());
+            if removable {
+                for (home, label, ask, key) in [
+                    (false, "accDelete", "accAskDelete", "del"),
+                    (true, "accDeleteHome", "accAskDeleteHome", "delh"),
+                ] {
+                    head = head.child(self.ask_danger(
+                        format!("acc-{key}-{id}-{name}"),
+                        self.tr(label),
+                        id,
+                        "account-remove",
+                        "REMOVE",
+                        json!({"name": name, "home": home}),
+                        self.trf(ask, &[("name", name.clone())]),
+                        "access",
+                        cx,
+                    ));
+                }
+            }
+            let mut col = v_flex()
+                .w_full()
+                .gap_2()
+                .p_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background.opacity(0.35))
+                .child(head);
+            for (at, k) in keys.iter().enumerate() {
+                let fingerprint = s(k, "fingerprint");
+                let line = ui::row()
+                    .w_full()
+                    .gap_2()
+                    .flex_nowrap()
+                    .child(ui::icon("circle-check", 13., theme.muted_foreground))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_color(theme.muted_foreground)
+                            .child(format!(
+                                "{} {} {}{}",
+                                s(k, "kind"),
+                                fingerprint,
+                                s(k, "comment"),
+                                if k["restricted"] == true {
+                                    format!("  ({})", self.tr("accRestricted"))
+                                } else {
+                                    String::new()
+                                }
+                            )),
+                    )
+                    .child(self.ask_danger(
+                        format!("acc-key-del-{id}-{name}-{at}"),
+                        self.tr("accKeyDelete"),
+                        id,
+                        "account-key-remove",
+                        "REMOVE",
+                        json!({"name": name, "fingerprint": fingerprint}),
+                        self.trf(
+                            "accAskKeyDelete",
+                            &[("name", name.clone()), ("key", fingerprint.clone())],
+                        ),
+                        "access",
+                        cx,
+                    ));
+                col = col.child(line);
             }
             rows.push(col.into_any_element());
         }
         out.push(ui::card(cx, Some(self.tr("accUsers")), rows).into_any_element());
-        // SSH settings, the risky values marked.
+        // SSH settings with their meaning, the risky values marked.
         let ssh: Vec<(String, String)> = list(&a["ssh"])
             .iter()
             .filter_map(|p| Some((p[0].as_str()?.to_owned(), p[1].as_str()?.to_owned())))
             .collect();
         if !ssh.is_empty() {
-            let mut body = vec![ui::pairs(cx, ssh.clone()).into_any_element()];
+            let mut body = self.ssh_rows(&ssh, cx);
             for (k, v) in &ssh {
                 if k == "permitrootlogin" && v == "yes" {
                     body.push(
@@ -457,6 +514,84 @@ impl Twc {
         out.push(self.firewall_card(id, &a["firewall"], window, cx));
         out.extend(self.people_cards(id, window, cx));
         out
+    }
+
+    /// One line for each SSH setting: what it is in words, its value, and whether that is safe.
+    fn ssh_rows(&self, ssh: &[(String, String)], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        ssh.iter()
+            .map(|(key, value)| {
+                // (name, tone) where the tone is good, warn, bad or plain.
+                let (name, tone): (&str, &str) = match (key.as_str(), value.as_str()) {
+                    ("port", v) => ("sshPort", if v == "22" { "plain" } else { "good" }),
+                    ("permitrootlogin", "no") => ("sshRoot", "good"),
+                    ("permitrootlogin", "yes") => ("sshRoot", "bad"),
+                    ("permitrootlogin", _) => ("sshRoot", "warn"),
+                    ("passwordauthentication", "no") => ("sshPass", "good"),
+                    ("passwordauthentication", _) => ("sshPass", "warn"),
+                    ("pubkeyauthentication", "yes") => ("sshKey", "good"),
+                    ("pubkeyauthentication", _) => ("sshKey", "warn"),
+                    ("permitemptypasswords", "no") => ("sshEmpty", "good"),
+                    ("permitemptypasswords", _) => ("sshEmpty", "bad"),
+                    ("maxauthtries", v) => (
+                        "sshTries",
+                        if v.parse::<u32>().is_ok_and(|n| n <= 4) {
+                            "good"
+                        } else {
+                            "plain"
+                        },
+                    ),
+                    ("x11forwarding", "no") => ("sshX11", "good"),
+                    ("x11forwarding", _) => ("sshX11", "plain"),
+                    _ => ("", "plain"),
+                };
+                let label = if name.is_empty() {
+                    key.clone()
+                } else {
+                    self.tr(name)
+                };
+                let shown = match value.as_str() {
+                    "yes" => self.tr("yes"),
+                    "no" => self.tr("no"),
+                    "prohibit-password" | "without-password" => self.tr("sshKeyOnly"),
+                    other => other.to_owned(),
+                };
+                let color = match tone {
+                    "good" => theme.success,
+                    "warn" => theme.warning,
+                    "bad" => theme.danger,
+                    _ => theme.muted_foreground,
+                };
+                let hint = if name.is_empty() {
+                    String::new()
+                } else {
+                    self.tr(&format!("{name}Hint"))
+                };
+                h_flex()
+                    .w_full()
+                    .gap_3()
+                    .items_center()
+                    .py_1()
+                    .child(
+                        div()
+                            .w(px(190.))
+                            .flex_none()
+                            .text_sm()
+                            .text_color(theme.foreground)
+                            .child(label),
+                    )
+                    .child(div().w(px(110.)).flex_none().child(ui::chip(color, shown)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(hint),
+                    )
+                    .into_any_element()
+            })
+            .collect()
     }
 
     pub(crate) fn firewall_card(

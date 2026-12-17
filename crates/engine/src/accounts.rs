@@ -1,6 +1,6 @@
 //! People on the server: who there is, their groups and keys, and the access to their folders.
-//! Accounts are made without a password, so they are entered with an SSH key only. Nothing here
-//! deletes a person or their files: an account is switched off instead.
+//! Accounts are made without a password, so they are entered with an SSH key only. A person or a
+//! key can be removed too, never the one in use, never the last way in, and with a copy kept first.
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::{
@@ -231,6 +231,130 @@ pub fn add_key(name: &str, key: &str) -> Result<()> {
         .write_all(format!("{}\n", key.trim()).as_bytes())?;
     ensure!(child.wait()?.success(), "the key could not be written");
     Ok(())
+}
+
+/// Where copies of what is removed here are kept, for people who change their mind.
+const REMOVED: &str = "/var/backups/hosttuner/removed";
+
+fn stamp() -> String {
+    Command::new("date")
+        .arg("+%Y%m%d-%H%M%S")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Accounts that can be entered by key or have sudo: what is left to get in with.
+fn ways_in(accounts: &Accounts, except: &str) -> usize {
+    accounts
+        .users
+        .iter()
+        .filter(|u| u.name != except && !u.locked && u.keys > 0 && !u.shell.ends_with("nologin"))
+        .count()
+}
+
+/// Takes one key out of a person's `authorized_keys`, found by its fingerprint. The file as it
+/// was is kept under `/var/backups/hosttuner/removed`.
+pub fn remove_key(name: &str, fingerprint: &str) -> Result<String> {
+    crate::tui::ensure_root()?;
+    ensure!(
+        fingerprint.starts_with("SHA256:")
+            && fingerprint.len() < 80
+            && fingerprint
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+/=:".contains(c)),
+        "that is not a key fingerprint"
+    );
+    let user = person(name)?;
+    let path = Path::new(&user.home).join(".ssh/authorized_keys");
+    let text = std::fs::read_to_string(&path).context("this person has no keys file")?;
+    let mut kept = Vec::new();
+    let mut removed = 0;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let hit = !trimmed.is_empty()
+            && !trimmed.starts_with('#')
+            && crate::access::fingerprint_of(trimmed).is_some_and(|f| f == fingerprint);
+        if hit {
+            removed += 1;
+        } else {
+            kept.push(line);
+        }
+    }
+    ensure!(removed > 0, "that key is not there any more");
+    let accounts = read()?;
+    if kept
+        .iter()
+        .all(|l| l.trim().is_empty() || l.trim().starts_with('#'))
+    {
+        ensure!(
+            ways_in(&accounts, name) > 0,
+            "this is the last key on the server: nobody could get in after it"
+        );
+    }
+    std::fs::create_dir_all(REMOVED)?;
+    let copy = format!("{REMOVED}/keys-{name}-{}", stamp());
+    std::fs::write(&copy, &text)?;
+    let mut new = kept.join("\n");
+    if !new.is_empty() {
+        new.push('\n');
+    }
+    // Written in place: owner, mode and the folder stay as they were.
+    std::fs::write(&path, new)?;
+    Ok(format!(
+        "Removed {removed} key from {name}. The file as it was is in {copy}."
+    ))
+}
+
+/// Deletes an account. With `home` its folder goes too, after it was packed into
+/// `/var/backups/hosttuner/removed`.
+pub fn remove_user(name: &str, home: bool) -> Result<String> {
+    crate::tui::ensure_root()?;
+    let user = person(name)?;
+    ensure!(
+        user.uid >= 1000,
+        "{name} is a system account and is not removed here"
+    );
+    ensure!(
+        name != myself(),
+        "you would delete the account you are using"
+    );
+    let accounts = read()?;
+    let has_sudo = user.groups.iter().any(|g| g == "sudo");
+    if has_sudo {
+        let others = accounts
+            .users
+            .iter()
+            .any(|u| u.name != name && !u.locked && u.groups.iter().any(|g| g == "sudo"));
+        ensure!(others, "{name} is the only one with sudo");
+    }
+    ensure!(
+        ways_in(&accounts, name) > 0 || user.keys == 0,
+        "{name} holds the last key: nobody could get in after it"
+    );
+    std::fs::create_dir_all(REMOVED)?;
+    let mut note = String::new();
+    if home && Path::new(&user.home).is_dir() {
+        let archive = format!("{REMOVED}/home-{name}-{}.tar.gz", stamp());
+        run(
+            "tar",
+            &[
+                "-czf",
+                &archive,
+                "-C",
+                "/",
+                user.home.trim_start_matches('/'),
+            ],
+        )?;
+        note = format!(" The folder was packed into {archive} first.");
+    }
+    let args: Vec<&str> = if home {
+        vec!["--remove", name]
+    } else {
+        vec![name]
+    };
+    run("userdel", &args)?;
+    Ok(format!("{name} was deleted.{note}"))
 }
 
 pub fn set_group(name: &str, group: &str, member: bool) -> Result<()> {

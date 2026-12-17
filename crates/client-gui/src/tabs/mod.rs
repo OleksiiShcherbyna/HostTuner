@@ -630,6 +630,40 @@ impl Twc {
 
 /// The maintenance cards: what has failed, the folder tree, log rotation, CIS fixes, backups.
 impl Twc {
+    /// Like `ask_button`, for what removes something: a quiet red label.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ask_danger(
+        &self,
+        key: String,
+        label: String,
+        id: u64,
+        action: &'static str,
+        word: &'static str,
+        params: Value,
+        question: String,
+        reload: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        ui::button(SharedString::from(key))
+            .label(label)
+            .ghost()
+            .danger()
+            .disabled(self.m.is_busy(id, action))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.confirmed(
+                    id,
+                    action,
+                    word,
+                    params.clone(),
+                    question.clone(),
+                    reload,
+                    window,
+                    cx,
+                )
+            }))
+            .into_any_element()
+    }
+
     /// A small button that asks for the word and then does one thing.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn ask_button(

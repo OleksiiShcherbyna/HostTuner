@@ -128,7 +128,7 @@ pub fn badge(kind: &str, value: impl Into<SharedString>) -> Tag {
     Tag::custom(color.opacity(0.14), color, color.opacity(0.35)).child(value.into())
 }
 
-/// A message with a coloured bar at its left edge.
+/// A warning or an error in a soft coloured box.
 pub fn banner(cx: &App, value: impl Into<SharedString>, error: bool) -> Div {
     let color = if error {
         cx.theme().danger
@@ -138,19 +138,43 @@ pub fn banner(cx: &App, value: impl Into<SharedString>, error: bool) -> Div {
     callout(cx, color, value)
 }
 
+/// A message in a soft box of its colour with a small icon at its start: no bar at the edge.
 pub fn callout(cx: &App, color: gpui::Hsla, value: impl Into<SharedString>) -> Div {
-    div()
+    let theme = cx.theme();
+    let glyph = if color == theme.danger {
+        "circle-alert"
+    } else if color == theme.warning {
+        "triangle-alert"
+    } else if color == theme.success {
+        "circle-check"
+    } else {
+        "info"
+    };
+    h_flex()
         .w_full()
         .min_w_0()
+        .gap_2p5()
+        .items_start()
         .px_3()
-        .py_2()
-        .rounded_md()
-        .border_l_4()
-        .border_color(color)
-        .bg(color.opacity(0.10))
-        .text_sm()
-        .text_color(cx.theme().foreground)
-        .child(value.into())
+        .py_2p5()
+        .rounded_lg()
+        .border_1()
+        .border_color(color.opacity(0.28))
+        .bg(color.opacity(0.09))
+        .child(
+            div()
+                .flex_none()
+                .pt(px(2.))
+                .child(icon(glyph, 15., color)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .text_color(theme.foreground)
+                .child(value.into()),
+        )
 }
 
 fn color_of(cx: &App, kind: Option<Kind>) -> gpui::Hsla {
@@ -183,16 +207,16 @@ pub fn log(cx: &App, text: &str) -> Div {
             };
             let row = div()
                 .w_full()
-                .px_1()
-                .border_l_2()
+                .px_1p5()
+                .rounded_sm()
                 .child(SharedString::from(line.to_owned()));
             match color {
                 Some(color) => {
                     let mut ground = color;
                     ground.a = 0.14;
-                    row.bg(ground).border_color(color)
+                    row.bg(ground).text_color(color)
                 }
-                None => row.border_color(gpui::transparent_black()),
+                None => row,
             }
         }))
 }
@@ -474,4 +498,19 @@ pub fn table(cx: &App, header: Vec<String>, rows: Vec<Vec<String>>) -> Div {
         );
     }
     t
+}
+
+/// A thin line between the parts of a card.
+pub fn divider(cx: &App) -> Div {
+    div().w_full().h(px(1.)).bg(cx.theme().border.opacity(0.6))
+}
+
+/// A small heading of a part inside a card.
+pub fn section(cx: &App, value: impl Into<SharedString>) -> Div {
+    div()
+        .pt_1()
+        .text_xs()
+        .font_semibold()
+        .text_color(cx.theme().muted_foreground)
+        .child(value.into().to_uppercase())
 }

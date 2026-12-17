@@ -115,6 +115,157 @@ impl Twc {
         ui::card(cx, Some(self.tr("bkCopy")), body).into_any_element()
     }
 
+    /// The archives with where they are kept, what they weigh, and a way to unpack or delete each.
+    fn backup_archives_card(
+        &mut self,
+        id: u64,
+        status: &Value,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let dir = s(status, "dir");
+        let archives = list(&status["archives"]);
+        let unpacked = list(&status["unpacked"]);
+        let total: u64 = archives
+            .iter()
+            .chain(unpacked.iter())
+            .map(|a| a["bytes"].as_u64().unwrap_or(0))
+            .sum();
+        let head = |this: &Self, cx: &mut Context<Self>| {
+            h_flex()
+                .w_full()
+                .gap_3()
+                .px_2()
+                .pb_1()
+                .border_b_1()
+                .border_color(cx.theme().border.opacity(0.6))
+                .child(div().w(px(16.)).flex_none())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(this.tr("bkColName")),
+                )
+                .child(
+                    div()
+                        .w(px(170.))
+                        .flex_none()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(this.tr("bkColDate")),
+                )
+                .child(
+                    div()
+                        .w(px(80.))
+                        .flex_none()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(this.tr("bkColSize")),
+                )
+                .child(div().w(px(220.)).flex_none())
+        };
+        let mut body = vec![
+            ui::row()
+                .gap_2()
+                .child(ui::icon("hard-drive", 15., theme.muted_foreground))
+                .child(div().text_sm().child(self.tr("bkWhere")))
+                .child(ui::chip(theme.primary, dir.clone()))
+                .child(ui::muted(
+                    cx,
+                    self.trf(
+                        "bkTotal",
+                        &[
+                            ("n", (archives.len() + unpacked.len()).to_string()),
+                            ("size", human(total)),
+                        ],
+                    ),
+                ))
+                .into_any_element(),
+        ];
+        if archives.is_empty() && unpacked.is_empty() {
+            body.push(ui::muted(cx, self.tr("bkNone")).into_any_element());
+            return ui::card(cx, Some(self.tr("bkArchives")), body).into_any_element();
+        }
+        body.push(head(self, cx).into_any_element());
+        for (is_archive, items) in [(true, archives), (false, unpacked)] {
+            for a in items {
+                let name = s(&a, "name");
+                let mut row = h_flex()
+                    .w_full()
+                    .gap_3()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .hover(|d| d.bg(theme.list_hover))
+                    .child(
+                        div().w(px(16.)).flex_none().child(ui::icon(
+                            if is_archive { "inbox" } else { "folder-open" },
+                            14.,
+                            theme.muted_foreground,
+                        )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .child(name.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(170.))
+                            .flex_none()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(stamp(a["time"].as_u64().unwrap_or(0))),
+                    )
+                    .child(
+                        div()
+                            .w(px(80.))
+                            .flex_none()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(human(a["bytes"].as_u64().unwrap_or(0))),
+                    );
+                let mut buttons = h_flex().w(px(220.)).flex_none().gap_1().justify_end();
+                if is_archive {
+                    buttons = buttons.child(self.ask_button(
+                        format!("bk-restore-{id}-{name}"),
+                        self.tr("bkRestore"),
+                        id,
+                        "backup-restore",
+                        "RESTORE",
+                        json!({"name": name}),
+                        self.trf("bkAskRestore", &[("name", name.clone())]),
+                        "backup",
+                        cx,
+                    ));
+                }
+                buttons = buttons.child(self.ask_danger(
+                    format!("bk-delete-{id}-{name}"),
+                    self.tr("bkDelete"),
+                    id,
+                    "backup-delete",
+                    "DELETE",
+                    json!({"name": name}),
+                    self.trf(
+                        if is_archive { "bkAskDelete" } else { "bkAskDeleteFolder" },
+                        &[("name", name.clone()), ("dir", dir.clone())],
+                    ),
+                    "backup",
+                    cx,
+                ));
+                row = row.child(buttons);
+                body.push(row.into_any_element());
+            }
+        }
+        ui::card(cx, Some(self.tr("bkArchives")), body).into_any_element()
+    }
+
     pub(crate) fn backup_tab(
         &mut self,
         id: u64,
@@ -134,6 +285,7 @@ impl Twc {
                 "backup-run",
                 "backup-verify",
                 "backup-restore",
+                "backup-delete",
                 "backup-off",
             ],
         ));
@@ -212,39 +364,7 @@ impl Twc {
             out.push(ui::card(cx, None, body).into_any_element());
             out.push(self.backup_copy_card(id, &status, paths, window, cx));
         }
-        let archives = list(&status["archives"]);
-        let mut body = Vec::new();
-        if archives.is_empty() {
-            body.push(ui::muted(cx, self.tr("bkNone")).into_any_element());
-        }
-        for a in archives {
-            let name = s(&a, "name");
-            let question = self.trf("bkAskRestore", &[("name", name.clone())]);
-            let button = self.ask_button(
-                format!("bk-restore-{id}-{name}"),
-                self.tr("bkRestore"),
-                id,
-                "backup-restore",
-                "RESTORE",
-                json!({"name": name}),
-                question,
-                "backup",
-                cx,
-            );
-            body.push(
-                h_flex()
-                    .w_full()
-                    .gap_3()
-                    .items_center()
-                    .child(ui::icon("archive", 14., cx.theme().muted_foreground))
-                    .child(div().flex_1().text_sm().child(name))
-                    .child(ui::muted(cx, stamp(a["time"].as_u64().unwrap_or(0))))
-                    .child(ui::muted(cx, human(a["bytes"].as_u64().unwrap_or(0))))
-                    .child(div().flex_none().child(button))
-                    .into_any_element(),
-            );
-        }
-        out.push(ui::card(cx, Some(self.tr("bkArchives")), body).into_any_element());
+        out.push(self.backup_archives_card(id, &status, cx));
         out
     }
 }

@@ -301,6 +301,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "compose-restart" => vec!["RESTART"],
         "compose-back" => vec!["BACK"],
         "backup-restore" => vec!["RESTORE"],
+        "backup-delete" => vec!["DELETE"],
         "repo-keys" => vec!["KEY"],
         "file-put" => vec!["UPLOAD"],
         "file-save" => vec!["SAVE"],
@@ -316,6 +317,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "svc-disable" => vec!["DISABLE"],
         "account-add" | "account-key" => vec!["ADD"],
         "account-group" | "account-perms" => vec!["CHANGE"],
+        "account-remove" | "account-key-remove" => vec!["REMOVE"],
         "account-lock" if params["unlock"] == true => vec!["UNLOCK"],
         "account-lock" => vec!["LOCK"],
         "firewall" => vec!["FIREWALL"],
@@ -576,6 +578,33 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
                 public_key(params)?,
             ]
         }
+        "account-remove" => {
+            output = Output::Text;
+            let mut args = list(&["account", "remove"]);
+            args.push(person(params, "name")?);
+            if params["home"] == true {
+                args.push("--home".into());
+            }
+            args
+        }
+        "account-key-remove" => {
+            output = Output::Text;
+            let fingerprint = text(params, "fingerprint");
+            if !fingerprint.starts_with("SHA256:")
+                || fingerprint.len() > 80
+                || fingerprint
+                    .chars()
+                    .any(|c| !(c.is_ascii_alphanumeric() || "+/=:".contains(c)))
+            {
+                return Err("unexpected key fingerprint".into());
+            }
+            vec![
+                "account".into(),
+                "remove-key".into(),
+                person(params, "name")?,
+                fingerprint.to_owned(),
+            ]
+        }
         "account-group" => {
             output = Output::Text;
             let mut args = list(&["account", "group"]);
@@ -750,6 +779,18 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         "backup-off" => {
             output = Output::Text;
             list(&["backup", "off"])
+        }
+        "backup-delete" => {
+            output = Output::Text;
+            let name = text(params, "name");
+            let plain = (name.starts_with("backup-") || name.starts_with("restore-"))
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c));
+            if !plain {
+                return Err("Unknown archive".into());
+            }
+            list(&["backup", "delete", name])
         }
         "backup-restore" => {
             output = Output::Text;
@@ -1044,14 +1085,15 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure"
         | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" | "clean"
         | "firewall" | "delete" | "rotate-add" | "rotate-remove" | "cis-fix" | "cis-undo"
-        | "backup-setup" | "backup-off" | "backup-restore" | "svc-start" | "svc-stop"
-        | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
-        | "account-group" | "account-lock" | "account-perms" | "repo-keys" | "file-put"
-        | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner"
-        | "alerts-set" | "alerts-off" | "proc-stop" | "timer-run" | "exec" | "timer-on"
-        | "timer-off" | "job-add" | "job-remove" | "compose-save" | "compose-apply"
-        | "compose-update" | "compose-restart" | "compose-back" | "cert-renew" | "site-add"
-        | "site-remove" | "reboot" => words,
+        | "backup-setup" | "backup-off" | "backup-restore" | "backup-delete" | "svc-start"
+        | "svc-stop" | "svc-restart" | "svc-enable" | "svc-disable" | "account-add"
+        | "account-key" | "account-group" | "account-remove" | "account-key-remove"
+        | "account-lock" | "account-perms" | "repo-keys" | "file-put" | "file-mkdir"
+        | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner" | "alerts-set"
+        | "alerts-off" | "proc-stop" | "timer-run" | "exec" | "timer-on" | "timer-off"
+        | "job-add" | "job-remove" | "compose-save" | "compose-apply" | "compose-update"
+        | "compose-restart" | "compose-back" | "cert-renew" | "site-add" | "site-remove"
+        | "reboot" => words,
         _ => Vec::new(),
     };
     Ok(Step {

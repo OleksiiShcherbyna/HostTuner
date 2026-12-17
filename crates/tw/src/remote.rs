@@ -335,6 +335,8 @@ pub enum BackupAction {
     Verify,
     /// Unpack an archive into a folder of its own; nothing is overwritten (word RESTORE).
     Restore { name: String },
+    /// Delete an archive, or a folder an unpack made (word DELETE).
+    Delete { name: String },
     /// Stop the nightly run; the archives stay (word BACKUP).
     Off,
 }
@@ -703,6 +705,11 @@ pub fn backup_command(action: BackupAction) -> Result<()> {
             &format!("Unpack {name} into a new folder?"),
             || backup::restore(&name),
         ),
+        BackupAction::Delete { name } => confirmed(
+            "DELETE",
+            &format!("Delete {name}? It cannot be brought back."),
+            || backup::delete(&name),
+        ),
         BackupAction::Off => confirmed("BACKUP", "Turn the nightly backup off?", backup::remove),
     }
 }
@@ -972,6 +979,14 @@ pub enum AccountAction {
         #[arg(long)]
         remove: bool,
     },
+    /// Take one key away from a person, by its SHA256 fingerprint (word REMOVE).
+    RemoveKey { name: String, fingerprint: String },
+    /// Delete a person (word REMOVE); with --home their folder goes too, packed first.
+    Remove {
+        name: String,
+        #[arg(long)]
+        home: bool,
+    },
     /// Switch an account off (word LOCK), or on again with --unlock. Nothing is deleted.
     Lock {
         name: String,
@@ -1043,6 +1058,19 @@ pub fn account_command(action: AccountAction) -> Result<()> {
                 Ok(format!("Done. It counts from the next login of {name}."))
             })
         }
+        AccountAction::RemoveKey { name, fingerprint } => confirmed(
+            "REMOVE",
+            &format!("Take the key {fingerprint} away from {name}?"),
+            || accounts::remove_key(&name, &fingerprint),
+        ),
+        AccountAction::Remove { name, home } => confirmed(
+            "REMOVE",
+            &format!(
+                "Delete {name}{}?",
+                if home { " and their folder" } else { "" }
+            ),
+            || accounts::remove_user(&name, home),
+        ),
         AccountAction::Lock { name, unlock } => {
             let (word, question) = if unlock {
                 ("UNLOCK", format!("Switch {name} on again?"))

@@ -505,8 +505,8 @@ impl Twc {
                 },
             ),
             (self.tr("disks"), real_disks(&strings(&scan["disks"]))),
-            (self.tr("firewall"), s(scan, "firewall")),
         ];
+        let firewall = self.firewall_block(&s(scan, "firewall"), cx);
         let (interfaces, virtual_count) = real_interfaces(&strings(&scan["interfaces"]));
         let ports_open = self.open.contains(&format!("ports-{id}"));
         let muted_color = cx.theme().muted_foreground;
@@ -548,13 +548,18 @@ impl Twc {
         }
         let mut system = vec![
             ui::pairs(cx, rows).into_any_element(),
-            ui::label(cx, self.tr("network")).into_any_element(),
+            ui::divider(cx).into_any_element(),
+            ui::section(cx, self.tr("firewall")).into_any_element(),
+            firewall,
+            ui::divider(cx).into_any_element(),
+            ui::section(cx, self.tr("network")).into_any_element(),
             network.into_any_element(),
-            ui::label(cx, self.tr("ports")).into_any_element(),
+            ui::divider(cx).into_any_element(),
+            ui::section(cx, self.tr("ports")).into_any_element(),
             port_chips.into_any_element(),
         ];
         system.insert(
-            4,
+            10,
             ui::muted(
                 cx,
                 self.trf(
@@ -606,6 +611,74 @@ impl Twc {
                 .into_any_element(),
         );
         out
+    }
+
+    /// The firewall as a status and a short table of rules, whatever `ufw status` printed; text
+    /// of another firewall is shown as it is.
+    fn firewall_block(&self, text: &str, cx: &mut Context<Self>) -> AnyElement {
+        let (good, bad) = (cx.theme().success, cx.theme().warning);
+        let text = text.trim();
+        let Some(status) = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("Status:"))
+            .map(|v| v.trim().to_lowercase())
+        else {
+            return if text.is_empty() {
+                ui::muted(cx, self.tr("fwNone")).into_any_element()
+            } else {
+                ui::pre(cx, text.to_owned()).into_any_element()
+            };
+        };
+        let on = status == "active";
+        let action = |a: &str| match a.split_whitespace().next().unwrap_or("") {
+            "ALLOW" => self.tr("fwActAllow"),
+            "DENY" => self.tr("fwActDeny"),
+            "REJECT" => self.tr("fwActReject"),
+            "LIMIT" => self.tr("fwActLimit"),
+            other => other.to_owned(),
+        };
+        let mut rules: Vec<Vec<String>> = Vec::new();
+        for line in text.lines().skip_while(|l| !l.starts_with("--")).skip(1) {
+            let cols: Vec<&str> = line
+                .split("  ")
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .collect();
+            let [to, act, from] = cols[..] else { continue };
+            // The IPv6 twin of a rule says the same thing a second time.
+            if to.ends_with("(v6)") {
+                continue;
+            }
+            let from = if from == "Anywhere" {
+                self.tr("fwAnywhere")
+            } else {
+                from.to_owned()
+            };
+            rules.push(vec![to.to_owned(), action(act), from]);
+        }
+        let mut body = vec![
+            ui::row()
+                .child(ui::chip(
+                    if on { good } else { bad },
+                    self.tr(if on { "fwOnS" } else { "fwOffS" }),
+                ))
+                .child(ui::muted(
+                    cx,
+                    self.trf("fwRules", &[("n", rules.len().to_string())]),
+                ))
+                .into_any_element(),
+        ];
+        if !rules.is_empty() {
+            body.push(
+                ui::table(
+                    cx,
+                    vec![self.tr("fwColTo"), self.tr("fwColAction"), self.tr("fwColFrom")],
+                    rules,
+                )
+                .into_any_element(),
+            );
+        }
+        v_flex().gap_2().children(body).into_any_element()
     }
 
     /// What waits for the person, most pressing first, each with the way there.

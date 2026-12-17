@@ -122,6 +122,12 @@ pub fn parse_fingerprint(line: &str) -> Option<(String, String, String)> {
     fp.starts_with("SHA256:").then_some((fp, comment, kind))
 }
 
+/// The fingerprint `ssh-keygen` prints for one line of `authorized_keys`.
+pub fn fingerprint_of(line: &str) -> Option<String> {
+    let printed = output("ssh-keygen", &["-lf", "-"], Some(&format!("{line}\n")))?;
+    parse_fingerprint(printed.lines().next()?).map(|(fp, _, _)| fp)
+}
+
 fn keys_of(home: &str) -> Vec<Key> {
     let path = Path::new(home).join(".ssh/authorized_keys");
     let Ok(text) = std::fs::read_to_string(path) else {

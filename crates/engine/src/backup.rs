@@ -2,7 +2,7 @@
 //! nothing from HostTuner afterwards; a check that the newest archive really unpacks; and a
 //! restore into a folder of its own, never over the originals. A copy of each archive can also
 //! be sent to another server over SSH or to an S3 bucket, and the databases dumped into it.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::{
     fs,
@@ -38,6 +38,10 @@ pub struct Status {
     pub next: String,
     /// Newest first.
     pub archives: Vec<Archive>,
+    /// Where the archives are kept on this server.
+    pub dir: String,
+    /// Folders made by "unpack": they stay until they are deleted.
+    pub unpacked: Vec<Archive>,
 }
 
 pub fn valid_path(path: &str) -> bool {
@@ -376,7 +380,62 @@ pub fn status() -> Status {
             "--value",
         ]),
         archives: archives(),
+        dir: DIR.to_owned(),
+        unpacked: unpacked(),
     }
+}
+
+/// The folders `restore` made, with their size and time, newest first.
+fn unpacked() -> Vec<Archive> {
+    let mut found: Vec<Archive> = fs::read_dir(DIR)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let meta = fs::symlink_metadata(e.path()).ok()?;
+            if !name.starts_with("restore-") || !meta.is_dir() {
+                return None;
+            }
+            let bytes = must("du", &["-sb", &e.path().to_string_lossy()])
+                .ok()
+                .and_then(|t| t.split_whitespace().next().and_then(|n| n.parse().ok()))
+                .unwrap_or(0);
+            let time = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs());
+            Some(Archive { name, bytes, time })
+        })
+        .collect();
+    found.sort_by_key(|a| std::cmp::Reverse(a.time));
+    found
+}
+
+/// Deletes an archive with its checksum, or a folder that "unpack" made. Nothing else in the
+/// backup folder can be named here.
+pub fn delete(name: &str) -> Result<String> {
+    ensure!(
+        !name.is_empty()
+            && name.len() < 80
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)),
+        "That is not the name of a backup"
+    );
+    let path = Path::new(DIR).join(name);
+    let meta = fs::symlink_metadata(&path).context("There is no such backup")?;
+    if name.starts_with("backup-") && name.ends_with(".tar.gz") && meta.is_file() {
+        fs::remove_file(&path)?;
+        let _ = fs::remove_file(Path::new(DIR).join(format!("{name}.sha256")));
+        return Ok(format!("Deleted the archive {name}."));
+    }
+    if name.starts_with("restore-") && meta.is_dir() {
+        fs::remove_dir_all(&path)?;
+        return Ok(format!("Deleted the folder {name}."));
+    }
+    bail!("Only archives and unpacked folders are deleted here")
 }
 
 fn newest(name: Option<&str>) -> Result<String> {
