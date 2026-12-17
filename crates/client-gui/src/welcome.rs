@@ -283,9 +283,24 @@ impl Render for Welcome {
                     .child(
                         v_flex()
                             .gap_2()
-                            .child(feature("featOne"))
-                            .child(feature("featTwo"))
-                            .child(feature("featThree")),
+                            .child(feature("featOne").with_animation(
+                                "feat-1",
+                                Animation::new(Duration::from_millis(900))
+                                    .with_easing(ease_out_quint()),
+                                |d, t| d.opacity(t).ml(px(-24. * (1. - t))),
+                            ))
+                            .child(feature("featTwo").with_animation(
+                                "feat-2",
+                                Animation::new(Duration::from_millis(1200))
+                                    .with_easing(ease_out_quint()),
+                                |d, t| d.opacity(t).ml(px(-24. * (1. - t))),
+                            ))
+                            .child(feature("featThree").with_animation(
+                                "feat-3",
+                                Animation::new(Duration::from_millis(1500))
+                                    .with_easing(ease_out_quint()),
+                                |d, t| d.opacity(t).ml(px(-24. * (1. - t))),
+                            )),
                     )
                     .child(
                         div()

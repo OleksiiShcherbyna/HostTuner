@@ -177,6 +177,8 @@ pub struct Twc {
     pub checked: BTreeSet<u64>,
     pub tab: usize,
     pub folded: HashSet<String>,
+    /// The list shows tick boxes only while the person is choosing several servers.
+    pub select_mode: bool,
     /// The box for a category's name, and the category being renamed (none: a new one).
     category_box: Option<(Option<String>, Entity<InputState>)>,
     /// The action shown on the cards of several servers, and which servers.
@@ -397,6 +399,7 @@ impl Twc {
             checked: BTreeSet::new(),
             tab: 0,
             folded: HashSet::new(),
+            select_mode: false,
             category_box: None,
             bulk: None,
             bulk_programs: BTreeSet::new(),
@@ -1426,23 +1429,30 @@ impl Twc {
             s["user"].as_str().unwrap_or_default(),
             s["host"].as_str().unwrap_or_default()
         );
+        let select = self.select_mode || !self.checked.is_empty();
+        let ticked = self.checked.contains(&id);
+        let theme = cx.theme().clone();
+        // Of everything known about the server, one label: the worst of it.
+        let success = theme.success;
+        let worst = chips
+            .iter()
+            .find(|c| c.0 != success)
+            .or(chips.first())
+            .cloned();
+        let name = s["name"].as_str().unwrap_or_default().to_owned();
         h_flex()
             .id(("server", id))
-            .gap_2()
-            .px_2()
-            .py_1p5()
-            .when(indent, |d| d.ml_3())
-            .rounded_md()
+            .group("server-row")
+            .w_full()
+            .gap_2p5()
+            .px_2p5()
+            .py_2()
+            .when(indent, |d| d.ml_2())
+            .rounded_lg()
             .items_center()
             .cursor_pointer()
-            .border_1()
-            .border_color(cx.theme().border.opacity(0.5))
-            .bg(cx.theme().background.opacity(0.25))
-            .when(active, |d| {
-                d.bg(cx.theme().list_active)
-                    .border_color(cx.theme().primary.opacity(0.4))
-            })
-            .hover(|d| d.bg(cx.theme().list_hover))
+            .when(active, |d| d.bg(theme.list_active))
+            .when(!active, |d| d.hover(|d| d.bg(theme.list_hover)))
             .on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = Some(id);
@@ -1450,41 +1460,56 @@ impl Twc {
                 this.checked.clear();
                 cx.notify();
             }))
-            .child(
-                Checkbox::new(("check", id))
-                    .cursor_pointer()
-                    .checked(self.checked.contains(&id))
-                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                        if *on {
-                            this.checked.insert(id);
-                        } else {
-                            this.checked.remove(&id);
-                        }
-                        cx.notify();
-                    })),
-            )
-            .child(div().size(px(7.)).rounded_full().bg(dot).flex_none())
+            .when(select, |d| {
+                d.child(
+                    Checkbox::new(("check", id))
+                        .cursor_pointer()
+                        .checked(ticked)
+                        .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                            if *on {
+                                this.checked.insert(id);
+                            } else {
+                                this.checked.remove(&id);
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(div().size(px(8.)).rounded_full().bg(dot).flex_none())
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_0p5()
                     .child(
                         div()
                             .text_sm()
                             .font_semibold()
                             .truncate()
-                            .text_color(cx.theme().foreground)
-                            .child(s["name"].as_str().unwrap_or_default().to_owned()),
+                            .text_color(theme.foreground)
+                            .child(name),
                     )
-                    .child(ui::muted(cx, address).text_xs().truncate())
-                    .when(!chips.is_empty(), |d| {
-                        d.child(h_flex().gap_1().flex_wrap().children(
-                            chips.into_iter().map(|(color, text)| ui::chip(color, text)),
-                        ))
-                    }),
+                    .child(ui::muted(cx, address).text_xs().truncate()),
             )
-            .child(div().flex_none().child(menu))
+            .when_some(worst, |d, (color, text)| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .px_1p5()
+                        .rounded_md()
+                        .text_xs()
+                        .font_semibold()
+                        .bg(color.opacity(0.16))
+                        .text_color(color)
+                        .child(text),
+                )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .opacity(0.)
+                    .group_hover("server-row", |d| d.opacity(1.))
+                    .child(menu),
+            )
             .into_any_element()
     }
 
@@ -1493,7 +1518,6 @@ impl Twc {
         let servers: Vec<Value> = self.m.servers().to_vec();
         let groups = self.m.app.categories();
         let all_ids: Vec<u64> = servers.iter().filter_map(|s| s["id"].as_u64()).collect();
-        let all_checked = !all_ids.is_empty() && all_ids.iter().all(|id| self.checked.contains(id));
 
         let mut list = v_flex().gap_3();
         for g in &groups {
@@ -1508,8 +1532,10 @@ impl Twc {
             let name = g.clone();
             let name2 = g.clone();
             let (renamed, removed, target) = (g.clone(), g.clone(), g.clone());
+            let select_on = self.select_mode || !self.checked.is_empty();
             let header = h_flex()
                 .id(gpui::SharedString::from(format!("group-{g}")))
+                .group("group-head")
                 .gap_2()
                 .px_2()
                 .py_1p5()
@@ -1555,49 +1581,57 @@ impl Twc {
                         ),
                 )
                 .child(
-                    Button::new(gpui::SharedString::from(format!("gedit-{g}")))
-                        .cursor_pointer()
-                        .ghost()
-                        .xsmall()
-                        .icon(ui::icon("pencil", 12., cx.theme().muted_foreground))
-                        .tooltip(self.tr("catRename"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.ask_category(Some(renamed.clone()), window, cx);
-                        })),
+                    h_flex()
+                        .gap_1()
+                        .opacity(0.)
+                        .group_hover("group-head", |d| d.opacity(1.))
+                        .child(
+                            Button::new(gpui::SharedString::from(format!("gedit-{g}")))
+                                .cursor_pointer()
+                                .ghost()
+                                .xsmall()
+                                .icon(ui::icon("pencil", 12., cx.theme().muted_foreground))
+                                .tooltip(self.tr("catRename"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.ask_category(Some(renamed.clone()), window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(gpui::SharedString::from(format!("gdel-{g}")))
+                                .cursor_pointer()
+                                .ghost()
+                                .xsmall()
+                                .icon(ui::icon("trash-2", 12., cx.theme().muted_foreground))
+                                .tooltip(self.tr("catDelete"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    let done = this.m.app.change_category(&removed, None);
+                                    this.category_done(done, window, cx);
+                                })),
+                        ),
                 )
-                .child(
-                    Button::new(gpui::SharedString::from(format!("gdel-{g}")))
-                        .cursor_pointer()
-                        .ghost()
-                        .xsmall()
-                        .icon(ui::icon("trash-2", 12., cx.theme().muted_foreground))
-                        .tooltip(self.tr("catDelete"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            let done = this.m.app.change_category(&removed, None);
-                            this.category_done(done, window, cx);
-                        })),
-                )
-                .child(
-                    Checkbox::new(gpui::SharedString::from(format!("gcheck-{g}")))
-                        .cursor_pointer()
-                        .checked(whole)
-                        .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                            for s in this.m.servers() {
-                                if s["group"] == name2.as_str()
-                                    && let Some(id) = s["id"].as_u64()
-                                {
-                                    if *on {
-                                        this.checked.insert(id);
-                                    } else {
-                                        this.checked.remove(&id);
+                .when(select_on, |d| {
+                    d.child(
+                        Checkbox::new(gpui::SharedString::from(format!("gcheck-{g}")))
+                            .cursor_pointer()
+                            .checked(whole)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                for s in this.m.servers() {
+                                    if s["group"] == name2.as_str()
+                                        && let Some(id) = s["id"].as_u64()
+                                    {
+                                        if *on {
+                                            this.checked.insert(id);
+                                        } else {
+                                            this.checked.remove(&id);
+                                        }
                                     }
                                 }
-                            }
-                            cx.notify();
-                        })),
-                );
+                                cx.notify();
+                            })),
+                    )
+                });
             let mut block = v_flex()
                 .id(gpui::SharedString::from(format!("gblock-{g}")))
                 .w_full()
@@ -1670,21 +1704,6 @@ impl Twc {
                     .px_2()
                     .items_center()
                     .child(
-                        Checkbox::new("check-all")
-                            .cursor_pointer()
-                            .checked(all_checked)
-                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                                for id in &all_ids {
-                                    if *on {
-                                        this.checked.insert(*id);
-                                    } else {
-                                        this.checked.remove(id);
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
                         div()
                             .text_xs()
                             .font_semibold()
@@ -1692,6 +1711,26 @@ impl Twc {
                             .child(self.tr("servers").to_uppercase()),
                     )
                     .child(div().flex_1())
+                    .child(
+                        Button::new("select-mode")
+                            .cursor_pointer()
+                            .ghost()
+                            .xsmall()
+                            .when(self.select_mode, |b| b.primary())
+                            .icon(ui::icon("check", 14., cx.theme().foreground))
+                            .tooltip(self.tr("selectServers"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select_mode = !this.select_mode;
+                                if !this.select_mode {
+                                    this.checked.clear();
+                                } else {
+                                    for id in &all_ids {
+                                        this.checked.remove(id);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
                     .child(
                         Button::new("add-category")
                             .cursor_pointer()

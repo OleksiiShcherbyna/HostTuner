@@ -52,17 +52,18 @@ impl Twc {
                 }))
         };
         let upgrading = working(self, "preview-upgrade") || working(self, "upgrade");
-        let mut fix_buttons = ui::row();
-        for fix in [
-            "auto-updates-on",
-            "firewall-ufw",
-            "ssh-password-off",
-            "ssh-root-login-off",
+        let mut fix_buttons = v_flex().gap_2();
+        for (fix, label) in [
+            ("auto-updates-on", "fixAuto"),
+            ("firewall-ufw", "fixFirewall"),
+            ("ssh-password-off", "fixPassword"),
+            ("ssh-root-login-off", "fixRoot"),
         ] {
             let targets = ids.clone();
             fix_buttons = fix_buttons.child(
                 ui::button(SharedString::from(format!("bulk-fix-{fix}")))
-                    .label(fix)
+                    .label(self.tr(label))
+                    .w_full()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.bulk_fix(targets.clone(), fix.to_owned(), window, cx)
                     })),
@@ -134,28 +135,81 @@ impl Twc {
             ids.clone(),
             cx,
         );
-        let toolbar = ui::card(
+        // The actions in groups of a kind, each a column of buttons of the same width.
+        let group = |cx: &mut Context<Self>, icon: &str, title: String, buttons: Vec<AnyElement>| {
+            let theme = cx.theme().clone();
+            v_flex()
+                .flex_1()
+                .min_w(px(210.))
+                .gap_2()
+                .p_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background.opacity(0.35))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(ui::icon(icon, 15., theme.primary))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(theme.foreground)
+                                .child(title),
+                        ),
+                )
+                .children(buttons)
+        };
+        let wide = |b: Button| b.w_full().into_any_element();
+        let checks = group(
             cx,
-            None,
+            "search",
+            self.tr("bulkCheck"),
+            vec![wide(b_check), wide(b_diag)],
+        );
+        let updates = group(
+            cx,
+            "refresh-cw",
+            self.tr("bulkUpdates"),
             vec![
-                ui::row()
-                    .child(b_check)
-                    .child(b_diag)
-                    .child(b_updates)
-                    .child(b_refresh)
-                    .child(b_sec)
-                    .child(b_all)
-                    .child(b_programs)
-                    .into_any_element(),
-                ui::row()
-                    .child(ui::muted(cx, self.tr("fixAll")))
-                    .child(fix_buttons)
-                    .into_any_element(),
+                wide(b_updates),
+                wide(b_refresh),
+                wide(b_sec),
+                wide(b_all),
             ],
         );
+        let setup = group(
+            cx,
+            "settings",
+            self.tr("bulkSetup"),
+            vec![wide(b_programs)],
+        );
+        let fixes = group(
+            cx,
+            "shield-check",
+            self.tr("fixAll"),
+            vec![fix_buttons.into_any_element()],
+        );
+        let toolbar = h_flex()
+            .w_full()
+            .gap_3()
+            .items_stretch()
+            .flex_wrap()
+            .child(checks)
+            .child(updates)
+            .child(fixes)
+            .child(setup);
+        let names = ui::row()
+            .gap_1()
+            .children(ids.iter().filter_map(|id| self.m.server(*id)).map(|sv| {
+                ui::chip(cx.theme().primary, s(sv, "name"))
+            }));
         let mut out = vec![
             ui::heading(cx, self.trf("selected", &[("n", ids.len().to_string())]))
                 .into_any_element(),
+            names.into_any_element(),
             toolbar.into_any_element(),
             command_card,
         ];
@@ -189,12 +243,22 @@ impl Twc {
             body.extend(self.bulk_job(cx, &server, job.as_ref()));
             cards.push(
                 div()
-                    .w(px(420.))
+                    .flex_1()
+                    .min_w(px(360.))
+                    .max_w(px(640.))
                     .child(ui::card(cx, None, body))
                     .into_any_element(),
             );
         }
-        out.push(ui::row().items_start().children(cards).into_any_element());
+        out.push(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .items_start()
+                .flex_wrap()
+                .children(cards)
+                .into_any_element(),
+        );
         if self.catalogue {
             out.extend(self.bulk_catalogue(cx, &ids));
         }

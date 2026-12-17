@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.7
+- The server list has no tick boxes and no row of coloured labels any more: a server is a name, an address and one label with the worst of what is known. Ticking is a mode (the tick button at the top); the edit and menu buttons of a row appear when the pointer is over it.
+- The page for several ticked servers is built in groups (checks, updates, fixes, software) with equal buttons and plain names of the fixes, the names of the servers at the top, and result cards side by side.
+- On the sign-in page the lines on the left come in one after another.
+
 ## 0.3.6
 - New sign-in page: a new picture runs behind the whole window and the form sits on a card of frosted glass on the right, with no dark stripe; the card slides in.
 
