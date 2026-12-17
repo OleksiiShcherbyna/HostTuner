@@ -638,6 +638,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -992,6 +998,7 @@ version = "0.3.12"
 dependencies = [
  "argon2",
  "getrandom",
+ "qrcode",
  "serde",
  "serde_json",
 ]
