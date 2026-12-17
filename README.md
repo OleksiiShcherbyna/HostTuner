@@ -97,7 +97,7 @@ The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy
 3. **Overview** shows what to do first; click an item to go there.
 4. Every change shows what it will do and asks you to type a word.
 
-`⌘K` (`Ctrl+K`) opens a command palette. The interface is in English and Russian. Passwords are kept in memory; if you tick "Remember", also in the system keychain. More in [docs/client.md](docs/client.md) (in Russian).
+The look follows one system: thin large page titles, a solid accent block on the active tab, hair-thin borders, ring gauges, icon buttons with tooltips on the top bar (screenshots below predate the redesign). `⌘K` (`Ctrl+K`) opens a command palette. The interface is in English and Russian. Passwords are kept in memory; if you tick "Remember", also in the system keychain. More in [docs/client.md](docs/client.md) (in Russian).
 
 ## The terminal: `sudo ht`
 

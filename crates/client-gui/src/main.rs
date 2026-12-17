@@ -29,7 +29,7 @@ use gpui::{
     Styled, Window, WindowOptions, div, px, size,
 };
 use gpui_component::{
-    ActiveTheme, Disableable, Root, Sizable, StyledExt, WindowExt as _,
+    ActiveTheme, Disableable, Root, Sizable, WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
@@ -677,7 +677,7 @@ impl Twc {
         let body = vec![
             div()
                 .text_lg()
-                .font_semibold()
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .child(self.tr("plTitle"))
                 .into_any_element(),
             ui::meter(cx, share.max(0.03), cx.theme().primary).into_any_element(),
@@ -1067,7 +1067,7 @@ impl Twc {
                         .child(
                             div()
                                 .text_sm()
-                                .font_semibold()
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(cx.theme().foreground)
                                 .child(self.trf("updateNew", &[("v", version)])),
                         )
@@ -1124,22 +1124,32 @@ impl Twc {
             .filter(|j| matches!(j["state"].as_str(), Some("queued" | "running")))
             .count();
         let servers = self.m.servers().len();
-        let left = if running > 0 {
-            format!("⟳ {running}")
+        let live = if running > 0 {
+            cx.theme().warning
         } else {
-            "●".to_owned()
+            cx.theme().success
         };
         h_flex()
-            .gap_3()
-            .px_3()
-            .py_0p5()
+            .gap_4()
+            .px_4()
+            .py_1()
             .items_center()
             .text_xs()
-            .bg(cx.theme().title_bar)
+            .bg(cx.theme().sidebar)
             .border_t_1()
-            .border_color(cx.theme().title_bar_border)
+            .border_color(cx.theme().border.opacity(0.55))
             .text_color(cx.theme().muted_foreground)
-            .child(left)
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .child(div().size(px(6.)).rounded_full().bg(live))
+                    .child(if running > 0 {
+                        format!("{} {running}", self.tr("jobsRunning"))
+                    } else {
+                        self.tr("ready")
+                    }),
+            )
             .child(format!("{} {servers}", self.tr("servers")))
             .when_some(
                 self.selected.and_then(|id| self.m.server(id)).map(|s| {
@@ -1161,12 +1171,12 @@ impl Twc {
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
             .gap_2()
-            .px_3()
-            .py_1()
+            .px_4()
+            .py_1p5()
             .items_center()
-            .bg(cx.theme().title_bar)
+            .bg(cx.theme().sidebar)
             .border_b_1()
-            .border_color(cx.theme().title_bar_border)
+            .border_color(cx.theme().border.opacity(0.55))
             .child(
                 div()
                     .size(px(20.))
@@ -1174,7 +1184,7 @@ impl Twc {
                     .rounded_md()
                     .bg(cx.theme().primary)
                     .text_color(cx.theme().primary_foreground)
-                    .font_bold()
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1197,8 +1207,7 @@ impl Twc {
                     .cursor_pointer()
                     .ghost()
                     .small()
-                    .icon(ui::icon("circle-dollar-sign", 15., cx.theme().success))
-                    .label(self.tr("support"))
+                    .icon(ui::icon("circle-dollar-sign", 16., cx.theme().success))
                     .tooltip(self.tr("supportNote"))
                     .on_click(|_, _, cx| cx.open_url(menus::SUPPORT)),
             )
@@ -1208,8 +1217,8 @@ impl Twc {
                     .cursor_pointer()
                     .ghost()
                     .small()
-                    .icon(ui::icon("layout-grid", 14., cx.theme().foreground))
-                    .label(self.tr("fleet"))
+                    .icon(ui::icon("layout-grid", 16., cx.theme().muted_foreground))
+                    .tooltip(self.tr("fleet"))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.command(Command::Fleet, window, cx)),
                     ),
@@ -1219,7 +1228,8 @@ impl Twc {
                     .cursor_pointer()
                     .ghost()
                     .small()
-                    .label("⌘K")
+                    .icon(ui::icon("search", 16., cx.theme().muted_foreground))
+                    .tooltip("⌘K")
                     .on_click(cx.listener(|this, _, window, cx| this.palette(window, cx))),
             )
             .child(
@@ -1227,8 +1237,8 @@ impl Twc {
                     .cursor_pointer()
                     .ghost()
                     .small()
-                    .icon(ui::icon("settings", 14., cx.theme().foreground))
-                    .label(self.tr("settings"))
+                    .icon(ui::icon("settings", 16., cx.theme().muted_foreground))
+                    .tooltip(self.tr("settings"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_settings(0, cx))),
             )
             .child(
@@ -1236,7 +1246,8 @@ impl Twc {
                     .cursor_pointer()
                     .ghost()
                     .small()
-                    .label(self.tr("quit"))
+                    .icon(ui::icon("log-out", 16., cx.theme().muted_foreground))
+                    .tooltip(self.tr("quit"))
                     // Quitting is signing out: the next start asks for the password again.
                     .on_click(|_, _, cx| {
                         account::forget(&state::config_dir());
@@ -1494,7 +1505,9 @@ impl Twc {
             .rounded_lg()
             .items_center()
             .cursor_pointer()
-            .when(active, |d| d.bg(theme.list_active))
+            .border_l_2()
+            .border_color(gpui::transparent_black())
+            .when(active, |d| d.bg(theme.primary.opacity(0.12)).border_color(theme.primary))
             .when(!active, |d| d.hover(|d| d.bg(theme.list_hover)))
             .on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1526,7 +1539,7 @@ impl Twc {
                     .child(
                         div()
                             .text_sm()
-                            .font_semibold()
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .truncate()
                             .text_color(theme.foreground)
                             .child(name),
@@ -1538,10 +1551,9 @@ impl Twc {
                     div()
                         .flex_none()
                         .px_1p5()
-                        .rounded_md()
+                        .rounded_full()
                         .text_xs()
-                        .font_semibold()
-                        .bg(color.opacity(0.16))
+                        .bg(color.opacity(0.14))
                         .text_color(color)
                         .child(text),
                 )
@@ -1609,7 +1621,7 @@ impl Twc {
                             div()
                                 .truncate()
                                 .text_sm()
-                                .font_semibold()
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(cx.theme().foreground)
                                 .child(g.clone()),
                         )
@@ -1712,7 +1724,7 @@ impl Twc {
                     .px_2()
                     .py_1p5()
                     .text_sm()
-                    .font_semibold()
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(cx.theme().muted_foreground)
                     .child(self.tr("catNone")),
             );
@@ -1749,7 +1761,7 @@ impl Twc {
                     .child(
                         div()
                             .text_xs()
-                            .font_semibold()
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(cx.theme().muted_foreground)
                             .child(self.tr("servers").to_uppercase()),
                     )
@@ -1815,7 +1827,7 @@ impl Twc {
                         .gap_3()
                         .p_3()
                         .my_2()
-                        .rounded_xl()
+                        .rounded_lg()
                         .border_1()
                         .border_color(theme.primary.opacity(0.45))
                         .bg(theme.background.opacity(0.5))
@@ -1827,7 +1839,7 @@ impl Twc {
                                 .child(
                                     div()
                                         .text_sm()
-                                        .font_semibold()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(theme.foreground)
                                         .child(self.tr(if rename.is_some() {
                                             "catRename"
@@ -1900,7 +1912,7 @@ impl Twc {
                     .border_color(cx.theme().warning)
                     .child(
                         div()
-                            .font_semibold()
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(cx.theme().warning)
                             .child(format!("{}:{:02}", left / 60, left % 60)),
                     )
@@ -1909,7 +1921,7 @@ impl Twc {
                             .flex_1()
                             .child(
                                 div()
-                                    .font_semibold()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(cx.theme().foreground)
                                     .child(format!(
                                         "{} — {}",

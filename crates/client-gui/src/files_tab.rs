@@ -11,7 +11,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme, Disableable, Sizable, StyledExt,
+    ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
@@ -1176,7 +1176,7 @@ impl Twc {
             .px_2()
             .py_1()
             .text_xs()
-            .font_semibold()
+            .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.muted_foreground)
             .border_b_1()
             .border_color(theme.border)

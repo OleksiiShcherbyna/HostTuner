@@ -27,7 +27,7 @@ use gpui::{
     Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme, Disableable, Sizable, StyledExt,
+    ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
@@ -236,7 +236,7 @@ impl Twc {
                     .child(
                         div()
                             .text_size(px(20.))
-                            .font_semibold()
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(cx.theme().foreground)
                             .child(self.tr(&format!("t_{tab}"))),
                     )

@@ -356,7 +356,7 @@ impl Twc {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .font_semibold()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(cx.theme().foreground)
                                     .child(name),
                             )

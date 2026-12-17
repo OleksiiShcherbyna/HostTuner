@@ -5,7 +5,7 @@ use gpui::{
     Stateful, Styled, canvas, div, point, px, relative,
 };
 use gpui_component::{
-    ActiveTheme, Sizable as _, StyledExt, button::Button, h_flex, scroll::ScrollableElement,
+    ActiveTheme, Sizable as _, button::Button, h_flex, scroll::ScrollableElement,
     tag::Tag, v_flex,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,7 +65,7 @@ pub fn label(cx: &App, value: impl Into<SharedString>) -> Div {
     let value: SharedString = value.into();
     div()
         .text_xs()
-        .font_semibold()
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(cx.theme().muted_foreground)
         .child(value.to_uppercase())
 }
@@ -74,7 +74,7 @@ pub fn label(cx: &App, value: impl Into<SharedString>) -> Div {
 pub fn label_case(cx: &App, value: impl Into<SharedString>) -> Div {
     div()
         .text_xs()
-        .font_semibold()
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(cx.theme().muted_foreground)
         .child(value.into())
 }
@@ -269,7 +269,7 @@ pub fn pre(
                     Some(_) => color_of(cx, kind),
                     None => cx.theme().foreground.opacity(0.78),
                 })
-                .when_some(kind.filter(|k| *k != Kind::Note), |d, _| d.font_semibold())
+                .when_some(kind.filter(|k| *k != Kind::Note), |d, _| d.font_weight(gpui::FontWeight::MEDIUM))
                 .child(line.to_owned())
         }))
         .when(lines > 2000, |d| {
@@ -395,7 +395,7 @@ pub fn stepper(cx: &App, labels: Vec<String>, current: usize) -> Div {
                         .items_center()
                         .justify_center()
                         .text_xs()
-                        .font_semibold()
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .border_1()
                         .border_color(color)
                         .bg(if now { color } else { color.opacity(0.0) })
@@ -435,7 +435,7 @@ pub fn chip(color: gpui::Hsla, value: impl Into<SharedString>) -> Div {
         .rounded_md()
         .bg(color.opacity(0.16))
         .text_xs()
-        .font_semibold()
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(color)
         .child(value.into())
 }
@@ -469,7 +469,7 @@ pub fn table(cx: &App, header: Vec<String>, rows: Vec<Vec<String>>) -> Div {
     let cell = |cx: &App, text: String, head: bool| {
         let mut d = div().flex_1().min_w_0().px_1().py_1().text_sm().child(text);
         d = if head {
-            d.font_semibold().text_color(cx.theme().muted_foreground)
+            d.font_weight(gpui::FontWeight::MEDIUM).text_color(cx.theme().muted_foreground)
         } else {
             d.text_color(cx.theme().foreground)
         };
@@ -524,7 +524,7 @@ pub fn section(cx: &App, value: impl Into<SharedString>) -> Div {
     div()
         .pt_1()
         .text_xs()
-        .font_semibold()
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(cx.theme().muted_foreground)
         .child(value.into().to_uppercase())
 }

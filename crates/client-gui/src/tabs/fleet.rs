@@ -156,7 +156,7 @@ impl Twc {
                             .child(
                                 div()
                                     .text_sm()
-                                    .font_semibold()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme.foreground)
                                     .child(title),
                             ),
@@ -239,7 +239,7 @@ impl Twc {
                     .child(
                         div()
                             .text_size(px(22.))
-                            .font_semibold()
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(color)
                             .child(n.to_string()),
                     )
@@ -263,7 +263,7 @@ impl Twc {
                             .child(
                                 div()
                                     .text_base()
-                                    .font_semibold()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .truncate()
                                     .text_color(theme.foreground)
                                     .child(s(&server, "name")),
@@ -627,7 +627,7 @@ impl Twc {
                         .child(
                             div()
                                 .text_size(px(20.))
-                                .font_semibold()
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(cx.theme().foreground)
                                 .child(self.tr("fleetTitle")),
                         )
@@ -718,7 +718,7 @@ impl Twc {
                 .gap_4()
                 .p_4()
                 .items_center()
-                .rounded_xl()
+                .rounded_lg()
                 .border_1()
                 .border_color(cx.theme().border)
                 .bg(cx.theme().sidebar)
@@ -736,7 +736,7 @@ impl Twc {
                         .w(px(64.))
                         .flex_none()
                         .text_size(px(30.))
-                        .font_bold()
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(score_color)
                         .child(score.map_or("—".to_owned(), |n| n.to_string())),
                 )
@@ -752,7 +752,7 @@ impl Twc {
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .font_semibold()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(cx.theme().foreground)
                                         .child(s(&server, "name")),
                                 ),

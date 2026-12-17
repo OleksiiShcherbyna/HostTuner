@@ -7,7 +7,7 @@ use gpui::{
     Window, div, ease_out_quint, linear_color_stop, linear_gradient, px, relative, rgb, rgba,
 };
 use gpui_component::{
-    ActiveTheme, Sizable, StyledExt,
+    ActiveTheme, Sizable,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -247,7 +247,7 @@ impl Render for Welcome {
                     .child(
                         div()
                             .text_size(px(22.))
-                            .font_bold()
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(0xffffff))
                             .child(t(lang, "welcomeTitle")),
                     ),
@@ -263,7 +263,7 @@ impl Render for Welcome {
                         div()
                             .max_w(px(420.))
                             .text_size(px(20.))
-                            .font_semibold()
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(0xffffff))
                             .child(t(lang, "welcomeTag")),
                     )
@@ -320,7 +320,7 @@ impl Render for Welcome {
                 .child(
                     div()
                         .text_xs()
-                        .font_semibold()
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(muted)
                         .child(label.to_uppercase()),
                 )
@@ -335,7 +335,7 @@ impl Render for Welcome {
                     .child(
                         div()
                             .text_size(px(30.))
-                            .font_bold()
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(0xf8fafc))
                             .child(t(lang, title)),
                     )

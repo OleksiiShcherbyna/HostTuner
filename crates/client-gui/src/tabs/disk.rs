@@ -267,7 +267,7 @@ impl Twc {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .font_semibold()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .child(s(f, "mount")),
                             )
                             .child(ui::muted(
@@ -365,7 +365,7 @@ impl Twc {
                         .child(
                             div()
                                 .min_w(px(80.))
-                                .font_semibold()
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .child(p[0].as_str().unwrap_or_default().to_owned()),
                         )
                         .child(ui::chip(
@@ -466,7 +466,7 @@ impl Twc {
                                     14.,
                                     cx.theme().danger,
                                 ))
-                                .child(div().text_sm().font_semibold().child(name.clone()))
+                                .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(name.clone()))
                                 .child(ui::muted(cx, s(&b, "state")))
                                 .child(div().flex_1())
                                 .child(button),
@@ -517,7 +517,7 @@ impl Twc {
                 .map(|p| p.display().to_string())
                 .filter(|p| p != "/");
             let mut head = ui::row()
-                .child(div().font_semibold().child(here.clone()))
+                .child(div().font_weight(gpui::FontWeight::MEDIUM).child(here.clone()))
                 .child(ui::muted(cx, human(tree["bytes"].as_u64().unwrap_or(0))));
             if let Some(up) = up {
                 head = head.child(go(format!("tree-up-{id}"), self.tr("trUp"), up, cx));

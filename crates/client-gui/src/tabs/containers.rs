@@ -306,7 +306,7 @@ impl Twc {
                                                     div()
                                                         .truncate()
                                                         .text_sm()
-                                                        .font_semibold()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(cx.theme().foreground)
                                                         .child(name.clone()),
                                                 )
@@ -351,7 +351,7 @@ impl Twc {
                                                     .flex_1()
                                                     .min_w_0()
                                                     .text_xs()
-                                                    .font_semibold()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(cx.theme().foreground)
                                                     .child(
                                                         self.trf(
@@ -456,7 +456,7 @@ impl Twc {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .font_semibold()
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(cx.theme().foreground)
                         .child(title),
                 )

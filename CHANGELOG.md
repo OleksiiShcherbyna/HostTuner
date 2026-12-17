@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Top bar: icon buttons with tooltips (support, servers side by side, search, settings, sign out); status bar with a live dot and a quiet line; server list with an accent edge on the chosen server and round status chips; one weight scale everywhere (no bold, medium for labels, light for figures), one corner radius for cards.
 - Redesign after the reference picture: page titles large and thin with a quiet line of facts under them, the active tab as a solid accent block with dark icon and text, lighter weights for headings and figures, cards with a hair border and no shadow, wider spacing; the four figures on Monitoring are now rings with the value in the middle.
 
 ## 0.3.11

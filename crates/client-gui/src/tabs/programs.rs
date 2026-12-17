@@ -343,7 +343,7 @@ impl Twc {
                                 div()
                                     .w(px(140.))
                                     .flex_none()
-                                    .font_semibold()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_sm()
                                     .text_color(cx.theme().foreground)
                                     .child(name),

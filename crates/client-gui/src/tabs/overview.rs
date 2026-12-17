@@ -94,11 +94,11 @@ impl Twc {
                 .overflow_hidden()
                 .gap_3()
                 .p_4()
-                .rounded_xl()
+                .rounded_lg()
                 .border_1()
                 .border_color(border)
                 .bg(cx.theme().sidebar)
-                .child(div().absolute().inset_0().rounded_xl().bg(wash))
+                .child(div().absolute().inset_0().rounded_lg().bg(wash))
                 .child(
                     h_flex()
                         .gap_3()
@@ -107,7 +107,7 @@ impl Twc {
                         .child(
                             div()
                                 .flex_1()
-                                .font_semibold()
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(cx.theme().foreground)
                                 .child(self.tr(&format!("p_{p}"))),
                         )
@@ -246,7 +246,7 @@ impl Twc {
             .p_5()
             .flex_wrap()
             .items_center()
-            .rounded_xl()
+            .rounded_lg()
             .border_1()
             .border_color(cx.theme().border)
             .bg(gpui::linear_gradient(
@@ -267,7 +267,7 @@ impl Twc {
                             .child(
                                 div()
                                     .text_size(px(56.))
-                                    .font_bold()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .line_height(gpui::relative(1.))
                                     .text_color(score_color)
                                     .child(
@@ -307,7 +307,7 @@ impl Twc {
                         div()
                             .min_w_0()
                             .text_xl()
-                            .font_semibold()
+                            .font_weight(gpui::FontWeight::LIGHT)
                             .text_color(cx.theme().foreground)
                             .child(verdict),
                     )
@@ -777,7 +777,7 @@ impl Twc {
                             .child(
                                 div()
                                     .text_sm()
-                                    .font_semibold()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(cx.theme().foreground)
                                     .child(what),
                             )

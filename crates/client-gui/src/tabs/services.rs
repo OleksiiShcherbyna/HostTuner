@@ -384,7 +384,7 @@ impl Twc {
                 let mine = strings(&u["groups"]);
                 let locked = u["locked"] == true;
                 let mut row = ui::row()
-                    .child(div().min_w(px(110.)).font_semibold().child(name.clone()))
+                    .child(div().min_w(px(110.)).font_weight(gpui::FontWeight::MEDIUM).child(name.clone()))
                     .child(ui::muted(
                         cx,
                         self.trf(

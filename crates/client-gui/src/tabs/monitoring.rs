@@ -17,7 +17,7 @@ impl Twc {
             .min_w(px(340.))
             .gap_3()
             .p_4()
-            .rounded_xl()
+            .rounded_lg()
             .border_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().sidebar)
@@ -39,7 +39,7 @@ impl Twc {
                             .child(
                                 div()
                                     .text_xl()
-                                    .font_semibold()
+                                    .font_weight(gpui::FontWeight::LIGHT)
                                     .text_color(cx.theme().foreground)
                                     .child(now),
                             ),
@@ -314,7 +314,7 @@ impl Twc {
                                 .w(px(160.))
                                 .flex_none()
                                 .text_sm()
-                                .font_semibold()
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .child(s(m, "mount")),
                         )
                         .child(

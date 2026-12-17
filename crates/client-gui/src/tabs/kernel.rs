@@ -43,7 +43,7 @@ impl Twc {
                         .border_1()
                         .border_color(color)
                         .text_sm()
-                        .font_semibold()
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(color)
                         .child(if step == Step::Done {
                             "✓".to_owned()
@@ -56,7 +56,7 @@ impl Twc {
                         .flex_1()
                         .min_w_0()
                         .text_base()
-                        .font_semibold()
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(if step == Step::Later {
                             theme.muted_foreground
                         } else {
