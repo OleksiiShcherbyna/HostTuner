@@ -946,6 +946,20 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
                 action.trim_start_matches("autoupd-").into(),
             ]
         }
+        "imgs" => list(&["images", "list"]),
+        "imgscan" => {
+            minutes = 20;
+            let image = text(params, "image");
+            if image.is_empty()
+                || image.starts_with('-')
+                || !image
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/:._-@".contains(c))
+            {
+                return Err("That is not an image name".into());
+            }
+            vec!["images".into(), "scan".into(), image.to_owned()]
+        }
         "swap" => list(&["swap", "status", "--json"]),
         "swap-create" => {
             output = Output::Text;

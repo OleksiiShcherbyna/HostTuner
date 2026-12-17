@@ -26,6 +26,7 @@ pub mod files;
 pub mod fixes;
 pub mod fullreport;
 pub mod health;
+pub mod imgscan;
 pub mod journal;
 pub mod kernel;
 pub mod logrotate;

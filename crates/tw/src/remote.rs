@@ -2036,3 +2036,25 @@ pub fn autoupdates_command(action: AutoupdatesAction) -> Result<()> {
         ),
     }
 }
+
+#[derive(clap::Subcommand)]
+pub enum ImagesAction {
+    /// The images of the containers there are.
+    List,
+    /// Scan one image for serious known vulnerabilities (pulls the scanner the first time).
+    Scan { image: String },
+}
+
+pub fn images_command(action: ImagesAction) -> Result<()> {
+    use tw_engine::imgscan;
+    match action {
+        ImagesAction::List => {
+            print_json(&serde_json::json!({"images": imgscan::images()?}));
+            Ok(())
+        }
+        ImagesAction::Scan { image } => {
+            print_json(&serde_json::to_value(imgscan::scan(&image)?).unwrap_or(Value::Null));
+            Ok(())
+        }
+    }
+}

@@ -495,7 +495,69 @@ impl Twc {
                     .into_any_element(),
             ),
         }
+        out.push(self.imgscan_card(id, cx));
         out
+    }
+
+    /// Known serious vulnerabilities of the images that containers use, found by Trivy.
+    fn imgscan_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mut body = vec![
+            ui::muted(cx, self.tr("isNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "imgs", &self.tr("isList"), json!({}), false))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["imgs", "imgscan"]));
+        if let Some(r) = self.m.result(id, "imgs").cloned() {
+            for image in strings(&r["images"]) {
+                body.push(
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().truncate().text_sm().child(image.clone()))
+                        .child(self.action_button(
+                            cx,
+                            id,
+                            "imgscan",
+                            &self.tr("isScan"),
+                            json!({"image": image}),
+                            false,
+                        ))
+                        .into_any_element(),
+                );
+            }
+        }
+        if let Some(r) = self.m.result(id, "imgscan").cloned() {
+            body.push(ui::divider(cx).into_any_element());
+            body.push(
+                ui::row()
+                    .child(ui::text(cx, s(&r, "image")))
+                    .child(ui::chip(theme.danger, format!("{} critical", r["critical"])))
+                    .child(ui::chip(theme.warning, format!("{} high", r["high"])))
+                    .child(ui::chip(
+                        theme.success,
+                        self.trf("isFixable", &[("n", r["fixable"].to_string())]),
+                    ))
+                    .into_any_element(),
+            );
+            for f in list(&r["top"]) {
+                let fixed = s(&f, "fixed");
+                let detail = format!(
+                    "{} {} → {}  {}",
+                    s(&f, "package"),
+                    s(&f, "installed"),
+                    if fixed.is_empty() { "—".to_owned() } else { fixed },
+                    s(&f, "title")
+                );
+                let level = if s(&f, "severity") == "CRITICAL" { "problem" } else { "warn" };
+                body.push(
+                    ui::finding(cx, level, &s(&f, "id"), Some(detail), None).into_any_element(),
+                );
+            }
+        }
+        ui::card(cx, Some(self.tr("isTitle")), body).into_any_element()
     }
 
     /// What removing a container would take, with the choices, once the plan has been read.
