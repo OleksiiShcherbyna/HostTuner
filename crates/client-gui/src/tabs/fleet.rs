@@ -875,17 +875,37 @@ impl Twc {
                 row
             })
             .collect();
-        Some(
-            ui::card(
-                cx,
-                Some(self.tr("cmpTitle")),
-                vec![
-                    ui::muted(cx, self.tr("cmpNote")).into_any_element(),
-                    ui::table(cx, header, rows).into_any_element(),
-                ],
-            )
-            .into_any_element(),
-        )
+        let mut body = vec![
+            ui::muted(cx, self.tr("cmpNote")).into_any_element(),
+            ui::table(cx, header, rows).into_any_element(),
+        ];
+        // Two servers: also what runs, listens or is tuned on one and not on the other.
+        if checked.len() == 2 {
+            let deep: Vec<Vec<String>> = tw_client::compare::compare(&checked[0].1, &checked[1].1)
+                .into_iter()
+                .filter(|r| {
+                    !r.same()
+                        && ["services", "ports", "failed", "firewall", "sysctl"].contains(&r.label)
+                })
+                .map(|r| vec![self.tr(&format!("cmp_{}", r.label)), r.left, r.right])
+                .collect();
+            if !deep.is_empty() {
+                body.push(ui::divider(cx).into_any_element());
+                body.push(
+                    ui::table(
+                        cx,
+                        vec![
+                            self.tr("cmpName"),
+                            checked[0].0.clone(),
+                            checked[1].0.clone(),
+                        ],
+                        deep,
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        Some(ui::card(cx, Some(self.tr("cmpTitle")), body).into_any_element())
     }
 
     /// Websites watched from this computer.

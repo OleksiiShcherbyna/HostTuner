@@ -13,6 +13,7 @@ pub(crate) fn quiet(command: &mut std::process::Command) -> &mut std::process::C
 
 pub mod account;
 pub mod actions;
+pub mod compare;
 pub mod digest;
 pub mod i18n;
 pub mod keychain;
