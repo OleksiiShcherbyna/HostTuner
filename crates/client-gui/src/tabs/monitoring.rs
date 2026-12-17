@@ -143,6 +143,62 @@ impl Twc {
         let load = &latest["load"];
         let mounts = list(&latest["mounts"]);
 
+        // The four figures that matter, large and light, before the graphs.
+        let busiest = mounts
+            .iter()
+            .map(|m| {
+                let total = m["total"].as_f64().unwrap_or(0.);
+                let used = m["used"].as_f64().unwrap_or(0.);
+                if total > 0. { used / total } else { 0. }
+            })
+            .fold(0., f64::max);
+        let load1 = load[0].as_f64().unwrap_or(0.);
+        let (good, warn, bad) = (cx.theme().success, cx.theme().warning, cx.theme().danger);
+        let tone = |v: f64| if v >= 90. { bad } else if v >= 70. { warn } else { good };
+        out.push(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .flex_wrap()
+                .child(ui::gauge(
+                    cx,
+                    self.tr("mCpu"),
+                    format!("{:.0}%", last.cpu),
+                    format!("{cpus} CPU"),
+                    (last.cpu / 100.) as f32,
+                    tone(last.cpu),
+                ))
+                .child(ui::gauge(
+                    cx,
+                    self.tr("mMem"),
+                    format!("{:.0}%", last.mem),
+                    format!(
+                        "{} / {}",
+                        gib(mem_total.saturating_sub(mem_free)),
+                        gib(mem_total)
+                    ),
+                    (last.mem / 100.) as f32,
+                    tone(last.mem),
+                ))
+                .child(ui::gauge(
+                    cx,
+                    self.tr("mDisk"),
+                    format!("{:.0}%", busiest * 100.),
+                    crate::monitor::rate(last.read) + " / " + &crate::monitor::rate(last.write),
+                    busiest as f32,
+                    tone(busiest * 100.),
+                ))
+                .child(ui::gauge(
+                    cx,
+                    "Load",
+                    format!("{load1:.2}"),
+                    format!("{cpus} CPU"),
+                    (load1 / cpus as f64) as f32,
+                    tone(load1 / cpus as f64 * 100.),
+                ))
+                .into_any_element(),
+        );
+
         let cards = [
             self.graph_card(
                 cx,

@@ -510,3 +510,58 @@ pub fn section(cx: &App, value: impl Into<SharedString>) -> Div {
         .text_color(cx.theme().muted_foreground)
         .child(value.into().to_uppercase())
 }
+
+/// A figure for the top of a page: a small label, a large light number, a thin meter under it.
+pub fn gauge(
+    cx: &App,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    note: impl Into<SharedString>,
+    share: f32,
+    color: gpui::Hsla,
+) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .flex_1()
+        .min_w(px(170.))
+        .gap_1()
+        .p_4()
+        .rounded_xl()
+        .border_1()
+        .border_color(theme.border.opacity(0.7))
+        .bg(theme.sidebar)
+        .child(
+            div()
+                .text_xs()
+                .font_semibold()
+                .text_color(theme.muted_foreground)
+                .child(label.into().to_uppercase()),
+        )
+        .child(
+            div()
+                .text_size(px(30.))
+                .font_weight(gpui::FontWeight::LIGHT)
+                .text_color(theme.foreground)
+                .child(value.into()),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(4.))
+                .rounded_full()
+                .bg(theme.border)
+                .child(
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .w(relative(share.clamp(0.02, 1.)))
+                        .bg(color),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(note.into()),
+        )
+}

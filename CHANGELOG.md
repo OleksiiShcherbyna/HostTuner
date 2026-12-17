@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10
+- Monitoring starts with four large light figures with a thin meter each (processor, memory, disk, load), coloured by how full they are, before the graphs.
+- On the page for several servers a long log shows its last twelve lines and says how many are hidden, instead of running out of the card.
+
 ## 0.3.9
 - **Sign-in page** rebuilt in the manner of the sample: a slanted edge with a teal rim light, an isometric server stack with a glowing cube and floating notices on the left, the form on the dark side with icons inside the fields, an eye to show the password, a round teal button, "remember me" and "forgot" on one line. The lines of the form come in softly.
 - **New default look "HostTuner":** deeper charcoal, thin soft borders, teal accent (older choices stay in Settings; whoever had picked a theme keeps it). Cards are rounder with a quiet shadow and small capital titles.

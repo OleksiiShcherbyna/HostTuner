@@ -568,7 +568,24 @@ impl Twc {
             }
             _ => {
                 if let Some(text) = r["text"].as_str() {
-                    out.push(ui::pre(cx, text.to_owned()).into_any_element());
+                    // A long log shows its last lines; the whole of it is kept on the server.
+                    let lines: Vec<&str> = text.lines().collect();
+                    let shown = 12;
+                    if lines.len() > shown {
+                        out.push(
+                            ui::muted(
+                                cx,
+                                self.trf(
+                                    "logCut",
+                                    &[("n", (lines.len() - shown).to_string())],
+                                ),
+                            )
+                            .text_xs()
+                            .into_any_element(),
+                        );
+                    }
+                    let tail = lines[lines.len().saturating_sub(shown)..].join("\n");
+                    out.push(ui::pre(cx, tail).into_any_element());
                 }
             }
         }
