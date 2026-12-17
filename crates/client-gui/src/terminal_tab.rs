@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
@@ -637,7 +637,7 @@ impl Twc {
                 .child(div().size(px(7.)).flex_none().rounded_full().bg(dot))
                 .child(div().min_w_0().truncate().child(title))
                 .child(
-                    Button::new(SharedString::from(format!("term-close-{id}-{number}")))
+                    crate::ui::pill(SharedString::from(format!("term-close-{id}-{number}")))
                         .cursor_pointer()
                         .ghost()
                         .xsmall()
@@ -658,7 +658,7 @@ impl Twc {
             strip = strip.child(tab);
         }
         let tool = |key: &str, label: String, tip: String| {
-            Button::new(SharedString::from(format!("term-{key}-{id}")))
+            crate::ui::pill(SharedString::from(format!("term-{key}-{id}")))
                 .cursor_pointer()
                 .ghost()
                 .small()
@@ -713,7 +713,7 @@ impl Twc {
                 ui::row()
                     .gap_0()
                     .child(
-                        Button::new(SharedString::from(format!("snip-{id}-{at}")))
+                        crate::ui::pill(SharedString::from(format!("snip-{id}-{at}")))
                             .cursor_pointer()
                             .small()
                             .label(command)
@@ -727,7 +727,7 @@ impl Twc {
                             })),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("snip-del-{id}-{at}")))
+                        crate::ui::pill(SharedString::from(format!("snip-del-{id}-{at}")))
                             .cursor_pointer()
                             .ghost()
                             .xsmall()
@@ -774,7 +774,7 @@ impl Twc {
                 .child(ui::banner(cx, message, true))
                 .child(
                     ui::row().child(
-                        Button::new(SharedString::from(format!("term-again-{id}")))
+                        crate::ui::pill(SharedString::from(format!("term-again-{id}")))
                             .cursor_pointer()
                             .label(self.tr("tmAgain"))
                             .on_click(cx.listener(move |this, _, window, cx| {

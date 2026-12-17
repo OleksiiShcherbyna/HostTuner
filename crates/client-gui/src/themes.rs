@@ -351,13 +351,13 @@ fn colours(t: &mut Theme, p: &Palette) {
     k.button_primary_hover = lighter(p.accent);
     k.button_primary_active = c(p.accent);
     k.button_primary_foreground = on_accent;
-    k.button = c(p.border);
+    k.button = c(p.background).opacity(0.0);
     k.button_hover = c(p.hover);
-    k.button_active = c(p.border);
+    k.button_active = c(p.hover);
     k.button_foreground = c(p.foreground);
-    k.button_secondary = c(p.border);
+    k.button_secondary = c(p.background).opacity(0.0);
     k.button_secondary_hover = c(p.hover);
-    k.button_secondary_active = c(p.border);
+    k.button_secondary_active = c(p.hover);
     k.button_secondary_foreground = c(p.foreground);
     k.button_danger = c(p.danger);
     k.button_danger_hover = lighter(p.danger);

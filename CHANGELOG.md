@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Buttons are contour pills everywhere (one helper, `ui::pill`); cards are flat tinted areas without frames; notices have a tint and no frame.
 - Layout after the reference picture: the tabs are a narrow rail of one-colour icons (names in tooltips) at the left edge, the open tab a solid accent block across the rail; then the server list, then the page. Tab heads use the accent colour and a thin title. The HostTuner theme is now neutral charcoal with a teal accent (pick it in Settings → Appearance if another theme is chosen).
 - Top bar: icon buttons with tooltips (support, servers side by side, search, settings, sign out); status bar with a live dot and a quiet line; server list with an accent edge on the chosen server and round status chips; one weight scale everywhere (no bold, medium for labels, light for figures), one corner radius for cards.
 - Redesign after the reference picture: page titles large and thin with a quiet line of facts under them, the active tab as a solid accent block with dark icon and text, lighter weights for headings and figures, cards with a hair border and no shadow, wider spacing; the four figures on Monitoring are now rings with the value in the middle.

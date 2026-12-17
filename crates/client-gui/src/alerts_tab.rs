@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::{
     Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     checkbox::Checkbox,
     input::{Input, InputState},
     v_flex,
@@ -159,7 +159,7 @@ impl Twc {
             )
             .into_any_element(),
         );
-        let save = Button::new(SharedString::from(format!("al-save-{id}")))
+        let save = crate::ui::pill(SharedString::from(format!("al-save-{id}")))
             .cursor_pointer()
             .primary()
             .label(self.tr(if on { "alSave" } else { "alOn" }))

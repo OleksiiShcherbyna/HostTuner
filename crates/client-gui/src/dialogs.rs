@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme, Disableable, Sizable, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
@@ -135,7 +135,7 @@ impl Render for Panel {
                 .child(Input::new(input))
         });
         let ready = self.matches(cx);
-        let mut ok = Button::new("panel-ok")
+        let mut ok = crate::ui::pill("panel-ok")
             .cursor_pointer()
             .label(self.ok_label.clone().unwrap_or_else(|| t(lang, "doIt")))
             .disabled(!ready)
@@ -147,7 +147,7 @@ impl Render for Panel {
         };
         let mut buttons = h_flex().gap_2().justify_end();
         buttons = buttons.child(
-            Button::new("panel-cancel")
+            crate::ui::pill("panel-cancel")
                 .cursor_pointer()
                 .label(t(
                     lang,
@@ -318,7 +318,7 @@ impl Render for ServerForm {
         let lang = self.lang;
         let user_is_root = self.user.read(cx).value().trim() == "root";
         let auth_button = |value: &'static str, label: &'static str, cx: &mut Context<Self>| {
-            let mut b = Button::new(value)
+            let mut b = crate::ui::pill(value)
                 .cursor_pointer()
                 .label(t(lang, label))
                 .small();
@@ -386,7 +386,7 @@ impl Render for ServerForm {
             for name in self.categories.clone() {
                 let value = name.clone();
                 chips = chips.child(
-                    Button::new(gpui::SharedString::from(format!("form-cat-{name}")))
+                    crate::ui::pill(gpui::SharedString::from(format!("form-cat-{name}")))
                         .cursor_pointer()
                         .xsmall()
                         .label(name)
@@ -412,13 +412,13 @@ impl Render for ServerForm {
                 .border_t_1()
                 .border_color(cx.theme().border)
                 .child(
-                    Button::new("form-cancel")
+                    crate::ui::pill("form-cancel")
                         .cursor_pointer()
                         .label(t(lang, "cancel"))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(
-                    Button::new("form-save")
+                    crate::ui::pill("form-save")
                         .cursor_pointer()
                         .primary()
                         .label(t(lang, "save"))

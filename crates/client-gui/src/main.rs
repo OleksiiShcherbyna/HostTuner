@@ -30,7 +30,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme, Disableable, Root, Sizable, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -684,7 +684,7 @@ impl Twc {
             ui::muted(cx, format!("{done} / {total} · {}", waiting.join(", "))).into_any_element(),
             ui::row()
                 .child(
-                    Button::new("preload-skip")
+                    crate::ui::pill("preload-skip")
                         .cursor_pointer()
                         .small()
                         .label(self.tr("plSkip"))
@@ -1074,7 +1074,7 @@ impl Twc {
                         .child(ui::muted(cx, self.tr(note)).text_xs()),
                 )
                 .child(
-                    Button::new("update-now")
+                    crate::ui::pill("update-now")
                         .cursor_pointer()
                         .primary()
                         .small()
@@ -1084,7 +1084,7 @@ impl Twc {
                         ),
                 )
                 .child(
-                    Button::new("update-later")
+                    crate::ui::pill("update-later")
                         .cursor_pointer()
                         .ghost()
                         .small()
@@ -1203,7 +1203,7 @@ impl Twc {
             .child(div().flex_1())
             .when_some(self.update_button(cx), |d, b| d.child(b))
             .child(
-                Button::new("support")
+                crate::ui::pill("support")
                     .cursor_pointer()
                     .ghost()
                     .small()
@@ -1213,7 +1213,7 @@ impl Twc {
             )
             .child(self.notify_button(cx))
             .child(
-                Button::new("fleet")
+                crate::ui::pill("fleet")
                     .cursor_pointer()
                     .ghost()
                     .small()
@@ -1224,7 +1224,7 @@ impl Twc {
                     ),
             )
             .child(
-                Button::new("palette")
+                crate::ui::pill("palette")
                     .cursor_pointer()
                     .ghost()
                     .small()
@@ -1233,7 +1233,7 @@ impl Twc {
                     .on_click(cx.listener(|this, _, window, cx| this.palette(window, cx))),
             )
             .child(
-                Button::new("settings")
+                crate::ui::pill("settings")
                     .cursor_pointer()
                     .ghost()
                     .small()
@@ -1242,7 +1242,7 @@ impl Twc {
                     .on_click(cx.listener(|this, _, _, cx| this.open_settings(0, cx))),
             )
             .child(
-                Button::new("quit")
+                crate::ui::pill("quit")
                     .cursor_pointer()
                     .ghost()
                     .small()
@@ -1268,7 +1268,7 @@ impl Twc {
             360 => ("bell", "notify360"),
             _ => ("bell-off", "notifyOff"),
         };
-        Button::new("notify")
+        crate::ui::pill("notify")
             .cursor_pointer()
             .ghost()
             .small()
@@ -1441,7 +1441,7 @@ impl Twc {
         let (owner, lang) = (cx.entity(), self.m.lang);
         let group = s["group"].as_str().unwrap_or_default().to_owned();
         let categories = categories.to_vec();
-        let menu = Button::new(("move", id))
+        let menu = crate::ui::pill(("move", id))
             .cursor_pointer()
             .ghost()
             .xsmall()
@@ -1641,7 +1641,7 @@ impl Twc {
                         .opacity(0.)
                         .group_hover("group-head", |d| d.opacity(1.))
                         .child(
-                            Button::new(gpui::SharedString::from(format!("gedit-{g}")))
+                            crate::ui::pill(gpui::SharedString::from(format!("gedit-{g}")))
                                 .cursor_pointer()
                                 .ghost()
                                 .xsmall()
@@ -1653,7 +1653,7 @@ impl Twc {
                                 })),
                         )
                         .child(
-                            Button::new(gpui::SharedString::from(format!("gdel-{g}")))
+                            crate::ui::pill(gpui::SharedString::from(format!("gdel-{g}")))
                                 .cursor_pointer()
                                 .ghost()
                                 .xsmall()
@@ -1767,7 +1767,7 @@ impl Twc {
                     )
                     .child(div().flex_1())
                     .child(
-                        Button::new("select-mode")
+                        crate::ui::pill("select-mode")
                             .cursor_pointer()
                             .ghost()
                             .xsmall()
@@ -1787,7 +1787,7 @@ impl Twc {
                             })),
                     )
                     .child(
-                        Button::new("import-ssh")
+                        crate::ui::pill("import-ssh")
                             .cursor_pointer()
                             .ghost()
                             .xsmall()
@@ -1798,7 +1798,7 @@ impl Twc {
                             })),
                     )
                     .child(
-                        Button::new("add-category")
+                        crate::ui::pill("add-category")
                             .cursor_pointer()
                             .ghost()
                             .xsmall()
@@ -1809,7 +1809,7 @@ impl Twc {
                             })),
                     )
                     .child(
-                        Button::new("add-server")
+                        crate::ui::pill("add-server")
                             .cursor_pointer()
                             .ghost()
                             .xsmall()
@@ -1855,7 +1855,7 @@ impl Twc {
                                 .gap_2()
                                 .justify_end()
                                 .child(
-                                    Button::new("category-cancel")
+                                    crate::ui::pill("category-cancel")
                                         .cursor_pointer()
                                         .ghost()
                                         .label(self.tr("cancel"))
@@ -1865,7 +1865,7 @@ impl Twc {
                                         })),
                                 )
                                 .child(
-                                    Button::new("category-save")
+                                    crate::ui::pill("category-save")
                                         .cursor_pointer()
                                         .primary()
                                         .label(self.tr("catCreate"))
@@ -1932,7 +1932,7 @@ impl Twc {
                             .child(ui::muted(cx, self.tr("pendingHint"))),
                     )
                     .child(
-                        Button::new(("confirm", server))
+                        crate::ui::pill(("confirm", server))
                             .cursor_pointer()
                             .primary()
                             .label(self.tr("confirmAccess"))
@@ -1942,7 +1942,7 @@ impl Twc {
                             })),
                     )
                     .child(
-                        Button::new(("rollback", server))
+                        crate::ui::pill(("rollback", server))
                             .cursor_pointer()
                             .danger()
                             .label(self.tr("rollback"))
@@ -1955,7 +1955,7 @@ impl Twc {
         }
         if list.len() > 1 {
             out.push(
-                Button::new("confirm-all")
+                crate::ui::pill("confirm-all")
                     .cursor_pointer()
                     .label(self.tr("confirmAll"))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -2071,7 +2071,7 @@ impl Twc {
                 .child(ui::text(cx, self.tr("addFirst")))
                 .child(
                     div().child(
-                        Button::new("add-first")
+                        crate::ui::pill("add-first")
                             .cursor_pointer()
                             .primary()
                             .label(self.tr("add"))
@@ -2124,7 +2124,7 @@ impl Twc {
             .child(div().flex_1())
             .child({
                 let s = server.clone();
-                Button::new("edit-server")
+                crate::ui::pill("edit-server")
                     .cursor_pointer()
                     .small()
                     .label(self.tr("edit"))
@@ -2133,7 +2133,7 @@ impl Twc {
                     }))
             })
             .child(
-                Button::new("remove-server")
+                crate::ui::pill("remove-server")
                     .cursor_pointer()
                     .small()
                     .danger()
@@ -2247,7 +2247,7 @@ impl Twc {
                         .justify_center()
                         .when(active, |d| d.bg(cx.theme().primary))
                         .child(
-                            Button::new(gpui::SharedString::from(format!("nav-{tab}")))
+                            crate::ui::pill(gpui::SharedString::from(format!("nav-{tab}")))
                                 .cursor_pointer()
                                 .ghost()
                                 .icon(ui::icon(icon, 18., tint))

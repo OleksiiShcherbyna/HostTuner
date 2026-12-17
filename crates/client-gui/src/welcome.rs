@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme, Sizable,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
@@ -368,7 +368,7 @@ impl Render for Welcome {
                 cx.notify();
             }));
         let forgot = (!registering).then(|| {
-            Button::new("welcome-forgot")
+            crate::ui::pill("welcome-forgot")
                 .cursor_pointer()
                 .ghost()
                 .small()
@@ -395,7 +395,7 @@ impl Render for Welcome {
                 .border_1()
                 .border_color(teal)
                 .child(
-                    Button::new("welcome-go")
+                    crate::ui::pill("welcome-go")
                         .cursor_pointer()
                         .primary()
                         .large()

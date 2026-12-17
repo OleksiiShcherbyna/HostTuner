@@ -14,8 +14,13 @@ use tw_client::loglevel::Level;
 
 /// A button that is as wide as its label, wherever it stands. In a column a plain button
 /// would stretch across the whole window.
+/// Every button of the program starts here: a contour pill, as in the reference picture.
+pub fn pill(id: impl Into<ElementId>) -> Button {
+    Button::new(id).rounded(px(14.))
+}
+
 pub fn button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).cursor_pointer().small().self_start()
+    pill(id).cursor_pointer().small().self_start()
 }
 
 pub fn text(cx: &App, value: impl Into<SharedString>) -> Div {
@@ -110,9 +115,7 @@ pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
         .gap_3()
         .p_5()
         .rounded_lg()
-        .border_1()
-        .border_color(cx.theme().border.opacity(0.55))
-        .bg(cx.theme().sidebar);
+        .bg(cx.theme().foreground.opacity(0.03));
     if let Some(title) = title {
         body = body.child(
             div()
@@ -177,9 +180,7 @@ pub fn callout(cx: &App, color: gpui::Hsla, value: impl Into<SharedString>) -> D
         .px_3()
         .py_2p5()
         .rounded_lg()
-        .border_1()
-        .border_color(color.opacity(0.28))
-        .bg(color.opacity(0.09))
+        .bg(color.opacity(0.07))
         .child(div().flex_none().pt(px(2.)).child(icon(glyph, 15., color)))
         .child(
             div()

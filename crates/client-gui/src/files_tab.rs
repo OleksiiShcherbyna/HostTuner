@@ -166,7 +166,7 @@ fn entry(shown: &Value, name: &str) -> Option<Value> {
 }
 
 fn icon_button(key: String, icon: &str, tip: String, color: gpui::Hsla) -> Button {
-    Button::new(SharedString::from(key))
+    crate::ui::pill(SharedString::from(key))
         .cursor_pointer()
         .xsmall()
         .ghost()
@@ -414,7 +414,7 @@ impl Twc {
         path: String,
         cx: &mut Context<Self>,
     ) -> Button {
-        Button::new(SharedString::from(key))
+        crate::ui::pill(SharedString::from(key))
             .cursor_pointer()
             .xsmall()
             .label(label)
@@ -584,7 +584,7 @@ impl Twc {
         let navigation = ui::row()
             .w_full()
             .child(
-                Button::new(SharedString::from(format!("fm-back-{id}")))
+                crate::ui::pill(SharedString::from(format!("fm-back-{id}")))
                     .cursor_pointer()
                     .small()
                     .icon(ui::icon("arrow-left", 14., cx.theme().foreground))
@@ -615,7 +615,7 @@ impl Twc {
                     .child(Input::new(&path_input).small()),
             )
             .child(
-                Button::new(SharedString::from(format!("fm-go-{id}")))
+                crate::ui::pill(SharedString::from(format!("fm-go-{id}")))
                     .cursor_pointer()
                     .small()
                     .label(self.tr("fmGo"))
@@ -673,7 +673,7 @@ impl Twc {
             actions = actions
                 .child(div().w(px(200.)).child(Input::new(&name_input).small()))
                 .child(
-                    Button::new(SharedString::from(format!("fm-newfile-{id}")))
+                    crate::ui::pill(SharedString::from(format!("fm-newfile-{id}")))
                         .cursor_pointer()
                         .small()
                         .label(self.tr("fmNewFile"))
@@ -697,7 +697,7 @@ impl Twc {
                         })),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("fm-mkdir-{id}")))
+                    crate::ui::pill(SharedString::from(format!("fm-mkdir-{id}")))
                         .cursor_pointer()
                         .small()
                         .label(self.tr("fmNewFolder"))
@@ -721,7 +721,7 @@ impl Twc {
                         })),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("fm-upload-{id}")))
+                    crate::ui::pill(SharedString::from(format!("fm-upload-{id}")))
                         .cursor_pointer()
                         .small()
                         .label(self.tr("fmUpload"))
@@ -752,7 +752,7 @@ impl Twc {
     }
 
     fn checkbox_hidden(&self, id: u64, on: bool, cx: &mut Context<Self>) -> AnyElement {
-        Button::new(SharedString::from(format!("fm-hidden-{id}")))
+        crate::ui::pill(SharedString::from(format!("fm-hidden-{id}")))
             .cursor_pointer()
             .small()
             .label(self.tr("fmHidden"))
@@ -775,7 +775,7 @@ impl Twc {
         let none = names.is_empty();
         let writable = browser.shown["writable"] == true;
         let button = |key: &str, label: String, icon: &str, cx: &mut Context<Self>| {
-            Button::new(SharedString::from(format!("fm-all-{key}-{id}")))
+            crate::ui::pill(SharedString::from(format!("fm-all-{key}-{id}")))
                 .cursor_pointer()
                 .small()
                 .label(label)
@@ -850,7 +850,7 @@ impl Twc {
             .collect();
         let chips = ui::row().children(folders.into_iter().enumerate().map(|(at, folder)| {
             let input = browser.inputs[2].clone();
-            Button::new(SharedString::from(format!("fm-to-{id}-{at}")))
+            crate::ui::pill(SharedString::from(format!("fm-to-{id}-{at}")))
                 .cursor_pointer()
                 .small()
                 .ghost()
@@ -874,7 +874,7 @@ impl Twc {
         );
         let buttons = ui::row()
             .child(
-                Button::new(SharedString::from(format!("fm-ok-{id}")))
+                crate::ui::pill(SharedString::from(format!("fm-ok-{id}")))
                     .cursor_pointer()
                     .small()
                     .primary()
@@ -917,7 +917,7 @@ impl Twc {
     }
 
     fn close_button(&self, id: u64, label: String, cx: &mut Context<Self>) -> Button {
-        Button::new(SharedString::from(format!("fm-close-{id}")))
+        crate::ui::pill(SharedString::from(format!("fm-close-{id}")))
             .cursor_pointer()
             .small()
             .label(label)
@@ -956,7 +956,7 @@ impl Twc {
         let mut top = ui::row()
             .child(self.close_button(id, self.tr("fmClose"), cx))
             .child(
-                Button::new(SharedString::from(format!("fm-get-{id}")))
+                crate::ui::pill(SharedString::from(format!("fm-get-{id}")))
                     .cursor_pointer()
                     .small()
                     .label(self.tr("fmDownload"))
@@ -973,7 +973,7 @@ impl Twc {
         if editable && let Some(editor) = opened.clone() {
             let target = path.clone();
             top = top.child(
-                Button::new(SharedString::from(format!("fm-save-{id}")))
+                crate::ui::pill(SharedString::from(format!("fm-save-{id}")))
                     .cursor_pointer()
                     .small()
                     .primary()
@@ -997,7 +997,7 @@ impl Twc {
         let mut body = vec![top.into_any_element()];
         if writable && found["kind"] != "link" {
             let change = |key: &str, label: String| {
-                Button::new(SharedString::from(format!("fm-{key}-{id}")))
+                crate::ui::pill(SharedString::from(format!("fm-{key}-{id}")))
                     .cursor_pointer()
                     .small()
                     .label(label)
@@ -1407,7 +1407,7 @@ impl Twc {
                         self.trf("fmLeft", &[("n", left.to_string())]),
                     ))
                     .child(
-                        Button::new("fm-more")
+                        crate::ui::pill("fm-more")
                             .cursor_pointer()
                             .xsmall()
                             .label(self.tr("fmMore"))

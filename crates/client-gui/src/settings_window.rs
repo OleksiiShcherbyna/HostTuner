@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Root,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     setting::{SettingField, SettingGroup, SettingItem, SettingPage, Settings},
     v_flex,
 };
@@ -268,7 +268,7 @@ impl Render for SettingsView {
                 let owner = owner_reset.clone();
                 ui::row()
                     .child(
-                        Button::new("look-reset")
+                        crate::ui::pill("look-reset")
                             .cursor_pointer()
                             .label(reset_label.clone())
                             .on_click(move |_, _, cx| {
@@ -334,7 +334,7 @@ impl Render for SettingsView {
                     .item(block(move |cx| {
                         let (check, install) = (owner_check.clone(), owner_install.clone());
                         let mut buttons = ui::row().child(
-                            Button::new("up-check")
+                            crate::ui::pill("up-check")
                                 .cursor_pointer()
                                 .label(check_label.clone())
                                 .loading(busy)
@@ -348,7 +348,7 @@ impl Render for SettingsView {
                         );
                         if newer {
                             buttons = buttons.child(
-                                Button::new("up-now")
+                                crate::ui::pill("up-now")
                                     .cursor_pointer()
                                     .primary()
                                     .label(now_label.clone())
@@ -380,7 +380,7 @@ impl Render for SettingsView {
                     .child(ui::icon("circle-dollar-sign", 40., cx.theme().success))
                     .child(ui::text(cx, support_note.clone()))
                     .child(
-                        Button::new("support-open")
+                        crate::ui::pill("support-open")
                             .cursor_pointer()
                             .primary()
                             .label(support_label.clone())
@@ -453,7 +453,7 @@ impl Render for SettingsView {
                             .child(ui::muted(cx, folder_note.clone()))
                             .child(
                                 ui::row().child(
-                                    Button::new("open-folder")
+                                    crate::ui::pill("open-folder")
                                         .cursor_pointer()
                                         .label(open_label.clone())
                                         .on_click(move |_, _, cx| {
@@ -481,7 +481,7 @@ impl Render for SettingsView {
                 let mut buttons = ui::row().flex_wrap();
                 for (key, label, url) in links.clone() {
                     buttons = buttons.child(
-                        Button::new(key)
+                        crate::ui::pill(key)
                             .cursor_pointer()
                             .label(label)
                             .on_click(move |_, _, cx| cx.open_url(&url)),
