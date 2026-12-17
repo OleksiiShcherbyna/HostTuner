@@ -1905,3 +1905,93 @@ mod tests {
         }
     }
 }
+
+#[derive(clap::Subcommand)]
+pub enum SwapAction {
+    /// What swap there is and what size would suit.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Make a swap file of this many MiB and keep it across reboots (word SWAP).
+    Create {
+        #[arg(long)]
+        mib: u64,
+    },
+    /// Remove the swap file HostTuner made (word SWAP).
+    Remove,
+}
+
+pub fn swap_command(action: SwapAction) -> Result<()> {
+    use tw_engine::swap;
+    match action {
+        SwapAction::Status { json } => {
+            let s = swap::status();
+            if json {
+                print_json(&serde_json::to_value(&s).unwrap_or(Value::Null));
+            } else {
+                println!(
+                    "Memory {} MiB, swappiness {:?}, areas: {}",
+                    s.memory_mib,
+                    s.swappiness,
+                    s.areas.len()
+                );
+            }
+            Ok(())
+        }
+        SwapAction::Create { mib } => {
+            confirmed("SWAP", &format!("Make a swap file of {mib} MiB?"), || {
+                swap::create(mib)
+            })
+        }
+        SwapAction::Remove => confirmed("SWAP", "Remove the swap file?", swap::remove),
+    }
+}
+
+#[derive(clap::Subcommand)]
+pub enum Fail2banAction {
+    /// Installed, running, who is banned.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install fail2ban if needed and guard SSH (word GUARD).
+    On,
+    /// Remove the settings HostTuner wrote (word GUARD).
+    Off,
+    /// Let one address out (word GUARD).
+    Unban { address: String },
+}
+
+pub fn fail2ban_command(action: Fail2banAction) -> Result<()> {
+    use tw_engine::fail2ban;
+    match action {
+        Fail2banAction::Status { json } => {
+            let s = fail2ban::status();
+            if json {
+                print_json(&serde_json::to_value(&s).unwrap_or(Value::Null));
+            } else {
+                println!(
+                    "installed {}, running {}, banned now {}",
+                    s.installed,
+                    s.running,
+                    s.banned.len()
+                );
+            }
+            Ok(())
+        }
+        Fail2banAction::On => confirmed(
+            "GUARD",
+            "Install fail2ban if needed and guard SSH?",
+            fail2ban::enable,
+        ),
+        Fail2banAction::Off => {
+            confirmed("GUARD", "Remove the fail2ban settings?", fail2ban::disable)
+        }
+        Fail2banAction::Unban { address } => {
+            confirmed("GUARD", &format!("Let {address} in again?"), || {
+                fail2ban::unban(&address)
+            })
+        }
+    }
+}

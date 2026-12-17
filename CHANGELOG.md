@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.11
+- **Swap** on the Disk tab: what there is, a swap file of a suggested size (or 1, 2, 4 GiB) that stays after a reboot, and removing that file. Only the file HostTuner made is ever touched. `ht swap status|create|remove`.
+- **fail2ban** on the Access tab: install and switch on the SSH jail (five failures in ten minutes, a ban of an hour), who is banned, let one address out, remove our settings. `ht fail2ban status|on|off|unban`.
+- **Add servers from `~/.ssh/config`:** a button at the top of the server list takes the plain entries (host, user, port, key) and skips those already there, those with wildcards and those through a jump server.
+
 ## 0.3.10
 - Monitoring starts with four large light figures with a thin meter each (processor, memory, disk, load), coloured by how full they are, before the graphs.
 - On the page for several servers a long log shows its last twelve lines and says how many are hidden, instead of running out of the card.

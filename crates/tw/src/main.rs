@@ -34,6 +34,16 @@ enum Command {
     },
     /// Run one command given as a line of JSON on standard input, after the word RUN (needs sudo).
     Exec,
+    /// fail2ban for SSH: install and switch on, who is banned, let one out (needs sudo).
+    Fail2ban {
+        #[command(subcommand)]
+        action: remote::Fail2banAction,
+    },
+    /// Swap: what there is, make a swap file, remove it (needs sudo).
+    Swap {
+        #[command(subcommand)]
+        action: remote::SwapAction,
+    },
     /// Timers and cron jobs: list, run now, switch off or on, add a job (needs sudo).
     Timers {
         #[command(subcommand)]
@@ -511,6 +521,8 @@ fn main() -> anyhow::Result<()> {
         Command::Alerts { action } => remote::alerts_command(action)?,
         Command::Exec => remote::exec_command()?,
         Command::Timers { action } => remote::schedule_command(action)?,
+        Command::Fail2ban { action } => remote::fail2ban_command(action)?,
+        Command::Swap { action } => remote::swap_command(action)?,
         Command::System { action } => remote::system_command(action)?,
         Command::Compose { action } => remote::compose_command(action)?,
         Command::Reboot => remote::reboot_command()?,

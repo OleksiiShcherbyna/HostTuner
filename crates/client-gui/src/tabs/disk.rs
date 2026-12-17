@@ -235,10 +235,15 @@ impl Twc {
                 .child(self.action_button(cx, id, "disk", &self.tr("load"), json!({}), true))
                 .into_any_element(),
         ];
-        out.extend(self.status_for(cx, id, &["disk", "clean"]));
+        out.extend(self.status_for(
+            cx,
+            id,
+            &["disk", "clean", "swap", "swap-create", "swap-remove"],
+        ));
         let Some(d) = self.m.result(id, "disk").cloned() else {
             return out;
         };
+        out.push(self.swap_card(id, cx));
         let theme = cx.theme().clone();
         // File systems.
         let fs: Vec<AnyElement> = list(&d["filesystems"])
@@ -673,5 +678,101 @@ impl Twc {
             }
         }
         ui::card(cx, Some(self.tr("rtTitle")), body).into_any_element()
+    }
+}
+
+impl Twc {
+    /// Swap: what there is, and a way to make or remove a file of it.
+    fn swap_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mut body = vec![
+            ui::muted(cx, self.tr("swapNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "swap", &self.tr("swapLoad"), json!({}), false))
+                .into_any_element(),
+        ];
+        if let Some(st) = self.m.result(id, "swap").cloned() {
+            let areas = list(&st["areas"]);
+            let memory = st["memory_mib"].as_u64().unwrap_or(0);
+            let suggested = st["suggested_mib"].as_u64().unwrap_or(1024);
+            let free = st["free_mib"].as_u64().unwrap_or(0);
+            if areas.is_empty() {
+                body.push(
+                    ui::callout(cx, theme.warning, self.tr("swapNone")).into_any_element(),
+                );
+            }
+            for a in &areas {
+                let size = a["size_mib"].as_u64().unwrap_or(0);
+                let used = a["used_mib"].as_u64().unwrap_or(0);
+                body.push(
+                    ui::pairs(
+                        cx,
+                        vec![(
+                            s(a, "name"),
+                            format!("{} MiB, {} {} MiB", size, self.tr("swapUsed"), used),
+                        )],
+                    )
+                    .into_any_element(),
+                );
+            }
+            body.push(
+                ui::pairs(
+                    cx,
+                    vec![
+                        (self.tr("memory"), format!("{memory} MiB")),
+                        (self.tr("swapFree"), format!("{free} MiB")),
+                        (
+                            "swappiness".to_owned(),
+                            st["swappiness"].as_u64().map_or("—".into(), |n| n.to_string()),
+                        ),
+                    ],
+                )
+                .into_any_element(),
+            );
+            if areas.is_empty() {
+                let mut row = ui::row().gap_2();
+                let mut sizes = vec![suggested];
+                for extra in [1024, 2048, 4096] {
+                    if !sizes.contains(&extra) {
+                        sizes.push(extra);
+                    }
+                }
+                for mib in sizes {
+                    row = row.child(self.ask_button(
+                        format!("swap-make-{id}-{mib}"),
+                        if mib == suggested {
+                            format!("{} MiB ({})", mib, self.tr("swapSuggested"))
+                        } else {
+                            format!("{mib} MiB")
+                        },
+                        id,
+                        "swap-create",
+                        "SWAP",
+                        json!({"mib": mib}),
+                        self.trf("swapAskMake", &[("mib", mib.to_string())]),
+                        "swap",
+                        cx,
+                    ));
+                }
+                body.push(row.into_any_element());
+            } else if st["ours"] == true {
+                body.push(
+                    ui::row()
+                        .child(self.ask_danger(
+                            format!("swap-off-{id}"),
+                            self.tr("swapRemove"),
+                            id,
+                            "swap-remove",
+                            "SWAP",
+                            json!({}),
+                            self.tr("swapAskRemove"),
+                            "swap",
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
+        }
+        ui::card(cx, Some(self.tr("swapTitle")), body).into_any_element()
     }
 }

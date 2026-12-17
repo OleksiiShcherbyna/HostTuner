@@ -500,6 +500,7 @@ impl Twc {
             None => ui::muted(cx, self.tr("accNoF2b")).into_any_element(),
         });
         out.push(ui::card(cx, Some(self.tr("accLoginsTitle")), body).into_any_element());
+        out.push(self.f2b_card(id, cx));
         let logins = strings(&a["logins"]);
         if !logins.is_empty() {
             out.push(
@@ -592,6 +593,100 @@ impl Twc {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// fail2ban: switch it on, see who is banned, let one address out.
+    fn f2b_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mut body = vec![
+            ui::muted(cx, self.tr("f2bNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "f2b", &self.tr("f2bLoad"), json!({}), false))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["f2b", "f2b-on", "f2b-off", "f2b-unban"]));
+        if let Some(st) = self.m.result(id, "f2b").cloned() {
+            let (installed, running, ours) = (
+                st["installed"] == true,
+                st["running"] == true,
+                st["ours"] == true,
+            );
+            body.push(
+                ui::row()
+                    .child(ui::chip(
+                        if running { theme.success } else { theme.warning },
+                        self.tr(if running {
+                            "f2bRunning"
+                        } else if installed {
+                            "f2bStopped"
+                        } else {
+                            "f2bMissing"
+                        }),
+                    ))
+                    .child(ui::muted(
+                        cx,
+                        self.trf(
+                            "f2bStats",
+                            &[
+                                ("banned", st["total_banned"].to_string()),
+                                ("failed", st["total_failed"].to_string()),
+                            ],
+                        ),
+                    ))
+                    .into_any_element(),
+            );
+            let mut buttons = ui::row().gap_2();
+            if !(running && ours) {
+                buttons = buttons.child(self.ask_button(
+                    format!("f2b-on-{id}"),
+                    self.tr("f2bOn"),
+                    id,
+                    "f2b-on",
+                    "GUARD",
+                    json!({}),
+                    self.tr("f2bAskOn"),
+                    "f2b",
+                    cx,
+                ));
+            }
+            if ours {
+                buttons = buttons.child(self.ask_danger(
+                    format!("f2b-off-{id}"),
+                    self.tr("f2bOff"),
+                    id,
+                    "f2b-off",
+                    "GUARD",
+                    json!({}),
+                    self.tr("f2bAskOff"),
+                    "f2b",
+                    cx,
+                ));
+            }
+            body.push(buttons.into_any_element());
+            for address in strings(&st["banned"]) {
+                body.push(
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .items_center()
+                        .child(ui::icon("circle-x", 14., theme.danger))
+                        .child(div().flex_1().text_sm().child(address.clone()))
+                        .child(self.ask_button(
+                            format!("f2b-unban-{id}-{address}"),
+                            self.tr("f2bUnban"),
+                            id,
+                            "f2b-unban",
+                            "GUARD",
+                            json!({"address": address}),
+                            self.trf("f2bAskUnban", &[("address", address.clone())]),
+                            "f2b",
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
+        }
+        ui::card(cx, Some(self.tr("f2bTitle")), body).into_any_element()
     }
 
     pub(crate) fn firewall_card(

@@ -347,6 +347,8 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "compose-restart" => vec!["RESTART"],
         "compose-back" => vec!["BACK"],
         "backup-restore" => vec!["RESTORE"],
+        "swap-create" | "swap-remove" => vec!["SWAP"],
+        "f2b-on" | "f2b-off" | "f2b-unban" => vec!["GUARD"],
         "kernel-build" => vec!["BUILD KERNEL"],
         "kernel-build-stop" => vec!["STOP"],
         "kernel-install" => vec!["INSTALL KERNEL"],
@@ -920,6 +922,39 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             output = Output::Text;
             vec!["kernel".into(), action.trim_start_matches("kernel-").into()]
         }
+        "f2b" => list(&["fail2ban", "status", "--json"]),
+        "f2b-on" | "f2b-off" => {
+            output = Output::Text;
+            minutes = 10;
+            vec!["fail2ban".into(), action.trim_start_matches("f2b-").into()]
+        }
+        "f2b-unban" => {
+            output = Output::Text;
+            let address = text(params, "address");
+            if address.parse::<std::net::IpAddr>().is_err() {
+                return Err("That is not an IP address".into());
+            }
+            vec!["fail2ban".into(), "unban".into(), address.to_owned()]
+        }
+        "swap" => list(&["swap", "status", "--json"]),
+        "swap-create" => {
+            output = Output::Text;
+            minutes = 5;
+            let mib = params["mib"].as_u64().unwrap_or(0);
+            if !(256..=16384).contains(&mib) {
+                return Err("The size is from 256 to 16384 MiB".into());
+            }
+            vec![
+                "swap".into(),
+                "create".into(),
+                "--mib".into(),
+                mib.to_string(),
+            ]
+        }
+        "swap-remove" => {
+            output = Output::Text;
+            list(&["swap", "remove"])
+        }
         "kernel-state" => list(&["kernel", "state"]),
         "kernel-build-status" => list(&["kernel", "build-status", "--json"]),
         "kernel-build-stop" => {
@@ -1180,17 +1215,17 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure"
         | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" | "clean"
         | "firewall" | "delete" | "rotate-add" | "rotate-remove" | "cis-fix" | "cis-undo"
-        | "backup-setup" | "backup-off" | "backup-restore" | "backup-delete" | "kernel-build"
-        | "kernel-install" | "kernel-trial" | "kernel-baseline" | "kernel-measure"
-        | "kernel-decide" | "kernel-revert" | "kernel-remove" | "svc-start" | "svc-stop"
-        | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
-        | "account-group" | "account-remove" | "account-key-remove" | "account-lock"
-        | "account-perms" | "repo-keys" | "file-put" | "file-mkdir" | "file-move" | "file-copy"
-        | "file-delete" | "file-mode" | "file-owner" | "alerts-set" | "alerts-off"
-        | "proc-stop" | "timer-run" | "exec" | "timer-on" | "timer-off" | "job-add"
-        | "job-remove" | "compose-save" | "compose-apply" | "compose-update"
-        | "compose-restart" | "compose-back" | "cert-renew" | "site-add" | "site-remove"
-        | "reboot" => words,
+        | "backup-setup" | "backup-off" | "backup-restore" | "backup-delete" | "swap-create"
+        | "swap-remove" | "kernel-build" | "kernel-install" | "kernel-trial"
+        | "kernel-baseline" | "kernel-measure" | "kernel-decide" | "kernel-revert"
+        | "kernel-remove" | "svc-start" | "svc-stop" | "svc-restart" | "svc-enable"
+        | "svc-disable" | "account-add" | "account-key" | "account-group" | "account-remove"
+        | "account-key-remove" | "account-lock" | "account-perms" | "repo-keys" | "file-put"
+        | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner"
+        | "alerts-set" | "alerts-off" | "proc-stop" | "timer-run" | "exec" | "timer-on"
+        | "timer-off" | "job-add" | "job-remove" | "compose-save" | "compose-apply"
+        | "compose-update" | "compose-restart" | "compose-back" | "cert-renew" | "site-add"
+        | "site-remove" | "reboot" => words,
         _ => Vec::new(),
     };
     Ok(Step {

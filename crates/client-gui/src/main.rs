@@ -1318,6 +1318,49 @@ impl Twc {
         cx.notify();
     }
 
+    /// Takes the servers of `~/.ssh/config` that are not in the list yet.
+    pub fn import_ssh_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap_or_default();
+        let path = std::path::Path::new(&home).join(".ssh/config");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            let message = self.tr("importNone");
+            self.toast(NotificationType::Warning, message, window, cx);
+            return;
+        };
+        let (mut added, mut skipped) = (0, 0);
+        for e in tw_client::sshconfig::parse(&text, &home) {
+            let known = self.m.servers().iter().any(|s| {
+                s["host"].as_str() == Some(e.host.as_str())
+                    && (e.user.is_empty() || s["user"].as_str() == Some(e.user.as_str()))
+            });
+            if known || e.jump || e.user.is_empty() {
+                skipped += 1;
+                continue;
+            }
+            let request = json!({
+                "name": e.name, "host": e.host, "user": e.user,
+                "port": e.port.map(|p| p.to_string()).unwrap_or_default(),
+                "auth": if e.key_path.is_empty() { "agent" } else { "key" },
+                "key_path": e.key_path, "password": "", "passphrase": "",
+                "sudo_password": "", "group": "", "remember": false,
+            });
+            if self.m.app.put_server(&request).is_ok() {
+                added += 1;
+            } else {
+                skipped += 1;
+            }
+        }
+        self.m.poll();
+        let message = self.trf(
+            "importDone",
+            &[("n", added.to_string()), ("m", skipped.to_string())],
+        );
+        self.toast(NotificationType::Success, message, window, cx);
+        cx.notify();
+    }
+
     fn save_category(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((rename, input)) = self.category_box.clone() else {
             return;
@@ -1729,6 +1772,17 @@ impl Twc {
                                     }
                                 }
                                 cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("import-ssh")
+                            .cursor_pointer()
+                            .ghost()
+                            .xsmall()
+                            .icon(ui::icon("download", 14., cx.theme().foreground))
+                            .tooltip(self.tr("importSsh"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.import_ssh_config(window, cx)
                             })),
                     )
                     .child(
