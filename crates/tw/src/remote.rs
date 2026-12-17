@@ -2058,3 +2058,45 @@ pub fn images_command(action: ImagesAction) -> Result<()> {
         }
     }
 }
+
+#[derive(clap::Subcommand)]
+pub enum TrendAction {
+    /// Whether the timer runs and how much history there is.
+    Status,
+    /// Switch the timer on (word TREND).
+    On,
+    /// Switch the timer off; the collected file stays (word TREND).
+    Off,
+    /// One reading, for the timer.
+    Sample,
+    /// The history of the last hours, as JSON.
+    Read {
+        #[arg(long, default_value_t = 24)]
+        hours: u64,
+    },
+}
+
+pub fn trend_command(action: TrendAction) -> Result<()> {
+    use tw_engine::trend;
+    crate::require_root()?;
+    match action {
+        TrendAction::Status => {
+            print_json(&serde_json::to_value(trend::status()).unwrap_or(Value::Null));
+            Ok(())
+        }
+        TrendAction::On => confirmed(
+            "TREND",
+            "Keep a light reading of this server every minute?",
+            trend::enable,
+        ),
+        TrendAction::Off => confirmed("TREND", "Stop the history?", trend::disable),
+        TrendAction::Sample => {
+            println!("{}", trend::sample()?);
+            Ok(())
+        }
+        TrendAction::Read { hours } => {
+            print_json(&json!({"hours": hours, "points": trend::read(hours)}));
+            Ok(())
+        }
+    }
+}

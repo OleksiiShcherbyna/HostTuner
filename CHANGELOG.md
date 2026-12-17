@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **History for days:** a switch on Monitoring starts a timer on the server that takes a light reading a minute (processor, memory, fullest disk, load) into `/var/lib/hosttuner/trend.csv` and keeps eight days; the window draws 6 hours, a day or a week from it, also when it was closed meanwhile. `ht trend on|off|status|read`. Graph colours are softer.
 - **Compare servers, deeper:** with exactly two servers ticked, the comparison also lists the services and ports that run on one and not the other, failed services, the firewall and the kernel settings that differ.
 - **Rolling update:** on the page for several servers a button updates them one by one, each after the list was shown and confirmed once; the next server starts only when the one before finished well, and a failure stops the line.
 - **Follow** on the Logs tab: with it on, the log is read again every three seconds (search and the marked-only filter keep working on each new reading).

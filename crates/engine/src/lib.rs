@@ -48,6 +48,7 @@ pub mod schedule;
 pub mod services;
 pub mod software;
 pub mod swap;
+pub mod trend;
 pub mod tui;
 pub mod tui_care;
 pub mod tui_fixes;

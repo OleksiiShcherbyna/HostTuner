@@ -52,14 +52,131 @@ impl Twc {
             .into_any_element()
     }
 
+    /// The history kept on the server by its own timer: the last hours, a day or a week.
+    fn trend_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let hours = self.trend_hours.get(&id).copied().unwrap_or(24);
+        let mut body = vec![
+            ui::muted(cx, self.tr("trNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "trend", &self.tr("f2bLoad"), json!({}), false))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["trend", "trend-on", "trend-off", "trend-read"]));
+        if let Some(st) = self.m.result(id, "trend").cloned() {
+            let on = st["on"] == true;
+            let mut line = ui::row().child(ui::chip(
+                if on { theme.success } else { theme.warning },
+                self.tr(if on { "auOn" } else { "auOff" }),
+            ));
+            line = line.child(ui::muted(
+                cx,
+                self.trf(
+                    "trSpan",
+                    &[
+                        ("n", st["samples"].to_string()),
+                        ("h", (st["span"].as_u64().unwrap_or(0) / 3600).to_string()),
+                    ],
+                ),
+            ));
+            body.push(line.into_any_element());
+            if on {
+                body.push(
+                    self.ask_danger(
+                        format!("trend-off-{id}"),
+                        self.tr("trOff"),
+                        id,
+                        "trend-off",
+                        "TREND",
+                        json!({}),
+                        self.tr("trAskOff"),
+                        "trend",
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+                let ranges = ui::row().gap_1().children([6u64, 24, 168].map(|h| {
+                    ui::button(SharedString::from(format!("trh-{id}-{h}")))
+                        .label(self.tr(&format!("trH{h}")))
+                        .when(hours == h, |b| b.primary())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.trend_hours.insert(id, h);
+                            this.act(id, "trend-read", json!({"hours": h}), window, cx);
+                        }))
+                }));
+                body.push(ranges.into_any_element());
+                if self.m.result(id, "trend-read").is_none() && !self.m.is_busy(id, "trend-read") {
+                    body.push(
+                        self.action_button(
+                            cx,
+                            id,
+                            "trend-read",
+                            &self.tr("trShow"),
+                            json!({"hours": hours}),
+                            true,
+                        )
+                        .into_any_element(),
+                    );
+                }
+            } else {
+                body.push(
+                    self.ask_button(
+                        format!("trend-on-{id}"),
+                        self.tr("trOn"),
+                        id,
+                        "trend-on",
+                        "TREND",
+                        json!({}),
+                        self.tr("trAskOn"),
+                        "trend",
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        if let Some(r) = self.m.result(id, "trend-read").cloned() {
+            let points = list(&r["points"]);
+            if points.len() < 2 {
+                body.push(ui::muted(cx, self.tr("trFew")).into_any_element());
+            } else {
+                let series = |key: &str| -> Vec<(usize, f64)> {
+                    points
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| (i, p[key].as_f64().unwrap_or(0.)))
+                        .collect()
+                };
+                let colors = [
+                    ("cpu", "g-t-cpu", "mCpu", theme.primary),
+                    ("mem", "g-t-mem", "mMem", theme.success),
+                    ("disk", "g-t-disk", "mDisk", theme.warning),
+                ];
+                for (key, chart_id, label, color) in colors {
+                    body.push(
+                        ui::section(cx, self.tr(label)).into_any_element(),
+                    );
+                    body.push(
+                        div()
+                            .w_full()
+                            .h(px(120.))
+                            .child(percent_chart(series(key), chart_id, color, "%", Some(100.)))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        ui::card(cx, Some(self.tr("trTitle")), body).into_any_element()
+    }
+
     pub(crate) fn monitor_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (cpu_c, mem_c, net_c, io_c, conn_c, load_c) = (
-            gpui::rgb(0x60a5fa).into(),
-            gpui::rgb(0xa78bfa).into(),
-            gpui::rgb(0x22d3ee).into(),
-            gpui::rgb(0xfbbf24).into(),
-            gpui::rgb(0x34d399).into(),
-            gpui::rgb(0xf472b6).into(),
+            gpui::rgb(0x86b4e3).into(),
+            gpui::rgb(0xb7a8e3).into(),
+            gpui::rgb(0x84d0da).into(),
+            gpui::rgb(0xe3c996).into(),
+            gpui::rgb(0x98cfae).into(),
+            gpui::rgb(0xe3a5c3).into(),
         );
         let paused = self.monitor_paused;
         let window_points = self.monitor_window;
@@ -348,6 +465,7 @@ impl Twc {
             out.push(ui::card(cx, Some(self.tr("mSpace")), rows).into_any_element());
         }
         out.push(ui::muted(cx, self.tr("monitorNote")).into_any_element());
+        out.push(self.trend_card(id, cx));
         out
     }
 

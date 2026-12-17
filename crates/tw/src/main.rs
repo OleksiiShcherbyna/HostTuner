@@ -49,6 +49,11 @@ enum Command {
         #[command(subcommand)]
         action: remote::ImagesAction,
     },
+    /// A history for days: a timer takes a light reading a minute (needs sudo).
+    Trend {
+        #[command(subcommand)]
+        action: remote::TrendAction,
+    },
     /// Swap: what there is, make a swap file, remove it (needs sudo).
     Swap {
         #[command(subcommand)]
@@ -534,6 +539,7 @@ fn main() -> anyhow::Result<()> {
         Command::Fail2ban { action } => remote::fail2ban_command(action)?,
         Command::Autoupdates { action } => remote::autoupdates_command(action)?,
         Command::Images { action } => remote::images_command(action)?,
+        Command::Trend { action } => remote::trend_command(action)?,
         Command::Swap { action } => remote::swap_command(action)?,
         Command::System { action } => remote::system_command(action)?,
         Command::Compose { action } => remote::compose_command(action)?,
