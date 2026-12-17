@@ -216,6 +216,8 @@ pub struct Twc {
     pub shown_log: HashMap<u64, String>,
     /// Journals narrowed to the marked lines.
     pub log_marked: HashSet<u64>,
+    /// The next upgrade of several servers goes one server at a time.
+    pub rolling: bool,
     /// Servers whose log is read again every few seconds, and when it was last asked for.
     pub log_follow: HashSet<u64>,
     pub log_follow_at: Option<std::time::Instant>,
@@ -431,6 +433,7 @@ impl Twc {
             file_views: HashMap::new(),
             shown_log: HashMap::new(),
             log_marked: HashSet::new(),
+            rolling: false,
             log_follow: HashSet::new(),
             log_follow_at: None,
             fleet: None,

@@ -67,6 +67,10 @@ impl Twc {
                 blocks.push(Block::Banner(twc.tr("upgradeWarn")));
                 let ids: Vec<u64> = ready.iter().map(|r| r.0).collect();
                 let done: Done = Box::new(move |twc, words, window, cx| {
+                    if std::mem::take(&mut twc.rolling) {
+                        twc.roll_upgrade(ready.clone(), words, window, cx);
+                        return;
+                    }
                     // The server installs only if apt still proposes exactly the list shown.
                     let mut jobs = Vec::new();
                     for (server, params, packages) in &ready {
@@ -125,6 +129,49 @@ impl Twc {
             }
         }
         self.batches_push(ids, then);
+    }
+
+    /// One server after the other: the next starts only when the one before has finished well,
+    /// and a failure stops the line, so that a bad update never reaches every server.
+    pub(crate) fn roll_upgrade(
+        &mut self,
+        mut queue: Vec<(u64, Value, Vec<Value>)>,
+        words: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if queue.is_empty() {
+            let text = self.tr("rollDone");
+            self.toast(NotificationType::Success, text, window, cx);
+            return;
+        }
+        let (server, params, packages) = queue.remove(0);
+        let mut p = params;
+        p["plan"] = json!(packages);
+        let name = self.m.name(server);
+        match self.m.start("upgrade", &[server], p, &words) {
+            Ok(jobs) => self.batches_push(
+                jobs,
+                Box::new(move |twc, done, window, cx| {
+                    twc.act(server, "updates", json!({}), window, cx);
+                    twc.act(server, "overview", json!({}), window, cx);
+                    let good = done
+                        .iter()
+                        .all(|j| j["state"] == "done" && j["error"].is_null() && j["kind"] != "stale-plan");
+                    if good {
+                        twc.roll_upgrade(queue, words, window, cx);
+                    } else {
+                        let text = twc.trf("rollStopped", &[("name", name)]);
+                        twc.toast(NotificationType::Error, text, window, cx);
+                    }
+                }),
+            ),
+            Err(e) => {
+                let text = error_text(self.lang(), &e);
+                self.error(text, window, cx);
+            }
+        }
+        cx.notify();
     }
 
     pub(crate) fn updates_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {

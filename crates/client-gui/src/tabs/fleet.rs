@@ -44,8 +44,25 @@ impl Twc {
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.bulk = Some(("upgrade".into(), ids.clone()));
+                    this.rolling = false;
                     this.upgrade(
                         ids.iter().map(|id| (*id, json!({"mode": mode}))).collect(),
+                        window,
+                        cx,
+                    );
+                }))
+        };
+        let b_roll = {
+            let ids = ids.clone();
+            let busy = working(self, "preview-upgrade") || working(self, "upgrade");
+            ui::button("b-roll")
+                .label(self.tr("upgradeRolling"))
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.bulk = Some(("upgrade".into(), ids.clone()));
+                    this.rolling = true;
+                    this.upgrade(
+                        ids.iter().map(|id| (*id, json!({"mode": "all"}))).collect(),
                         window,
                         cx,
                     );
@@ -174,7 +191,13 @@ impl Twc {
             cx,
             "refresh-cw",
             self.tr("bulkUpdates"),
-            vec![wide(b_updates), wide(b_refresh), wide(b_sec), wide(b_all)],
+            vec![
+                wide(b_updates),
+                wide(b_refresh),
+                wide(b_sec),
+                wide(b_all),
+                wide(b_roll),
+            ],
         );
         let setup = group(cx, "settings", self.tr("bulkSetup"), vec![wide(b_programs)]);
         let fixes = group(
