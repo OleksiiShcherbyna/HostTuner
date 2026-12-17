@@ -300,29 +300,54 @@ pub fn tile(
     label: impl Into<SharedString>,
     fraction: Option<(f32, gpui::Hsla)>,
 ) -> Div {
-    let accent = fraction.map(|f| f.1);
-    let mut t = v_flex()
+    // A figure with a share is a ring, as everywhere else; a bare one is a thin light figure.
+    if let Some((share, color)) = fraction {
+        return gauge(cx, label, value, "", share, color);
+    }
+    v_flex()
         .gap_1()
         .px_4()
         .py_3()
         .min_w(px(140.))
         .flex_1()
         .rounded_lg()
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar)
+        .bg(cx.theme().foreground.opacity(0.03))
         .child(
             div()
                 .text_2xl()
                 .font_weight(gpui::FontWeight::LIGHT)
-                .text_color(accent.unwrap_or(cx.theme().foreground))
+                .text_color(cx.theme().foreground)
                 .child(value.into()),
         )
-        .child(muted(cx, label).text_xs());
-    if let Some((f, color)) = fraction {
-        t = t.child(meter(cx, f, color));
-    }
-    t
+        .child(muted(cx, label).text_xs())
+}
+
+/// Rows of a name, a thin bar and a figure, as the list under the graph of the reference.
+pub fn bars(cx: &App, rows: Vec<(String, f32, String, gpui::Hsla)>) -> Div {
+    v_flex().gap_2().children(rows.into_iter().map(|(name, share, value, color)| {
+        h_flex()
+            .gap_4()
+            .items_center()
+            .child(
+                div()
+                    .w(px(150.))
+                    .flex_none()
+                    .truncate()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(name),
+            )
+            .child(div().flex_1().child(meter(cx, share, color)))
+            .child(
+                div()
+                    .w(px(80.))
+                    .flex_none()
+                    .text_right()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(value),
+            )
+    }))
 }
 
 /// A row of a finding: a coloured mark for its level, the text and a second line.

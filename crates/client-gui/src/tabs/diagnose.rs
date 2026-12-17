@@ -159,35 +159,14 @@ impl Twc {
 
         let bars = |cx: &App, rows: Vec<(String, f64, String)>| -> Div2 {
             let max = rows.iter().map(|r| r.1).fold(1e-9, f64::max);
-            v_flex()
-                .gap_1()
-                .children(rows.into_iter().map(|(label, value, text)| {
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .w(px(170.))
-                                .flex_none()
-                                .truncate()
-                                .text_sm()
-                                .text_color(cx.theme().foreground)
-                                .child(label),
-                        )
-                        .child(div().flex_1().child(ui::meter(
-                            cx,
-                            (value / max) as f32,
-                            cx.theme().primary,
-                        )))
-                        .child(
-                            div()
-                                .w(px(90.))
-                                .flex_none()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(text),
-                        )
-                }))
+            ui::bars(
+                cx,
+                rows.into_iter()
+                    .map(|(label, value, text)| {
+                        (label, (value / max) as f32, text, cx.theme().primary)
+                    })
+                    .collect(),
+            )
         };
         let mut cards = Vec::new();
         let top_cpu = list(&d["top_cpu"]);

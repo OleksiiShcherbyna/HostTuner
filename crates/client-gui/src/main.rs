@@ -61,7 +61,7 @@ Usage: htc [--bin-dir DIR]\n\n\
   --bin-dir DIR   directory with the server files HostTuner-*-linux-TUI-{x86_64,aarch64}\n";
 
 /// Width of the server list until it is dragged.
-const SIDEBAR: f32 = 230.;
+const SIDEBAR: f32 = 216.;
 
 /// The same tabs as they are grouped on screen.
 const GROUPS: [(&str, &[&str]); 4] = [
