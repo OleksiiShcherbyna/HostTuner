@@ -27,6 +27,7 @@ pub mod ssh;
 pub mod sshconfig;
 pub mod state;
 pub mod terminal;
+pub mod tunnels;
 pub mod update;
 pub mod watch;
 

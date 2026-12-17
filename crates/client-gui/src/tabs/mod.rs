@@ -12,6 +12,7 @@ mod programs;
 mod security;
 mod services;
 mod tuning;
+mod tunnels;
 mod updates;
 
 use crate::dialogs::Command;

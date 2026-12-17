@@ -220,6 +220,9 @@ pub struct Twc {
     pub net_sel: HashMap<u64, String>,
     /// The rail was opened or closed just now: its width glides.
     pub nav_moved: bool,
+    pub tunnel_kind: tw_client::tunnels::Kind,
+    pub tunnel_inputs: Option<[Entity<InputState>; 3]>,
+    pub tunnel_error: Option<String>,
     pub app_icon: std::sync::Arc<gpui::Image>,
     /// How many hours of the server's own history are shown, per server.
     pub trend_hours: HashMap<u64, u64>,
@@ -330,6 +333,11 @@ fn main() {
                     view.update(cx, |this, _| this.menu_bar = Some(bar));
                 }
                 menus::bind(view.clone(), window.window_handle(), cx);
+                // Tunnels are ssh processes of their own: they stop with the window.
+                cx.on_app_quit(|_| async {
+                    tw_client::tunnels::stop_all();
+                })
+                .detach();
                 // The settings window does not keep the program alive by itself.
                 let main_id = window.window_handle().window_id();
                 cx.on_window_closed(move |cx, _| {
@@ -442,6 +450,9 @@ impl Twc {
             log_marked: HashSet::new(),
             net_sel: HashMap::new(),
             nav_moved: false,
+            tunnel_kind: tw_client::tunnels::Kind::Local,
+            tunnel_inputs: None,
+            tunnel_error: None,
             app_icon: std::sync::Arc::new(gpui::Image::from_bytes(
                 gpui::ImageFormat::Png,
                 include_bytes!("../assets/app-icon.png").to_vec(),

@@ -175,6 +175,9 @@ pub struct Prefs {
     /// The rail of tabs is open, with the names beside the icons.
     #[serde(default)]
     pub nav_open: bool,
+    /// SSH tunnels the person keeps.
+    #[serde(default)]
+    pub tunnels: Vec<crate::tunnels::Saved>,
 }
 
 pub const CHOICES: [u32; 4] = [0, 15, 60, 360];

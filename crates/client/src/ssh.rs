@@ -267,11 +267,36 @@ pub fn shell(target: &Target) -> Result<Command, String> {
     Ok(command)
 }
 
+/// An `ssh -N` that holds one forwarding open: `("-L", "127.0.0.1:8080:host:80")`.
+pub fn tunnel(target: &Target, forward: (&str, String)) -> Result<Command, String> {
+    let mut command = build(target, false, false, true)?;
+    command.arg("-N");
+    options(&mut command, &["ExitOnForwardFailure=yes"]);
+    command.arg(forward.0).arg(forward.1);
+    destination(&mut command, target);
+    Ok(command)
+}
+
 fn command(target: &Target, share: bool, terminal: bool) -> Result<Command, String> {
+    build(target, share, terminal, false)
+}
+
+fn build(
+    target: &Target,
+    share: bool,
+    terminal: bool,
+    forwarding: bool,
+) -> Result<Command, String> {
     let resolved = resolve(target)?;
     let mut command = base_command();
     command.args([if terminal { "-tt" } else { "-T" }, "-C"]);
-    options(&mut command, &COMMON);
+    // Every connection refuses forwardings, except the one that exists to hold them.
+    for option in COMMON {
+        if forwarding && option.starts_with("ClearAllForwardings") {
+            continue;
+        }
+        options(&mut command, &[option]);
+    }
     sharing(&mut command, share);
     options(
         &mut command,
@@ -622,6 +647,35 @@ echo "@step run" >&2
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_tunnel_command_holds_one_forwarding_and_runs_nothing() {
+        let target = Target {
+            host: "127.0.0.1".into(),
+            port: Some(22),
+            user: "root".into(),
+            auth: Auth::Agent,
+        };
+        let c = tunnel(&target, ("-L", "127.0.0.1:8080:db:5432".into())).unwrap();
+        let args: Vec<String> = c
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let has = |a: &str| args.iter().any(|x| x == a);
+        assert!(has("-N") && has("-L") && has("127.0.0.1:8080:db:5432"));
+        assert!(has("ExitOnForwardFailure=yes"));
+        assert!(!args.iter().any(|x| x.starts_with("ClearAllForwardings")));
+        // The address stays behind `--`, so it can never be read as an option.
+        let dash = args.iter().position(|x| x == "--").unwrap();
+        assert_eq!(args[dash + 1], "127.0.0.1");
+        // Ordinary connections still refuse forwardings.
+        let plain = command(&target, false, false).unwrap();
+        assert!(
+            plain
+                .get_args()
+                .any(|a| a.to_string_lossy() == "ClearAllForwardings=yes")
+        );
+    }
     use super::*;
 
     #[test]

@@ -596,6 +596,16 @@ impl App {
         ssh::shell(&target)
     }
 
+    /// The login of a server, for what runs beside the jobs (tunnels).
+    pub fn target_of(&self, id: u64) -> Result<ssh::Target, String> {
+        locked(&self.inner)
+            .servers
+            .iter()
+            .find(|s| s.id == id)
+            .ok_or("no such server")?
+            .target()
+    }
+
     pub fn remove_server(&self, id: u64) -> Result<(), String> {
         let mut inner = locked(&self.inner);
         if let Some(gone) = inner

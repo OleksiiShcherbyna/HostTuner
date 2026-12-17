@@ -36,6 +36,7 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 - **Security:** automatic security updates in one button · vulnerability scan of container images (Trivy, run as a container) · alerts for a new user, SSH key or listening port.
 - **Several servers:** rolling update one by one that stops on the first failure · deeper comparison of two servers.
 - **Network diagram:** the internet, interfaces, server, Docker networks and containers as an animated block diagram with traffic on the lines; click a block for its graph.
+- **SSH tunnels:** local, reverse and SOCKS forwarding per server, from the Access tab.
 - **Hardware:** temperatures, fans, video cards and the load of every container, on the Monitoring tab.
 - **Also:** follow mode for logs · PostgreSQL and MySQL/MariaDB card · Windows keeps remembered passwords in the Credential Manager.
 
