@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod alerts;
 pub mod apply;
 pub mod audit;
+pub mod autoupdates;
 pub mod backup;
 pub mod bench;
 pub mod certs;

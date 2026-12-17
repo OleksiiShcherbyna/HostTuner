@@ -1995,3 +1995,44 @@ pub fn fail2ban_command(action: Fail2banAction) -> Result<()> {
         }
     }
 }
+
+#[derive(clap::Subcommand)]
+pub enum AutoupdatesAction {
+    /// Installed, on, a restart waiting.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install unattended-upgrades if needed and switch the daily run on (word UPDATES).
+    On,
+    /// Remove the setting HostTuner wrote (word UPDATES).
+    Off,
+}
+
+pub fn autoupdates_command(action: AutoupdatesAction) -> Result<()> {
+    use tw_engine::autoupdates;
+    match action {
+        AutoupdatesAction::Status { json } => {
+            let s = autoupdates::status();
+            if json {
+                print_json(&serde_json::to_value(&s).unwrap_or(Value::Null));
+            } else {
+                println!(
+                    "installed {}, on {}, restart waiting {}",
+                    s.installed, s.active, s.reboot_needed
+                );
+            }
+            Ok(())
+        }
+        AutoupdatesAction::On => confirmed(
+            "UPDATES",
+            "Install security updates by themselves every day?",
+            autoupdates::enable,
+        ),
+        AutoupdatesAction::Off => confirmed(
+            "UPDATES",
+            "Remove the automatic updates setting?",
+            autoupdates::disable,
+        ),
+    }
+}

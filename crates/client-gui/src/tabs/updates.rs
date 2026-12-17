@@ -150,6 +150,7 @@ impl Twc {
             id,
             &["updates", "refresh", "preview-upgrade", "upgrade", "cve"],
         ));
+        out.push(self.autoupd_card(id, cx));
         out.extend(self.repo_keys_card(id, cx));
         if let Some(done) = self.m.result(id, "upgrade").cloned() {
             let hint = (done["reboot_required"] == true).then(|| self.tr("reboot"));
@@ -404,6 +405,58 @@ impl Twc {
     }
 
     /// Which security update to install first: CVE numbers, those used in attacks on top.
+    /// Security updates by themselves: one button installs the package and switches them on.
+    fn autoupd_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mut body = vec![
+            ui::muted(cx, self.tr("auNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "autoupd", &self.tr("f2bLoad"), json!({}), false))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["autoupd", "autoupd-on", "autoupd-off"]));
+        if let Some(st) = self.m.result(id, "autoupd").cloned() {
+            let (active, ours) = (st["active"] == true, st["ours"] == true);
+            let mut line = ui::row().child(ui::chip(
+                if active { theme.success } else { theme.warning },
+                self.tr(if active { "auOn" } else { "auOff" }),
+            ));
+            if st["reboot_needed"] == true {
+                line = line.child(ui::chip(theme.warning, self.tr("reboot")));
+            }
+            body.push(line.into_any_element());
+            let mut buttons = ui::row().gap_2();
+            if !active {
+                buttons = buttons.child(self.ask_button(
+                    format!("autoupd-on-{id}"),
+                    self.tr("auTurnOn"),
+                    id,
+                    "autoupd-on",
+                    "UPDATES",
+                    json!({}),
+                    self.tr("auAskOn"),
+                    "autoupd",
+                    cx,
+                ));
+            }
+            if ours {
+                buttons = buttons.child(self.ask_danger(
+                    format!("autoupd-off-{id}"),
+                    self.tr("auTurnOff"),
+                    id,
+                    "autoupd-off",
+                    "UPDATES",
+                    json!({}),
+                    self.tr("auAskOff"),
+                    "autoupd",
+                    cx,
+                ));
+            }
+            body.push(buttons.into_any_element());
+        }
+        ui::card(cx, Some(self.tr("auTitle")), body).into_any_element()
+    }
+
     pub(crate) fn cve_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
         let mut body = vec![
             ui::muted(cx, self.tr("cveNote")).into_any_element(),

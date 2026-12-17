@@ -349,6 +349,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "backup-restore" => vec!["RESTORE"],
         "swap-create" | "swap-remove" => vec!["SWAP"],
         "f2b-on" | "f2b-off" | "f2b-unban" => vec!["GUARD"],
+        "autoupd-on" | "autoupd-off" => vec!["UPDATES"],
         "kernel-build" => vec!["BUILD KERNEL"],
         "kernel-build-stop" => vec!["STOP"],
         "kernel-install" => vec!["INSTALL KERNEL"],
@@ -936,6 +937,15 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             }
             vec!["fail2ban".into(), "unban".into(), address.to_owned()]
         }
+        "autoupd" => list(&["autoupdates", "status", "--json"]),
+        "autoupd-on" | "autoupd-off" => {
+            output = Output::Text;
+            minutes = 10;
+            vec![
+                "autoupdates".into(),
+                action.trim_start_matches("autoupd-").into(),
+            ]
+        }
         "swap" => list(&["swap", "status", "--json"]),
         "swap-create" => {
             output = Output::Text;
@@ -1216,16 +1226,16 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" | "clean"
         | "firewall" | "delete" | "rotate-add" | "rotate-remove" | "cis-fix" | "cis-undo"
         | "backup-setup" | "backup-off" | "backup-restore" | "backup-delete" | "swap-create"
-        | "swap-remove" | "kernel-build" | "kernel-install" | "kernel-trial"
-        | "kernel-baseline" | "kernel-measure" | "kernel-decide" | "kernel-revert"
-        | "kernel-remove" | "svc-start" | "svc-stop" | "svc-restart" | "svc-enable"
-        | "svc-disable" | "account-add" | "account-key" | "account-group" | "account-remove"
-        | "account-key-remove" | "account-lock" | "account-perms" | "repo-keys" | "file-put"
-        | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner"
-        | "alerts-set" | "alerts-off" | "proc-stop" | "timer-run" | "exec" | "timer-on"
-        | "timer-off" | "job-add" | "job-remove" | "compose-save" | "compose-apply"
-        | "compose-update" | "compose-restart" | "compose-back" | "cert-renew" | "site-add"
-        | "site-remove" | "reboot" => words,
+        | "swap-remove" | "autoupd-on" | "autoupd-off" | "kernel-build" | "kernel-install"
+        | "kernel-trial" | "kernel-baseline" | "kernel-measure" | "kernel-decide"
+        | "kernel-revert" | "kernel-remove" | "svc-start" | "svc-stop" | "svc-restart"
+        | "svc-enable" | "svc-disable" | "account-add" | "account-key" | "account-group"
+        | "account-remove" | "account-key-remove" | "account-lock" | "account-perms"
+        | "repo-keys" | "file-put" | "file-mkdir" | "file-move" | "file-copy" | "file-delete"
+        | "file-mode" | "file-owner" | "alerts-set" | "alerts-off" | "proc-stop" | "timer-run"
+        | "exec" | "timer-on" | "timer-off" | "job-add" | "job-remove" | "compose-save"
+        | "compose-apply" | "compose-update" | "compose-restart" | "compose-back"
+        | "cert-renew" | "site-add" | "site-remove" | "reboot" => words,
         _ => Vec::new(),
     };
     Ok(Step {

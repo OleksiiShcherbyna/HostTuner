@@ -39,6 +39,11 @@ enum Command {
         #[command(subcommand)]
         action: remote::Fail2banAction,
     },
+    /// Automatic security updates: install the package and switch them on, or take our setting away (needs sudo).
+    Autoupdates {
+        #[command(subcommand)]
+        action: remote::AutoupdatesAction,
+    },
     /// Swap: what there is, make a swap file, remove it (needs sudo).
     Swap {
         #[command(subcommand)]
@@ -522,6 +527,7 @@ fn main() -> anyhow::Result<()> {
         Command::Exec => remote::exec_command()?,
         Command::Timers { action } => remote::schedule_command(action)?,
         Command::Fail2ban { action } => remote::fail2ban_command(action)?,
+        Command::Autoupdates { action } => remote::autoupdates_command(action)?,
         Command::Swap { action } => remote::swap_command(action)?,
         Command::System { action } => remote::system_command(action)?,
         Command::Compose { action } => remote::compose_command(action)?,
