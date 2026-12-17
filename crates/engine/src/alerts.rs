@@ -28,6 +28,8 @@ pub struct Rules {
     pub ssh_logins: bool,
     /// A new user, a new SSH key or a new listening port.
     pub changes: bool,
+    /// A disk that says it is failing, or counts sectors it cannot read.
+    pub smart: bool,
     pub minutes: u16,
 }
 
@@ -40,6 +42,7 @@ impl Default for Rules {
             certificate_days: 14,
             ssh_logins: true,
             changes: true,
+            smart: true,
             minutes: 5,
         }
     }
@@ -161,6 +164,7 @@ pub fn set(json: &str) -> Result<String> {
         certificate_days: number("certificate_days", default.certificate_days)?,
         ssh_logins: request["ssh_logins"].as_bool().unwrap_or(true),
         changes: request["changes"].as_bool().unwrap_or(true),
+        smart: request["smart"].as_bool().unwrap_or(true),
         minutes: number("minutes", default.minutes)?,
     };
     rules.check()?;
@@ -277,6 +281,21 @@ fn troubles(rules: &Rules) -> BTreeMap<String, String> {
                 format!("service {name}"),
                 format!("Service {name} has failed"),
             );
+        }
+    }
+    if rules.smart {
+        for disk in crate::smart::report().disks {
+            if !disk.warnings.is_empty() || disk.passed == Some(false) {
+                found.insert(
+                    format!("disk health {}", disk.device),
+                    format!(
+                        "Disk {} ({}): {}",
+                        disk.device,
+                        disk.model,
+                        disk.warnings.join("; ")
+                    ),
+                );
+            }
         }
     }
     if rules.certificate_days > 0 {

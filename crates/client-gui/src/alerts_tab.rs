@@ -28,6 +28,7 @@ pub struct Form {
     services: bool,
     logins: bool,
     changes: bool,
+    smart: bool,
     /// Whether the boxes were filled from what the server says.
     filled: bool,
 }
@@ -56,6 +57,7 @@ impl Twc {
                     services: true,
                     logins: true,
                     changes: true,
+                    smart: true,
                     filled: false,
                 },
             );
@@ -68,6 +70,7 @@ impl Twc {
             form.services = status["services"] != false;
             form.logins = status["ssh_logins"] != false;
             form.changes = status["changes"] != false;
+            form.smart = status["smart"] != false;
             for (input, (_, key, usual)) in form.inputs.iter().zip(FIELDS) {
                 let value = match &status[key] {
                     Value::String(s) => s.clone(),
@@ -90,7 +93,8 @@ impl Twc {
         };
         let on = status["on"] == true;
         let inputs = form.inputs.clone();
-        let (services, logins, changes) = (form.services, form.logins, form.changes);
+        let (services, logins, changes, smart) =
+            (form.services, form.logins, form.changes, form.smart);
         let field = |this: &Twc, i: usize, cx: &gpui::App| {
             v_flex()
                 .gap_1()
@@ -134,6 +138,8 @@ impl Twc {
                                     form.services = *value;
                                 } else if key == "changes" {
                                     form.changes = *value;
+                                } else if key == "smart" {
+                                    form.smart = *value;
                                 } else {
                                     form.logins = *value;
                                 }
@@ -151,6 +157,7 @@ impl Twc {
         let services_box = tick("services", services, self.tr("alServices"), cx);
         let logins_box = tick("logins", logins, self.tr("alLogins"), cx);
         let changes_box = tick("changes", changes, self.tr("alChanges"), cx);
+        let smart_box = tick("smart", smart, self.tr("alSmart"), cx);
         out.push(
             ui::card(
                 cx,
@@ -161,6 +168,7 @@ impl Twc {
                     services_box,
                     logins_box,
                     changes_box,
+                    smart_box,
                 ],
             )
             .into_any_element(),
@@ -173,7 +181,7 @@ impl Twc {
                 let Some(form) = this.alert_forms.get(&id) else {
                     return;
                 };
-                let mut params = json!({"services": form.services, "ssh_logins": form.logins, "changes": form.changes});
+                let mut params = json!({"services": form.services, "ssh_logins": form.logins, "changes": form.changes, "smart": form.smart});
                 for (input, (_, key, _)) in form.inputs.iter().zip(FIELDS) {
                     params[key] = json!(input.read(cx).value().trim());
                 }

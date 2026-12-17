@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Alert for a failing disk**: the watcher now tells you when a disk says it is failing or counts sectors it cannot read (a box on the Alerts tab, on by default); it says it once and tells you when it is back to normal.
 - **VPN (WireGuard)** (Access tab): set up your own VPN on the server with one button, add devices (each gets its own keys and a ready file, with a QR code for a phone), see who connected and when, remove a device, switch it all off. `ht wireguard status | setup | add | remove | off`. Checked with a real WireGuard interface and a real handshake between two containers. Only `wg0.conf` files with our mark are ever changed.
 - **Disk health** (Disk tab): SMART of every physical disk, the verdict, temperature, age, SSD wear, and the counters that rise before a failure (moved, pending and unreadable sectors, media errors), with plain-word warnings; `ht smart` on the server. Needs `smartmontools`.
 - **SSH tunnels** (Access tab): a port of this computer to a port beyond the server, a port of the server to this computer, or a SOCKS proxy. Kept per server, started and stopped with a button, stopped when the window closes. Each is an `ssh -N` with the login of its server; the listening side is always localhost.
