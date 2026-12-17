@@ -47,7 +47,22 @@ macro_rules! palette {
 }
 
 /// The first is the one used until another is chosen.
-pub const THEMES: [Palette; 11] = [
+pub const THEMES: [Palette; 12] = [
+    palette!(
+        "hosttuner",
+        "HostTuner",
+        true,
+        0x14171c,
+        0x1a1e25,
+        0x2a303a,
+        0x242932,
+        0xe8ebf0,
+        0x8b94a3,
+        0x2dd4bf,
+        0xf87171,
+        0xfbbf24,
+        0x4ade80
+    ),
     palette!(
         "one-dark", "One Dark", true, 0x282c34, 0x2f343e, 0x363c46, 0x3b414d, 0xdce0e5, 0x878a98,
         0x74ade8, 0xd07277, 0xdec184, 0xa1c181

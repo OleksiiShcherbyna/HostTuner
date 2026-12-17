@@ -89,18 +89,19 @@ pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
         .min_w_0()
         .overflow_x_hidden()
         .gap_3()
-        .p_4()
-        .rounded_lg()
+        .p_5()
+        .rounded_xl()
         .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar);
+        .border_color(cx.theme().border.opacity(0.7))
+        .bg(cx.theme().sidebar)
+        .shadow_sm();
     if let Some(title) = title {
         body = body.child(
             div()
-                .text_sm()
+                .text_xs()
                 .font_semibold()
-                .text_color(cx.theme().foreground)
-                .child(title),
+                .text_color(cx.theme().muted_foreground)
+                .child(title.to_uppercase()),
         );
     }
     body.children(children)
@@ -161,12 +162,7 @@ pub fn callout(cx: &App, color: gpui::Hsla, value: impl Into<SharedString>) -> D
         .border_1()
         .border_color(color.opacity(0.28))
         .bg(color.opacity(0.09))
-        .child(
-            div()
-                .flex_none()
-                .pt(px(2.))
-                .child(icon(glyph, 15., color)),
-        )
+        .child(div().flex_none().pt(px(2.)).child(icon(glyph, 15., color)))
         .child(
             div()
                 .flex_1()

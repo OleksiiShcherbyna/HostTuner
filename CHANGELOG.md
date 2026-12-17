@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.9
+- **Sign-in page** rebuilt in the manner of the sample: a slanted edge with a teal rim light, an isometric server stack with a glowing cube and floating notices on the left, the form on the dark side with icons inside the fields, an eye to show the password, a round teal button, "remember me" and "forgot" on one line. The lines of the form come in softly.
+- **New default look "HostTuner":** deeper charcoal, thin soft borders, teal accent (older choices stay in Settings; whoever had picked a theme keeps it). Cards are rounder with a quiet shadow and small capital titles.
+- A tab now fades up when it is opened.
+- The Mac build no longer tries to update `rustup` itself.
+
 ## 0.3.8
 - The sign-in picture is new: a glass window of the program with a dashboard, a chart and floating notices, over a deep violet-blue glow with fine dots; the form stays on its glass card.
 - The result card of each server on the page for several servers has a header (state, name, address, Open), tiles with the numbers of problems, warnings, security updates and reboot, and one-line findings.

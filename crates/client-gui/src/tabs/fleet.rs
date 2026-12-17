@@ -136,32 +136,33 @@ impl Twc {
             cx,
         );
         // The actions in groups of a kind, each a column of buttons of the same width.
-        let group = |cx: &mut Context<Self>, icon: &str, title: String, buttons: Vec<AnyElement>| {
-            let theme = cx.theme().clone();
-            v_flex()
-                .flex_1()
-                .min_w(px(210.))
-                .gap_2()
-                .p_3()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.background.opacity(0.35))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(ui::icon(icon, 15., theme.primary))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(theme.foreground)
-                                .child(title),
-                        ),
-                )
-                .children(buttons)
-        };
+        let group =
+            |cx: &mut Context<Self>, icon: &str, title: String, buttons: Vec<AnyElement>| {
+                let theme = cx.theme().clone();
+                v_flex()
+                    .flex_1()
+                    .min_w(px(210.))
+                    .gap_2()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.background.opacity(0.35))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(ui::icon(icon, 15., theme.primary))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(theme.foreground)
+                                    .child(title),
+                            ),
+                    )
+                    .children(buttons)
+            };
         let wide = |b: Button| b.w_full().into_any_element();
         let checks = group(
             cx,
@@ -173,19 +174,9 @@ impl Twc {
             cx,
             "refresh-cw",
             self.tr("bulkUpdates"),
-            vec![
-                wide(b_updates),
-                wide(b_refresh),
-                wide(b_sec),
-                wide(b_all),
-            ],
+            vec![wide(b_updates), wide(b_refresh), wide(b_sec), wide(b_all)],
         );
-        let setup = group(
-            cx,
-            "settings",
-            self.tr("bulkSetup"),
-            vec![wide(b_programs)],
-        );
+        let setup = group(cx, "settings", self.tr("bulkSetup"), vec![wide(b_programs)]);
         let fixes = group(
             cx,
             "shield-check",
@@ -201,11 +192,11 @@ impl Twc {
             .child(updates)
             .child(fixes)
             .child(setup);
-        let names = ui::row()
-            .gap_1()
-            .children(ids.iter().filter_map(|id| self.m.server(*id)).map(|sv| {
-                ui::chip(cx.theme().primary, s(sv, "name"))
-            }));
+        let names = ui::row().gap_1().children(
+            ids.iter()
+                .filter_map(|id| self.m.server(*id))
+                .map(|sv| ui::chip(cx.theme().primary, s(sv, "name"))),
+        );
         let mut out = vec![
             ui::heading(cx, self.trf("selected", &[("n", ids.len().to_string())]))
                 .into_any_element(),
@@ -252,7 +243,12 @@ impl Twc {
                             .text_color(color)
                             .child(n.to_string()),
                     )
-                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(label))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(label),
+                    )
             };
             let mut body = vec![
                 h_flex()

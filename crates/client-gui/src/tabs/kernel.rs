@@ -176,17 +176,15 @@ impl Twc {
 
         // 2. Choose the template and a name, then build.
         let templates = list(&state["templates"]);
-        let picker = ui::row()
-            .gap_1()
-            .children(TEMPLATES.map(|p| {
-                ui::button(SharedString::from(format!("kr-prof-{id}-{p}")))
-                    .label(self.tr(&format!("p_{p}")))
-                    .when(profile == p, |b| b.primary())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.kernel_profile.insert(id, p);
-                        cx.notify();
-                    }))
-            }));
+        let picker = ui::row().gap_1().children(TEMPLATES.map(|p| {
+            ui::button(SharedString::from(format!("kr-prof-{id}-{p}")))
+                .label(self.tr(&format!("p_{p}")))
+                .when(profile == p, |b| b.primary())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.kernel_profile.insert(id, p);
+                    cx.notify();
+                }))
+        }));
         let mut body = vec![
             ui::muted(cx, self.tr("krStep2Why")).into_any_element(),
             picker.into_any_element(),
@@ -209,11 +207,7 @@ impl Twc {
         body.push(
             ui::row()
                 .gap_2()
-                .child(
-                    div()
-                        .w(px(150.))
-                        .child(Input::new(&version_input).small()),
-                )
+                .child(div().w(px(150.)).child(Input::new(&version_input).small()))
                 .child(div().w(px(230.)).child(Input::new(&name_input).small()))
                 .into_any_element(),
         );
@@ -263,7 +257,10 @@ impl Twc {
                 );
                 let question = this.trf(
                     "krAskBuild",
-                    &[("version", version.clone()), ("profile", params_profile.into())],
+                    &[
+                        ("version", version.clone()),
+                        ("profile", params_profile.into()),
+                    ],
                 );
                 this.confirmed(
                     id,

@@ -672,7 +672,11 @@ impl Twc {
             body.push(
                 ui::table(
                     cx,
-                    vec![self.tr("fwColTo"), self.tr("fwColAction"), self.tr("fwColFrom")],
+                    vec![
+                        self.tr("fwColTo"),
+                        self.tr("fwColAction"),
+                        self.tr("fwColFrom"),
+                    ],
                     rules,
                 )
                 .into_any_element(),

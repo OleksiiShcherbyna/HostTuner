@@ -2123,8 +2123,19 @@ impl Twc {
         if first || self.preload.contains(&id) {
             return body.child(self.loading_card(id, cx)).into_any_element();
         }
-        body.children(self.tab_content(&server, window, cx))
-            .into_any_element()
+        // A tab comes in softly: it fades up a few pixels once each time it is opened.
+        let key = format!("tab-in-{}-{id}", self.tab);
+        let content = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_3()
+            .children(self.tab_content(&server, window, cx))
+            .with_animation(
+                gpui::SharedString::from(key),
+                Animation::new(Duration::from_millis(320)).with_easing(gpui::ease_out_quint()),
+                |d, t| d.opacity(0.2 + 0.8 * t).mt(px(12. * (1. - t))),
+            );
+        body.child(content).into_any_element()
     }
 
     /// The tabs of a server, in groups. ⌘1… ⌘0 still follow the order of `TABS`.

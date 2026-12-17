@@ -200,13 +200,11 @@ impl Twc {
                     .py_1()
                     .rounded_md()
                     .hover(|d| d.bg(theme.list_hover))
-                    .child(
-                        div().w(px(16.)).flex_none().child(ui::icon(
-                            if is_archive { "inbox" } else { "folder-open" },
-                            14.,
-                            theme.muted_foreground,
-                        )),
-                    )
+                    .child(div().w(px(16.)).flex_none().child(ui::icon(
+                        if is_archive { "inbox" } else { "folder-open" },
+                        14.,
+                        theme.muted_foreground,
+                    )))
                     .child(
                         div()
                             .flex_1()
@@ -253,7 +251,11 @@ impl Twc {
                     "DELETE",
                     json!({"name": name}),
                     self.trf(
-                        if is_archive { "bkAskDelete" } else { "bkAskDeleteFolder" },
+                        if is_archive {
+                            "bkAskDelete"
+                        } else {
+                            "bkAskDeleteFolder"
+                        },
                         &[("name", name.clone()), ("dir", dir.clone())],
                     ),
                     "backup",
@@ -353,8 +355,11 @@ impl Twc {
             let body = vec![
                 ui::callout(cx, good, self.trf("bkOn", &[("list", paths.join(", "))]))
                     .into_any_element(),
-                ui::muted(cx, self.trf("bkNext", &[("when", plain_time(&s(&status, "next")))]))
-                    .into_any_element(),
+                ui::muted(
+                    cx,
+                    self.trf("bkNext", &[("when", plain_time(&s(&status, "next")))]),
+                )
+                .into_any_element(),
                 ui::row()
                     .child(run)
                     .child(verify)

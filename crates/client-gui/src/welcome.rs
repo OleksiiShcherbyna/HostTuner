@@ -147,19 +147,6 @@ impl Welcome {
             }
         }
     }
-
-    fn field(&self, cx: &gpui::App, label: &str, input: &Entity<InputState>) -> gpui::Div {
-        v_flex()
-            .gap_1p5()
-            .child(
-                div()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(label.to_owned()),
-            )
-            .child(Input::new(input))
-    }
 }
 
 /// Three sliders on a gradient tile: the same picture as the application icon.
@@ -270,7 +257,7 @@ impl Render for Welcome {
                     .absolute()
                     .left_10()
                     .bottom_10()
-                    .right(relative(0.5))
+                    .right(relative(0.55))
                     .gap_4()
                     .child(
                         div()
@@ -283,24 +270,30 @@ impl Render for Welcome {
                     .child(
                         v_flex()
                             .gap_2()
-                            .child(feature("featOne").with_animation(
-                                "feat-1",
-                                Animation::new(Duration::from_millis(900))
-                                    .with_easing(ease_out_quint()),
-                                |d, t| d.opacity(t).ml(px(-24. * (1. - t))),
-                            ))
-                            .child(feature("featTwo").with_animation(
-                                "feat-2",
-                                Animation::new(Duration::from_millis(1200))
-                                    .with_easing(ease_out_quint()),
-                                |d, t| d.opacity(t).ml(px(-24. * (1. - t))),
-                            ))
-                            .child(feature("featThree").with_animation(
-                                "feat-3",
-                                Animation::new(Duration::from_millis(1500))
-                                    .with_easing(ease_out_quint()),
-                                |d, t| d.opacity(t).ml(px(-24. * (1. - t))),
-                            )),
+                            .child(
+                                feature("featOne").with_animation(
+                                    "feat-1",
+                                    Animation::new(Duration::from_millis(900))
+                                        .with_easing(ease_out_quint()),
+                                    |d, t| d.opacity(t).ml(px(-24. * (1. - t))),
+                                ),
+                            )
+                            .child(
+                                feature("featTwo").with_animation(
+                                    "feat-2",
+                                    Animation::new(Duration::from_millis(1200))
+                                        .with_easing(ease_out_quint()),
+                                    |d, t| d.opacity(t).ml(px(-24. * (1. - t))),
+                                ),
+                            )
+                            .child(
+                                feature("featThree").with_animation(
+                                    "feat-3",
+                                    Animation::new(Duration::from_millis(1500))
+                                        .with_easing(ease_out_quint()),
+                                    |d, t| d.opacity(t).ml(px(-24. * (1. - t))),
+                                ),
+                            ),
                     )
                     .child(
                         div()
@@ -310,107 +303,151 @@ impl Render for Welcome {
                     ),
             );
 
-        // The form.
+        // The form: on the dark part right of the slanted edge of the picture.
+        let teal = rgb(0x2dd4bf);
+        let muted = cx.theme().muted_foreground;
         let (title, sub, button) = if registering {
             ("register", "registerSub", "registerButton")
         } else {
             ("signIn", "signInSub", "signInButton")
         };
+        let labelled = |label: String, input: &Entity<InputState>, icon: &str, toggle: bool| {
+            let field = Input::new(input)
+                .large()
+                .prefix(crate::ui::icon(icon, 16., muted));
+            v_flex()
+                .gap_1p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(muted)
+                        .child(label.to_uppercase()),
+                )
+                .child(if toggle { field.mask_toggle() } else { field })
+        };
         let mut form = v_flex()
-            .gap_4()
+            .w_full()
+            .gap_5()
             .child(
                 v_flex()
-                    .gap_1()
-                    .child(div().text_size(px(24.)).font_bold().child(t(lang, title)))
+                    .gap_2()
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(t(lang, sub)),
-                    ),
+                            .text_size(px(30.))
+                            .font_bold()
+                            .text_color(rgb(0xf8fafc))
+                            .child(t(lang, title)),
+                    )
+                    .child(div().text_sm().text_color(muted).child(t(lang, sub))),
             )
-            .child(self.field(cx, &t(lang, "login"), &self.login))
-            .child(self.field(cx, &t(lang, "passwordLabel"), &self.password));
+            .child(labelled(t(lang, "login"), &self.login, "user", false))
+            .child(labelled(
+                t(lang, "passwordLabel"),
+                &self.password,
+                "lock",
+                true,
+            ));
         if registering {
-            form = form.child(self.field(cx, &t(lang, "repeatPassword"), &self.repeat));
+            form = form.child(labelled(
+                t(lang, "repeatPassword"),
+                &self.repeat,
+                "lock",
+                true,
+            ));
         }
         if let Some(error) = &self.error {
             form = form.child(crate::ui::banner(cx, error.clone(), true));
         }
-        form = form.child(
-            gpui_component::checkbox::Checkbox::new("welcome-remember")
+        let remember = gpui_component::checkbox::Checkbox::new("welcome-remember")
+            .cursor_pointer()
+            .label(t(lang, "rememberMe"))
+            .checked(self.remember)
+            .on_click(cx.listener(|this, v: &bool, _, cx| {
+                this.remember = *v;
+                cx.notify();
+            }));
+        let forgot = (!registering).then(|| {
+            Button::new("welcome-forgot")
                 .cursor_pointer()
-                .label(t(lang, "rememberMe"))
-                .checked(self.remember)
-                .on_click(cx.listener(|this, v: &bool, _, cx| {
-                    this.remember = *v;
+                .ghost()
+                .small()
+                .text_color(teal)
+                .label(t(lang, "forgot"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.forgot = !this.forgot;
                     cx.notify();
-                })),
+                }))
+        });
+        form = form.child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(remember)
+                .children(forgot),
         );
         form = form.child(
-            Button::new("welcome-go")
-                .cursor_pointer()
-                .primary()
-                .large()
+            div()
+                .id("welcome-go-wrap")
                 .w_full()
-                .label(t(lang, button))
-                .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                .rounded_full()
+                .border_1()
+                .border_color(teal)
+                .child(
+                    Button::new("welcome-go")
+                        .cursor_pointer()
+                        .primary()
+                        .large()
+                        .w_full()
+                        .rounded_full()
+                        .label(t(lang, button).to_uppercase())
+                        .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                ),
         );
-        if !registering {
-            form = form.child(
-                Button::new("welcome-forgot")
-                    .cursor_pointer()
-                    .ghost()
-                    .small()
-                    .self_center()
-                    .label(t(lang, "forgot"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.forgot = !this.forgot;
-                        cx.notify();
-                    })),
-            );
-            if self.forgot {
-                let path = account::file(&self.dir).display().to_string();
-                form = form.child(crate::ui::muted(
-                    cx,
-                    tf(lang, "forgotText", &[("path", path)]),
-                ));
-            }
+        if !registering && self.forgot {
+            let path = account::file(&self.dir).display().to_string();
+            form = form.child(crate::ui::callout(
+                cx,
+                cx.theme().primary,
+                tf(lang, "forgotText", &[("path", path)]),
+            ));
         }
-        form = form.child(crate::ui::muted(cx, t(lang, "accountNote")));
+        form = form.child(
+            div()
+                .text_xs()
+                .text_center()
+                .text_color(muted)
+                .child(t(lang, "accountNote")),
+        );
 
-        // A card of frosted glass over the picture, on the right: the form takes no stripe of
-        // its own, the picture runs behind everything.
-        let card = v_flex()
-            .id("welcome-form")
-            .w(px(420.))
-            .max_h_full()
-            .flex_none()
-            .px_8()
-            .py_8()
-            .rounded_2xl()
-            .border_1()
-            .border_color(rgba(0xffffff26))
-            .bg(cx.theme().background.opacity(0.86))
-            .shadow_lg()
-            .overflow_y_scroll()
-            .child(form);
         let panel = div()
+            .id("welcome-form")
             .absolute()
             .top_0()
             .right_0()
             .h_full()
-            .w(relative(0.5))
-            .min_w(px(500.))
+            .w(relative(0.42))
+            .min_w(px(460.))
             .flex()
             .items_center()
             .justify_center()
-            .p_8()
-            .child(card.with_animation(
-                "welcome-form-in",
-                Animation::new(Duration::from_millis(700)).with_easing(ease_out_quint()),
-                |card, delta| card.opacity(delta).mt(px(28. * (1. - delta))),
-            ));
+            .px_10()
+            .child(
+                div()
+                    .id("welcome-scroll")
+                    .w_full()
+                    .max_w(px(400.))
+                    .max_h_full()
+                    .overflow_y_scroll()
+                    .py_8()
+                    .child(form)
+                    .with_animation(
+                        "welcome-form-in",
+                        Animation::new(Duration::from_millis(700)).with_easing(ease_out_quint()),
+                        |d, delta| d.opacity(delta).mt(px(28. * (1. - delta))),
+                    ),
+            );
 
         div()
             .relative()
