@@ -2204,70 +2204,58 @@ impl Twc {
     }
 
     /// The tabs of a server, in groups. ⌘1… ⌘0 still follow the order of `TABS`.
+    /// The rail of tabs: icons only, a hair between the groups, the open one a solid block of
+    /// the accent colour across the whole width.
     fn nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut column = v_flex()
             .id("nav")
-            .w(px(204.))
+            .w(px(64.))
             .flex_none()
             .h_full()
-            .p_3()
-            .gap_0p5()
+            .items_center()
+            .bg(cx.theme().sidebar)
             .border_r_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().border.opacity(0.55))
             .overflow_y_scrollbar();
-        for (group, tabs) in GROUPS {
-            column = column.child(
-                div()
-                    .px_3()
-                    .pt_4()
-                    .pb_1()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(cx.theme().muted_foreground.opacity(0.8))
-                    .child(self.tr(group).to_uppercase()),
-            );
-            for tab in tabs {
+        for (n, (_, tabs)) in GROUPS.iter().enumerate() {
+            if n > 0 {
+                column = column.child(
+                    div()
+                        .w(px(28.))
+                        .h(px(1.))
+                        .my_2()
+                        .bg(cx.theme().border.opacity(0.7)),
+                );
+            }
+            for tab in *tabs {
                 let Some(index) = TABS.iter().position(|t| t == tab) else {
                     continue;
                 };
-                let (icon, color) = tabs::tab_look(tab);
+                let (icon, _) = tabs::tab_look(tab);
                 let active = self.tab == index;
-                let on = cx.theme().primary_foreground;
+                let tint = if active {
+                    cx.theme().primary_foreground
+                } else {
+                    cx.theme().muted_foreground
+                };
                 column = column.child(
-                    h_flex()
-                        .id(gpui::SharedString::from(format!("nav-{tab}")))
-                        .gap_2p5()
-                        .px_3()
-                        .py_1p5()
-                        .rounded_md()
+                    div()
+                        .w_full()
+                        .h(px(44.))
+                        .flex()
                         .items_center()
-                        .cursor_pointer()
+                        .justify_center()
                         .when(active, |d| d.bg(cx.theme().primary))
-                        .when(!active, |d| d.hover(|d| d.bg(cx.theme().list_hover)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.tab = index;
-                            cx.notify();
-                        }))
-                        .child(ui::icon(
-                            icon,
-                            16.,
-                            if active { on } else { gpui::rgb(color).into() },
-                        ))
                         .child(
-                            div()
-                                .text_sm()
-                                .truncate()
-                                .font_weight(if active {
-                                    gpui::FontWeight::MEDIUM
-                                } else {
-                                    gpui::FontWeight::NORMAL
-                                })
-                                .text_color(if active {
-                                    on
-                                } else {
-                                    cx.theme().foreground.opacity(0.85)
-                                })
-                                .child(self.tr(&format!("t_{tab}"))),
+                            Button::new(gpui::SharedString::from(format!("nav-{tab}")))
+                                .cursor_pointer()
+                                .ghost()
+                                .icon(ui::icon(icon, 18., tint))
+                                .tooltip(self.tr(&format!("t_{tab}")))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.tab = index;
+                                    cx.notify();
+                                })),
                         ),
                 );
             }
@@ -2496,9 +2484,9 @@ impl Render for Twc {
                 h_flex()
                     .flex_1()
                     .min_h_0()
+                    .children(nav)
                     .child(sidebar)
                     .child(edge)
-                    .children(nav)
                     .child(
                         div()
                             .id("main")

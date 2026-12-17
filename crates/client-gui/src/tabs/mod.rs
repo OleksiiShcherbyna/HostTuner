@@ -221,13 +221,13 @@ impl Twc {
 
     /// The same head on every tab: an icon on its colour, the name, and one line of what it is for.
     fn page_header(&self, tab: &str, cx: &mut Context<Self>) -> AnyElement {
-        let (icon, color) = tab_look(tab);
+        let (icon, _) = tab_look(tab);
         h_flex()
             .w_full()
             .gap_3()
             .items_center()
             .pb_1()
-            .child(ui::icon_tile(icon, gpui::rgb(color).into(), 40.))
+            .child(ui::icon_tile(icon, cx.theme().primary, 40.))
             .child(
                 // Takes what is left of the width and no more: long lines wrap.
                 v_flex()
@@ -235,8 +235,8 @@ impl Twc {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(20.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_size(px(22.))
+                            .font_weight(gpui::FontWeight::LIGHT)
                             .text_color(cx.theme().foreground)
                             .child(self.tr(&format!("t_{tab}"))),
                     )
