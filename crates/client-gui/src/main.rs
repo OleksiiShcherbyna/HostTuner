@@ -600,12 +600,13 @@ impl Twc {
             (batch.then)(self, jobs, window, cx);
             changed = true;
         }
-        // Running timers move once a second; an idle window is not redrawn at all.
+        // Running timers move once a second (a tick is 60 ms while a job runs); anything the job
+        // reports redraws at once through the comparison above, and an idle window not at all.
         self.ticks = self.ticks.wrapping_add(1);
         if self.m.data["jobs"].as_array().is_some_and(|j| {
             j.iter()
                 .any(|j| matches!(j["state"].as_str(), Some("queued" | "running")))
-        }) && self.ticks % 2 == 0
+        }) && self.ticks % 16 == 0
         {
             changed = true;
         }
