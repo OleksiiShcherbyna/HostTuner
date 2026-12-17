@@ -280,10 +280,10 @@ pub fn pre(
 /// A bar `fraction` (0 to 1) of the way across.
 pub fn meter(cx: &App, fraction: f32, color: gpui::Hsla) -> Div {
     div()
-        .h(px(6.))
+        .h(px(4.))
         .w_full()
         .rounded_full()
-        .bg(cx.theme().muted)
+        .bg(cx.theme().border)
         .child(
             div()
                 .h_full()
@@ -332,11 +332,11 @@ pub fn finding(
     detail: Option<String>,
     action: Option<AnyElement>,
 ) -> Div {
-    let (mark, color) = match level {
-        "problem" | "critical" => ("●", cx.theme().danger),
-        "warn" | "warning" | "serious" => ("●", cx.theme().warning),
-        "ok" => ("●", cx.theme().success),
-        _ => ("●", cx.theme().info),
+    let color = match level {
+        "problem" | "critical" => cx.theme().danger,
+        "warn" | "warning" | "serious" => cx.theme().warning,
+        "ok" => cx.theme().success,
+        _ => cx.theme().info,
     };
     let mut text = v_flex()
         .flex_1()
@@ -352,9 +352,9 @@ pub fn finding(
         .items_start()
         .px_3()
         .py_2()
-        .rounded_md()
+        .rounded_lg()
         .hover(|d| d.bg(cx.theme().list_hover))
-        .child(div().pt(px(3.)).text_xs().text_color(color).child(mark))
+        .child(div().mt(px(6.)).size(px(7.)).flex_none().rounded_full().bg(color))
         .child(text);
     if let Some(action) = action {
         row = row.child(div().flex_none().child(action));
@@ -432,8 +432,8 @@ pub fn chip(color: gpui::Hsla, value: impl Into<SharedString>) -> Div {
     div()
         .px_2()
         .py_0p5()
-        .rounded_md()
-        .bg(color.opacity(0.16))
+        .rounded_full()
+        .bg(color.opacity(0.14))
         .text_xs()
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(color)
@@ -467,18 +467,20 @@ pub fn pairs(cx: &App, rows: Vec<(String, String)>) -> Div {
 /// A table of text: the first row is the header, the columns share the width.
 pub fn table(cx: &App, header: Vec<String>, rows: Vec<Vec<String>>) -> Div {
     let cell = |cx: &App, text: String, head: bool| {
-        let mut d = div().flex_1().min_w_0().px_1().py_1().text_sm().child(text);
-        d = if head {
-            d.font_weight(gpui::FontWeight::MEDIUM).text_color(cx.theme().muted_foreground)
+        let d = div().flex_1().min_w_0().px_2().py_1p5().text_sm();
+        if head {
+            d.text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(cx.theme().muted_foreground)
+                .child(text.to_uppercase())
         } else {
-            d.text_color(cx.theme().foreground)
-        };
-        d
+            d.text_color(cx.theme().foreground).child(text)
+        
     };
     let mut t = v_flex().child(
         h_flex()
             .border_b_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().border.opacity(0.8))
             .children(header.into_iter().map(|h| cell(cx, h, true))),
     );
     // Long tables build only the rows in view; short ones may wrap their text.
@@ -508,6 +510,8 @@ pub fn table(cx: &App, header: Vec<String>, rows: Vec<Vec<String>>) -> Div {
         t = t.child(
             h_flex()
                 .items_start()
+                .border_b_1()
+                .border_color(cx.theme().border.opacity(0.35))
                 .children(row.into_iter().map(|c| cell(cx, c, false))),
         );
     }
