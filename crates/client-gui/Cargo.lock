@@ -6682,7 +6682,7 @@ dependencies = [
 
 [[package]]
 name = "tw-client"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
@@ -6692,7 +6692,7 @@ dependencies = [
 
 [[package]]
 name = "twc-gui"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "base64 0.22.1",
  "gpui",

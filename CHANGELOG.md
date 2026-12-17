@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.12
 - Speed: while a job runs the window redraws for the clock once a second (it was about eight times a second); what the job reports still shows at once.
 - **Windows:** "Remember" now keeps a server password in the Windows Credential Manager (through PowerShell; the values travel in the environment of that one process, never on a command line), like the Keychain on a Mac. It compiles for Windows and the script is written to the API, but it has not been run on a real Windows yet.
 - **Databases** card on Services: PostgreSQL and MySQL/MariaDB found on the server, whether they run, the version, open connections of the allowed number, and the size of every database as bars. Reading only, through the local socket as root. `ht databases`.
