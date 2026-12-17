@@ -16,3 +16,21 @@ risk = "Extra queue state; it will not fix an application that accepts connectio
 reboot_required = false
 service_restart = "the application service, to reopen its listening socket"
 requires_listen_overflow = true
+
+[[checks]]
+id = "network"
+area = "Network"
+interface = "network"
+target = "measured-only"
+summary = "Queue and TCP settings are changed only after repeated overflows were measured on a real listener. HostTuner never guesses sizes."
+risk = "Global counters do not name the guilty socket; the application's own backlog must be checked too."
+vm_note = "A test inside a virtual machine checks the mechanism, not real network throughput."
+
+[[checks]]
+id = "irq"
+area = "Interrupts"
+interface = "irq"
+target = "observe"
+summary = "Read the IRQ counters and check whether irqbalance is present."
+risk = "Pinning interrupts to CPUs without measurements can make latency worse."
+vm_note = "Virtual IRQs do not describe physical devices; affinity is never changed automatically."

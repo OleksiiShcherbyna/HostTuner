@@ -302,6 +302,33 @@ mod tests {
             builtin(id).unwrap();
         }
     }
+    /// Whatever a template may do, it stays small: two runtime sysctls and the governor and
+    /// scheduler, each only until reboot, each with its reason, source and risk written out.
+    #[test]
+    fn every_template_is_runtime_only_and_explained() {
+        for id in [
+            "web",
+            "database",
+            "low-latency",
+            "files",
+            "validator-base",
+            "ethereum-node",
+        ] {
+            let p = builtin(id).unwrap();
+            for r in &p.rules {
+                assert!(!r.reboot_required, "{id}/{}", r.id);
+                assert!(r.source.starts_with("https://"), "{id}/{}", r.id);
+                assert!(!r.risk.is_empty() && !r.avoid_when.is_empty(), "{id}/{}", r.id);
+            }
+            for c in &p.checks {
+                assert!(!c.risk.is_empty(), "{id}/{}", c.id);
+                if matches!(c.interface.as_str(), "hugepages" | "thp" | "irq") {
+                    assert_eq!(c.target, "observe", "{id}/{} only looks", c.id);
+                }
+            }
+        }
+    }
+
     #[test]
     fn v2_requires_descriptions_and_rejects_duplicates() {
         let raw = include_str!("../../../profiles/web.toml");

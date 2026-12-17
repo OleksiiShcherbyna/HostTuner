@@ -604,6 +604,10 @@
   "The overflow counter is shared by the network namespace; no full TCP backlog with a known process and port was found. The setting is not offered.": "Счётчик переполнений общий для всего сетевого пространства; заполненной очереди с известным процессом и портом не найдено. Параметр не предлагается.",
   "A candidate queue was found, but the application must request a backlog above the current limit. Check the application configuration; there is no automatic change without this evidence.": "Подходящая очередь найдена, но приложение должно само запросить очередь больше текущего предела. Проверьте его настройки; без этого признака ничего не меняется.",
   "No growth of ListenOverflows was seen in the short interval; past accumulated values are not evidence of a current problem.": "За короткий интервал ListenOverflows не вырос; накопленные ранее значения не говорят о проблеме сейчас.",
-  "TuneD detected. It may change these settings again.": "Обнаружен TuneD: он может снова изменить эти параметры."
+  "TuneD detected. It may change these settings again.": "Обнаружен TuneD: он может снова изменить эти параметры.",
+  "Queue and TCP settings are changed only after repeated overflows were measured on a real listener. HostTuner never guesses sizes.": "Очереди и TCP меняются только после того, как повторные переполнения замерены на настоящем сокете. HostTuner никогда не подбирает размеры наугад.",
+  "Global counters do not name the guilty socket; the application's own backlog must be checked too.": "Общие счётчики не называют виновный сокет; нужно проверить и собственную очередь приложения.",
+  "A test inside a virtual machine checks the mechanism, not real network throughput.": "Проверка внутри виртуальной машины проверяет механизм, а не реальную пропускную способность сети.",
+  "Pinning interrupts to CPUs without measurements can make latency worse.": "Привязка прерываний к ядрам без замеров может увеличить задержку."
  }
 }
