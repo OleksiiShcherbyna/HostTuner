@@ -100,7 +100,9 @@ pub fn register(dir: &Path, login: &str, password: &str, repeat: &str) -> Result
 // in the login keychain on a Mac, and in a private file of the folder elsewhere. Whoever can read
 // that place can open the program, so it is a choice of the person, off unless ticked.
 
-const KEYCHAIN_SERVICE: &str = "com.tunewright.twc";
+const KEYCHAIN_SERVICE: &str = "com.hosttuner.htc";
+/// The name before the rename; a token kept then still opens the program.
+const OLD_KEYCHAIN_SERVICE: &str = "com.tunewright.twc";
 
 fn token_file(dir: &Path) -> PathBuf {
     dir.join("remember.token")
@@ -135,20 +137,24 @@ fn store_token(dir: &Path, token: &str) -> Result<(), String> {
 
 fn load_token(dir: &Path) -> Option<String> {
     if cfg!(target_os = "macos") {
-        let out = std::process::Command::new("security")
-            .args([
-                "find-generic-password",
-                "-a",
-                "remember",
-                "-s",
-                KEYCHAIN_SERVICE,
-                "-w",
-            ])
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        if out.status.success() {
-            return Some(String::from_utf8_lossy(&out.stdout).trim().to_owned());
+        for service in [KEYCHAIN_SERVICE, OLD_KEYCHAIN_SERVICE] {
+            let Ok(out) = std::process::Command::new("security")
+                .args([
+                    "find-generic-password",
+                    "-a",
+                    "remember",
+                    "-s",
+                    service,
+                    "-w",
+                ])
+                .stderr(std::process::Stdio::null())
+                .output()
+            else {
+                break;
+            };
+            if out.status.success() {
+                return Some(String::from_utf8_lossy(&out.stdout).trim().to_owned());
+            }
         }
     }
     std::fs::read_to_string(token_file(dir))
@@ -158,17 +164,13 @@ fn load_token(dir: &Path) -> Option<String> {
 
 fn clear_token(dir: &Path) {
     if cfg!(target_os = "macos") {
-        let _ = std::process::Command::new("security")
-            .args([
-                "delete-generic-password",
-                "-a",
-                "remember",
-                "-s",
-                KEYCHAIN_SERVICE,
-            ])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        for service in [KEYCHAIN_SERVICE, OLD_KEYCHAIN_SERVICE] {
+            let _ = std::process::Command::new("security")
+                .args(["delete-generic-password", "-a", "remember", "-s", service])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
     }
     let _ = std::fs::remove_file(token_file(dir));
 }

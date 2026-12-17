@@ -1,6 +1,6 @@
 //! A repository whose signing key was replaced by its maker: apt then stops reading it. The new
 //! key is taken only from the address HostTuner knows for that maker (or from
-//! `/etc/tunewright/repos.toml`), and only if it contains the very key apt says it is missing.
+//! `/etc/hosttuner/repos.toml`), and only if it contains the very key apt says it is missing.
 use crate::software::{self, Vendor};
 use anyhow::{Context, Result, ensure};
 use std::{

@@ -226,7 +226,7 @@ pub fn store_baseline(root: &Path, measurement: &Measurement) -> anyhow::Result<
     store(root, "baseline.json", measurement)
 }
 fn store(root: &Path, name: &str, measurement: &Measurement) -> anyhow::Result<()> {
-    let dir = root.join("var/lib/tunewright/benchmarks");
+    let dir = root.join("var/lib/hosttuner/benchmarks");
     fs::create_dir_all(&dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
     temp.write_all(&serde_json::to_vec_pretty(measurement)?)?;
@@ -305,7 +305,7 @@ fn cpu_summary(m: &Measurement) -> String {
 pub fn load_pair(root: &Path) -> anyhow::Result<(Measurement, Measurement)> {
     let before = load_baseline(root)?;
     let after: Measurement = serde_json::from_slice(&fs::read(
-        root.join("var/lib/tunewright/benchmarks/after.json"),
+        root.join("var/lib/hosttuner/benchmarks/after.json"),
     )?)?;
     anyhow::ensure!(
         !before.baseline_id.is_empty() && after.baseline_id == before.baseline_id,
@@ -316,7 +316,7 @@ pub fn load_pair(root: &Path) -> anyhow::Result<(Measurement, Measurement)> {
 
 pub fn load_baseline(root: &Path) -> anyhow::Result<Measurement> {
     Ok(serde_json::from_slice(&fs::read(
-        root.join("var/lib/tunewright/benchmarks/baseline.json"),
+        root.join("var/lib/hosttuner/benchmarks/baseline.json"),
     )?)?)
 }
 

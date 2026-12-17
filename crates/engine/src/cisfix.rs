@@ -50,7 +50,7 @@ fn record(root: &Path, id: &str) -> PathBuf {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    under(root, "/var/lib/tunewright/cis").join(name)
+    under(root, "/var/lib/hosttuner/cis").join(name)
 }
 
 pub fn applied(root: &Path, id: &str) -> bool {

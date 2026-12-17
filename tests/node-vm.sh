@@ -13,7 +13,7 @@ ssh_guest 'cat >/tmp/trace-open.so' <"$dir/trace-open.so"
 ssh_guest 'sudo bash -s' <<'GUEST'
 set -uo pipefail
 fail() { echo "FAIL: $*"; exit 1; }
-rm -rf /opt/tw-mock /var/lib/eth /var/lib/tunewright
+rm -rf /opt/tw-mock /var/lib/eth /var/lib/hosttuner
 mkdir -p /opt/tw-mock/bin /var/lib/eth/geth/keystore /var/lib/eth/lh/validators
 echo CANARY-PRIVATE-KEY >/var/lib/eth/geth/keystore/UTC--canary
 echo CANARY-PRIVATE-KEY >/var/lib/eth/lh/validators/voting-keystore.json
@@ -73,13 +73,13 @@ echo "== network gate: unknown network is refused when testnet is declared"
 start_mocks   # no --sepolia flag, so the network is not stated
 if printf 'MEASURE\n' | ht run --profile ethereum-node --cpu-only >/tmp/gate1.log 2>&1; then fail "unknown network was accepted"; fi
 grep -q 'you declared testnet' /tmp/gate1.log || { cat /tmp/gate1.log; fail "no testnet mismatch message"; }
-test ! -e /var/lib/tunewright/benchmarks/baseline.json || fail "baseline was created before the gate"
+test ! -e /var/lib/hosttuner/benchmarks/baseline.json || fail "baseline was created before the gate"
 
 echo "== mainnet needs the typed phrase"
 if printf 'MEASURE\nno\n' | ht run --profile ethereum-node --cpu-only --network mainnet >/tmp/gate2.log 2>&1; then fail "mainnet accepted without phrase"; fi
 grep -q 'WARNING: MAINNET' /tmp/gate2.log || fail "no strong mainnet warning"
 grep -q 'Mainnet was not confirmed' /tmp/gate2.log || fail "no mainnet refusal"
-test ! -e /var/lib/tunewright/benchmarks/baseline.json || fail "baseline was created without mainnet consent"
+test ! -e /var/lib/hosttuner/benchmarks/baseline.json || fail "baseline was created without mainnet consent"
 
 echo "== testnet path: evidence is required, VM has none"
 start_mocks --sepolia
@@ -88,7 +88,7 @@ grep -q 'Required evidence is missing: bare-metal' /tmp/plan.log || { cat /tmp/p
 grep -q 'Required evidence is missing: swap-pressure' /tmp/plan.log || fail "swappiness was not gated by swap evidence"
 grep -q 'There are no suitable changes' /tmp/plan.log || fail "plan should be empty in this VM"
 test "$(sysctl -n vm.swappiness)" = 60 || fail "swappiness changed without evidence"
-rm -rf /var/lib/tunewright
+rm -rf /var/lib/hosttuner
 
 echo "== node metrics before and after"
 printf 'MEASURE\n' | ht bench --node-rpc-port 8545 --node-beacon-port 5052 >/tmp/b1.log 2>&1 || { cat /tmp/b1.log; fail "baseline node bench failed"; }

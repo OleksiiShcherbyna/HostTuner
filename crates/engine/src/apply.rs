@@ -17,7 +17,7 @@ use std::{
 pub(crate) struct OperationLock(fs::File);
 impl OperationLock {
     pub(crate) fn acquire(root: &Path) -> anyhow::Result<Self> {
-        let directory = root.join("var/lib/tunewright");
+        let directory = root.join("var/lib/hosttuner");
         fs::create_dir_all(&directory)?;
         #[cfg(unix)]
         {
@@ -133,7 +133,7 @@ pub fn apply_confirmed(
         std::process::id(),
         NEXT_ID.fetch_add(1, Ordering::Relaxed)
     );
-    let tx_dir = root.join("var/lib/tunewright/transactions");
+    let tx_dir = root.join("var/lib/hosttuner/transactions");
     fs::create_dir_all(&tx_dir)?;
     let mut tx = Transaction {
         id: id.clone(),
@@ -283,7 +283,7 @@ pub fn rollback_only(
     guard: &dyn RollbackGuard,
 ) -> anyhow::Result<(String, Vec<String>)> {
     let _lock = OperationLock::acquire(root)?;
-    let dir = root.join("var/lib/tunewright/transactions");
+    let dir = root.join("var/lib/hosttuner/transactions");
     let id = if requested == "latest" {
         latest_id(&dir)?
     } else {
@@ -351,7 +351,7 @@ fn rollback_unlocked(
     requested: &str,
     guard: &dyn RollbackGuard,
 ) -> anyhow::Result<String> {
-    let dir = root.join("var/lib/tunewright/transactions");
+    let dir = root.join("var/lib/hosttuner/transactions");
     let id = if requested == "latest" {
         latest_id(&dir)?
     } else {
@@ -386,7 +386,7 @@ pub fn confirm(root: &Path, requested: &str, guard: &dyn RollbackGuard) -> anyho
         "A transaction ID is required for confirmation"
     );
     anyhow::ensure!(safe_id(requested), "Invalid transaction ID");
-    let path = root.join(format!("var/lib/tunewright/transactions/{requested}.json"));
+    let path = root.join(format!("var/lib/hosttuner/transactions/{requested}.json"));
     let mut tx: Transaction = serde_json::from_slice(&fs::read(&path)?)?;
     anyhow::ensure!(
         tx.id == requested && (tx.state == "applied" || tx.state == "confirmed"),
@@ -424,7 +424,7 @@ fn rollback_guard_at(
 ) -> anyhow::Result<bool> {
     let _lock = OperationLock::acquire(root)?;
     anyhow::ensure!(safe_id(requested), "Invalid transaction ID");
-    let path = root.join(format!("var/lib/tunewright/transactions/{requested}.json"));
+    let path = root.join(format!("var/lib/hosttuner/transactions/{requested}.json"));
     let tx: Transaction = serde_json::from_slice(&fs::read(path)?)?;
     anyhow::ensure!(
         tx.id == requested,
@@ -750,7 +750,7 @@ mod tests {
         assert_eq!(
             fs::metadata(
                 root.path()
-                    .join(format!("var/lib/tunewright/transactions/{id}.json"))
+                    .join(format!("var/lib/hosttuner/transactions/{id}.json"))
             )
             .unwrap()
             .permissions()
@@ -897,7 +897,7 @@ mod tests {
         let (root, recommendation) = fixture();
         let guard = CountingGuard::default();
         let id = apply_with_guard(root.path(), &[recommendation], true, &guard).unwrap();
-        let tx_dir = root.path().join("var/lib/tunewright/transactions");
+        let tx_dir = root.path().join("var/lib/hosttuner/transactions");
         let mut tx: Transaction =
             serde_json::from_slice(&fs::read(tx_dir.join(format!("{id}.json"))).unwrap()).unwrap();
         tx.deadline_unix = 10;
@@ -922,7 +922,7 @@ mod tests {
         // Simulate the SSH client disappearing: no confirm call is made, but the
         // systemd-owned timer remains armed and can invoke the guard command.
         assert_eq!(guard.arms.load(std::sync::atomic::Ordering::SeqCst), 1);
-        let tx_dir = root.path().join("var/lib/tunewright/transactions");
+        let tx_dir = root.path().join("var/lib/hosttuner/transactions");
         let mut tx: Transaction =
             serde_json::from_slice(&fs::read(tx_dir.join(format!("{id}.json"))).unwrap()).unwrap();
         tx.deadline_unix = 10;
@@ -943,7 +943,7 @@ mod tests {
         let guard = CountingGuard::default();
         let id = apply_with_guard(root.path(), &[recommendation], true, &guard).unwrap();
         assert_eq!(confirm(root.path(), &id, &guard).unwrap(), id);
-        let tx_dir = root.path().join("var/lib/tunewright/transactions");
+        let tx_dir = root.path().join("var/lib/hosttuner/transactions");
         let mut tx: Transaction =
             serde_json::from_slice(&fs::read(tx_dir.join(format!("{id}.json"))).unwrap()).unwrap();
         tx.deadline_unix = 1;
@@ -1015,7 +1015,7 @@ mod tests {
                 inode: None,
             }],
         };
-        let tx_dir = root.path().join("var/lib/tunewright/transactions");
+        let tx_dir = root.path().join("var/lib/hosttuner/transactions");
         fs::create_dir_all(&tx_dir).unwrap();
         save_transaction(&tx_dir, &tx).unwrap(); // durable undo record precedes mutation
         let config = config_path(root.path(), &recommendation.id)
@@ -1095,7 +1095,7 @@ mod tests {
         let tx: Transaction = serde_json::from_slice(
             &fs::read(
                 root.path()
-                    .join(format!("var/lib/tunewright/transactions/{id}.json")),
+                    .join(format!("var/lib/hosttuner/transactions/{id}.json")),
             )
             .unwrap(),
         )
@@ -1236,7 +1236,7 @@ mod tests {
     }
 
     fn set_deadline(root: &Path, id: &str, deadline: u64) {
-        let path = root.join(format!("var/lib/tunewright/transactions/{id}.json"));
+        let path = root.join(format!("var/lib/hosttuner/transactions/{id}.json"));
         let mut tx: Transaction = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         tx.deadline_unix = deadline;
         save_transaction(path.parent().unwrap(), &tx).unwrap();

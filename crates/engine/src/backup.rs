@@ -11,8 +11,8 @@ use std::{
     process::{Command, Stdio},
 };
 
-pub const DIR: &str = "/var/backups/tunewright";
-const SCRIPT: &str = "/usr/local/lib/tunewright/backup.sh";
+pub const DIR: &str = "/var/backups/hosttuner";
+const SCRIPT: &str = "/usr/local/lib/hosttuner/backup.sh";
 const SERVICE: &str = "/etc/systemd/system/tunewright-backup.service";
 const TIMER: &str = "/etc/systemd/system/tunewright-backup.timer";
 
@@ -54,8 +54,8 @@ pub fn valid_path(path: &str) -> bool {
         && !Path::new(path).starts_with(DIR)
 }
 
-const KEY: &str = "/etc/tunewright/backup_key";
-const S3_CONF: &str = "/etc/tunewright/backup-s3.conf";
+const KEY: &str = "/etc/hosttuner/backup_key";
+const S3_CONF: &str = "/etc/hosttuner/backup-s3.conf";
 
 /// A place for the copies that are kept off this server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,7 +172,7 @@ pub fn script(paths: &[String], keep: u32, databases: bool, to: Option<&Destinat
         ("", "")
     };
     format!(
-        "#!/bin/sh\n# Written by Tunewright.\nset -eu\numask 077\nd={DIR}\nmkdir -p \"$d\"\n\
+        "#!/bin/sh\n# Written by HostTuner.\nset -eu\numask 077\nd={DIR}\nmkdir -p \"$d\"\n\
          failed=0\n{dumps}\
          f=\"$d/backup-$(date -u +%Y%m%d-%H%M%S).tar.gz\"\n\
          # 1 means a file changed while it was read: the archive is still whole.\n\
@@ -216,12 +216,12 @@ pub fn set_up(
         ensure!(valid_path(p), "`{p}` cannot be backed up this way");
         ensure!(Path::new(p).exists(), "{p} is not there");
     }
-    fs::create_dir_all("/usr/local/lib/tunewright")?;
+    fs::create_dir_all("/usr/local/lib/hosttuner")?;
     fs::create_dir_all(DIR)?;
     fs::set_permissions(DIR, fs::Permissions::from_mode(0o700))?;
     let target = (!to.is_empty()).then(|| destination(to)).transpose()?;
     if let Some(target) = &target {
-        fs::create_dir_all("/etc/tunewright")?;
+        fs::create_dir_all("/etc/hosttuner")?;
         match target {
             Destination::Ssh { .. } => {
                 if !Path::new(KEY).is_file() {
@@ -451,7 +451,7 @@ mod tests {
             "/proc/1",
             "/var",
             "/var/backups",
-            "/var/backups/tunewright/x",
+            "/var/backups/hosttuner/x",
             "etc",
             "/srv/a'; rm -rf /",
             "/srv/../etc",

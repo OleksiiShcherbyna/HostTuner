@@ -29,6 +29,7 @@ pub mod kernel;
 pub mod logrotate;
 pub mod lowlat;
 pub mod metrics;
+pub mod migrate;
 pub mod monitor;
 pub mod nettools;
 pub mod network_guard;

@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-const STATE: &str = "/var/lib/tunewright/compose";
+const STATE: &str = "/var/lib/hosttuner/compose";
 const LARGEST: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

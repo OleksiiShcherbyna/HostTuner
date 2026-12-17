@@ -13,7 +13,7 @@ const CLOUDS: &str = "Clouds and infrastructure";
 const CUSTOM: &str = "Your repositories";
 
 /// Repositories added by the administrator of this server.
-pub const CUSTOM_FILE: &str = "/etc/tunewright/repos.toml";
+pub const CUSTOM_FILE: &str = "/etc/hosttuner/repos.toml";
 
 /// Snap packages for tools whose maker publishes no apt repository:
 /// (name, apt package that replaces it where one exists, description, program it provides)
@@ -273,7 +273,7 @@ pub fn repository_files(vendor: &Vendor, release: &str, armored: bool) -> [(Path
                 vendor.id
             )),
             format!(
-                "# Managed by Tunewright\ndeb [signed-by={key}] {} {}\n",
+                "# Managed by HostTuner\ndeb [signed-by={key}] {} {}\n",
                 vendor.url,
                 vendor.source.replace("{codename}", release)
             ),

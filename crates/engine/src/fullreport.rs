@@ -24,7 +24,7 @@ pub fn collect(root: &std::path::Path, profile: &str) -> anyhow::Result<String> 
     let host = crate::scan_host();
     let p = crate::profiles::load(
         profile,
-        &[std::path::PathBuf::from("/etc/tunewright/profiles")],
+        &[std::path::PathBuf::from("/etc/hosttuner/profiles")],
     )?;
     let plan = crate::build_plan(&p, &host);
     let facts = audit::gather(root);

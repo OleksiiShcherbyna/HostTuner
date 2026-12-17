@@ -11,9 +11,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const NOTIFY: &str = "/etc/tunewright/notify.toml";
-const RULES: &str = "/etc/tunewright/alerts.toml";
-const STATE: &str = "/var/lib/tunewright/alerts.json";
+const NOTIFY: &str = "/etc/hosttuner/notify.toml";
+const RULES: &str = "/etc/hosttuner/alerts.toml";
+const STATE: &str = "/var/lib/hosttuner/alerts.json";
 const SERVICE: &str = "/etc/systemd/system/tunewright-alerts.service";
 const TIMER: &str = "/etc/systemd/system/tunewright-alerts.timer";
 

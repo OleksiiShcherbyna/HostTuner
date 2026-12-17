@@ -119,7 +119,7 @@ pub fn load_profile(name: &str) -> anyhow::Result<Profile> {
     if id == "common" {
         return profiles::builtin(id);
     }
-    profiles::load(id, &["/etc/tunewright/profiles".into()])
+    profiles::load(id, &["/etc/hosttuner/profiles".into()])
 }
 
 pub struct Settings {
@@ -454,7 +454,7 @@ mod tests {
         let result = run("low-latency", &settings, &mut "no\n".as_bytes(), &mut out);
         // On an unsupported host stopping is also safe; in both cases nothing is written.
         assert!(result.is_err());
-        assert!(!dir.path().join("var/lib/tunewright").exists());
+        assert!(!dir.path().join("var/lib/hosttuner").exists());
     }
 
     #[test]

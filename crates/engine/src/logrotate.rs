@@ -143,7 +143,7 @@ fn rule_file(path: &str) -> String {
 pub fn rule(path: &str, su: Option<(u32, u32)>) -> String {
     let su = su.map_or(String::new(), |(u, g)| format!("    su #{u} #{g}\n"));
     format!(
-        "# Written by Tunewright.\n{path} {{\n{su}    daily\n    maxsize 100M\n    rotate 7\n    \
+        "# Written by HostTuner.\n{path} {{\n{su}    daily\n    maxsize 100M\n    rotate 7\n    \
          compress\n    delaycompress\n    missingok\n    notifempty\n    copytruncate\n}}\n"
     )
 }

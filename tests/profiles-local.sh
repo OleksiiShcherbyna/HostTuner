@@ -42,7 +42,7 @@ file=/etc/sysctl.d/91-tunewright-low-latency.conf
 before() {
   install -m 0755 "$repo/target/release/ht" /usr/local/bin/ht
   echo "== 1 listen backlog: apply with a full queue, confirm, survive a reboot, roll back"
-  need "start the full-queue listener" "rm -rf /var/lib/tunewright /var/lib/tw-test; mkdir -p /var/lib/tw-test; cd /var/lib/tw-test; cat /proc/sys/kernel/random/boot_id >boot; sysctl -w net.core.somaxconn=128 vm.swappiness=60 >/dev/null; echo MEASURE | ht bench --cpu-only >/dev/null; cat >pressure.py <<'PY'
+  need "start the full-queue listener" "rm -rf /var/lib/hosttuner /var/lib/tw-test; mkdir -p /var/lib/tw-test; cd /var/lib/tw-test; cat /proc/sys/kernel/random/boot_id >boot; sysctl -w net.core.somaxconn=128 vm.swappiness=60 >/dev/null; echo MEASURE | ht bench --cpu-only >/dev/null; cat >pressure.py <<'PY'
 import socket,time
 s=socket.socket()
 s.bind(('127.0.0.1',18443))
@@ -73,13 +73,13 @@ after() {
   local id
   id=$(cat /var/lib/tw-test/id) || { echo "FAIL: run \`$0 before\` first"; exit 1; }
   need "the guest really rebooted" "for i in \$(seq 1 60); do systemctl is-active --quiet systemd-sysctl.service && break; sleep 2; done; test \"\$(cat /proc/sys/kernel/random/boot_id)\" != \"\$(cat /var/lib/tw-test/boot)\""
-  need "setting survived the reboot, timer gone, state confirmed" "echo \"somaxconn=\$(sysctl -n net.core.somaxconn)\"; ls /etc/systemd/system/ | grep tunewright; grep '\"state\"' /var/lib/tunewright/transactions/$id.json; systemctl status systemd-sysctl.service --no-pager | tail -5; test \"\$(sysctl -n net.core.somaxconn)\" = 4096 && test ! -e /etc/systemd/system/tunewright-rollback-$id.timer && grep -q '\"state\": \"confirmed\"' /var/lib/tunewright/transactions/$id.json"
+  need "setting survived the reboot, timer gone, state confirmed" "echo \"somaxconn=\$(sysctl -n net.core.somaxconn)\"; ls /etc/systemd/system/ | grep tunewright; grep '\"state\"' /var/lib/hosttuner/transactions/$id.json; systemctl status systemd-sysctl.service --no-pager | tail -5; test \"\$(sysctl -n net.core.somaxconn)\" = 4096 && test ! -e /etc/systemd/system/tunewright-rollback-$id.timer && grep -q '\"state\": \"confirmed\"' /var/lib/hosttuner/transactions/$id.json"
   need "rollback after the reboot" "ht rollback $id; test \"\$(sysctl -n net.core.somaxconn)\" = 128 && test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf"
   echo "PASS confirm, reboot and rollback"
 
   gcc -shared -fPIC -O2 -o /tmp/fault.so "$repo/tests/fail-scheduler.c" -ldl || { echo "FAIL: could not build tests/fail-scheduler.c"; exit 1; }
-  mkdir -p /etc/tunewright/profiles
-  sed 's/reboot_required = false/reboot_required = true/g' "$repo/profiles/low-latency.toml" >/etc/tunewright/profiles/reboot-test.toml
+  mkdir -p /etc/hosttuner/profiles
+  sed 's/reboot_required = false/reboot_required = true/g' "$repo/profiles/low-latency.toml" >/etc/hosttuner/profiles/reboot-test.toml
 
   echo "== 2 a foreign sysctl file wins: the plan reports it and nothing is applied"
   need "fresh baseline" "cd /var/lib/tw-test; sysctl -w vm.swappiness=60 >/dev/null; echo MEASURE | ht bench --cpu-only >/dev/null"
@@ -113,7 +113,7 @@ after() {
   need "schedulers reset" "for f in /sys/block/[sv]d*/queue/scheduler; do echo none >\$f || exit 1; done"
   need "mid-package failure is fully undone" "snap(){ cat /proc/sys/vm/swappiness /sys/block/[sv]d*/queue/scheduler; }; snap >/tmp/before; printf 'APPLY\n' | LD_PRELOAD=/tmp/fault.so ht apply low-latency >/tmp/fault 2>&1 && exit 1; grep -qF 'The original state was restored' /tmp/fault && grep -q 'queue/scheduler' /tmp/fault && snap >/tmp/after && cmp /tmp/before /tmp/after && test ! -e $file"
   echo "PASS mid-package rollback"
-  need "cleanup" "rm -f /etc/tunewright/profiles/reboot-test.toml /tmp/fault.so"
+  need "cleanup" "rm -f /etc/hosttuner/profiles/reboot-test.toml /tmp/fault.so"
   echo "PASS profiles"
 }
 

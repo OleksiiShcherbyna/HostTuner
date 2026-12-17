@@ -159,7 +159,7 @@ pub fn explain(p: &Profile, scan: &crate::HostScan) -> String {
         out.push_str("\nNote: the profile lists no sources. A setting without a source is hard to justify.\n");
     }
     if builtin(&p.id).is_ok() && p.extends.is_none() {
-        out.push_str("\nNote: this id is a built-in profile; a file in /etc/tunewright/profiles/ replaces it.\n");
+        out.push_str("\nNote: this id is a built-in profile; a file in /etc/hosttuner/profiles/ replaces it.\n");
     }
     out
 }

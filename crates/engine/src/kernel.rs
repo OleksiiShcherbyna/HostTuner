@@ -266,7 +266,7 @@ pub struct State {
 }
 
 fn state_path(root: &Path) -> PathBuf {
-    root.join("var/lib/tunewright/kernel/state.json")
+    root.join("var/lib/hosttuner/kernel/state.json")
 }
 pub fn load_state(root: &Path) -> Option<State> {
     serde_json::from_slice(&fs::read(state_path(root)).ok()?).ok()

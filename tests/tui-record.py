@@ -40,7 +40,7 @@ def reboot_prompt():
     settle(4)
     if b'manual' in bytes(raw[-4000:]) and b'reboot' in bytes(raw[-4000:]):
         key('R')
-B = '/var/lib/tunewright/benchmarks/'
+B = '/var/lib/hosttuner/benchmarks/'
 until(lambda: b'listening ports' in raw, 'background check finished', 900)
 settle(2); mark('start')
 for _ in range(3): key('\x1b[B', 0.6)

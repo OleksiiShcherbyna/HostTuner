@@ -206,7 +206,12 @@ fn release(vm: &Vm, log: &mut Log) -> Result<()> {
         "a modified copy must fail the checksum",
     )?;
     log.pass("checksum accepts the release and rejects a modified copy");
-    need(&vm.sudo(&format!("install -m 0755 /home/twtest/rel/{name} /usr/local/bin/ht && rm -rf /var/lib/tunewright"))?, "install")?;
+    need(
+        &vm.sudo(&format!(
+            "install -m 0755 /home/twtest/rel/{name} /usr/local/bin/ht && rm -rf /var/lib/hosttuner"
+        ))?,
+        "install",
+    )?;
     need_has(
         &vm.run_plain("ht --version")?,
         &format!("ht {version}"),
@@ -258,7 +263,7 @@ fn release(vm: &Vm, log: &mut Log) -> Result<()> {
     ensure!(swappiness(vm)? == "60", "not restored");
     need(
         &vm.sudo(
-            "test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf && rm -rf /var/lib/tunewright",
+            "test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf && rm -rf /var/lib/hosttuner",
         )?,
         "file removed",
     )?;
@@ -289,7 +294,7 @@ fn fix(vm: &Vm, log: &mut Log) -> Result<()> {
     let pw_file = "/etc/ssh/sshd_config.d/00-tunewright-ssh-password-off.conf";
     log.step("1 prepare weak settings; refusal without key-login evidence");
     need(
-        &vm.sudo("rm -rf /var/lib/tunewright /etc/ssh/sshd_config.d/00-tunewright-* /etc/ssh/sshd_config.d/00-aaa.conf; printf 'PermitRootLogin yes\\nPasswordAuthentication yes\\nKbdInteractiveAuthentication yes\\n' >/etc/ssh/sshd_config.d/10-test.conf; systemctl reload ssh 2>/dev/null || systemctl reload sshd")?,
+        &vm.sudo("rm -rf /var/lib/hosttuner /etc/ssh/sshd_config.d/00-tunewright-* /etc/ssh/sshd_config.d/00-aaa.conf; printf 'PermitRootLogin yes\\nPasswordAuthentication yes\\nKbdInteractiveAuthentication yes\\n' >/etc/ssh/sshd_config.d/10-test.conf; systemctl reload ssh 2>/dev/null || systemctl reload sshd")?,
         "prepare",
     )?;
     let (root_now, pass_now) = (
@@ -434,7 +439,7 @@ fn fix(vm: &Vm, log: &mut Log) -> Result<()> {
         &vm.sudo(&format!("test ! -e {root_file}"))?,
         "file removed by the timer",
     )?;
-    need(&vm.sudo(&format!("for i in $(seq 1 20); do grep -q rolled_back /var/lib/tunewright/fixes/{a}.json && exit 0; sleep 1; done; exit 1"))?, "journal state rolled_back")?;
+    need(&vm.sudo(&format!("for i in $(seq 1 20); do grep -q rolled_back /var/lib/hosttuner/fixes/{a}.json && exit 0; sleep 1; done; exit 1"))?, "journal state rolled_back")?;
     ensure!(
         sshd(vm, "passwordauthentication")? == "no",
         "the confirmed fix was undone too"
@@ -600,7 +605,7 @@ fn kernel(vm: &Vm, log: &mut Log) -> Result<()> {
     };
 
     log.step("1 install a second distribution kernel and set up grub like an administrator would");
-    need(&ht("rm -rf /var/lib/tunewright")?, "clean state")?;
+    need(&ht("rm -rf /var/lib/hosttuner")?, "clean state")?;
     let old = ht("uname -r")?.stdout.trim().to_owned();
     need(
         &ht("DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1")?,
@@ -645,7 +650,7 @@ fn kernel(vm: &Vm, log: &mut Log) -> Result<()> {
     // Test seam: a real package writes this state through `ht kernel install` (unit-tested).
     need(
         &ht(&format!(
-            "mkdir -p /var/lib/tunewright/kernel && printf '{{\"candidate\":\"{cand}\",\"state\":\"installed\",\"previous_default\":null,\"trial_entry\":null,\"trial_requested_unix\":0}}' >/var/lib/tunewright/kernel/state.json"
+            "mkdir -p /var/lib/hosttuner/kernel && printf '{{\"candidate\":\"{cand}\",\"state\":\"installed\",\"previous_default\":null,\"trial_entry\":null,\"trial_requested_unix\":0}}' >/var/lib/hosttuner/kernel/state.json"
         ))?,
         "candidate state",
     )?;
@@ -745,14 +750,14 @@ fn kernel(vm: &Vm, log: &mut Log) -> Result<()> {
     Ok(())
 }
 
-const BASELINE: &str = "/var/lib/tunewright/benchmarks/baseline.json";
+const BASELINE: &str = "/var/lib/hosttuner/benchmarks/baseline.json";
 const SWAP_CONF: &str = "/etc/sysctl.d/91-tunewright-low-latency.conf";
 
 /// `ht run`: the full guided path, refusals and the rollback, with typed consent words.
 fn run_path(vm: &Vm, log: &mut Log) -> Result<()> {
     vm.push(Path::new("target/release/ht"), "/usr/local/bin/ht", "0755")?;
     need(
-        &vm.sudo("rm -rf /var/lib/tunewright; sysctl -w vm.swappiness=60 >/dev/null")?,
+        &vm.sudo("rm -rf /var/lib/hosttuner; sysctl -w vm.swappiness=60 >/dev/null")?,
         "start state",
     )?;
 
@@ -871,7 +876,7 @@ fn profiles(vm: &Vm, log: &mut Log) -> Result<()> {
     log.step("1 listen backlog: apply with a full queue, confirm, survive a reboot, roll back");
     need(
         &vm.sudo(&format!(
-            "rm -rf /var/lib/tunewright /var/lib/tw-test; mkdir -p /var/lib/tw-test; cd /var/lib/tw-test; cat /proc/sys/kernel/random/boot_id >boot; sysctl -w net.core.somaxconn=128 vm.swappiness=60 >/dev/null; echo MEASURE | ht bench --cpu-only >/dev/null; cat >pressure.py <<'PY'\n{PRESSURE}PY\nsystemd-run --quiet --unit=tw-pressure /usr/bin/python3 /var/lib/tw-test/pressure.py; sleep 3"
+            "rm -rf /var/lib/hosttuner /var/lib/tw-test; mkdir -p /var/lib/tw-test; cd /var/lib/tw-test; cat /proc/sys/kernel/random/boot_id >boot; sysctl -w net.core.somaxconn=128 vm.swappiness=60 >/dev/null; echo MEASURE | ht bench --cpu-only >/dev/null; cat >pressure.py <<'PY'\n{PRESSURE}PY\nsystemd-run --quiet --unit=tw-pressure /usr/bin/python3 /var/lib/tw-test/pressure.py; sleep 3"
         ))?,
         "start the full-queue listener",
     )?;
@@ -893,7 +898,7 @@ fn profiles(vm: &Vm, log: &mut Log) -> Result<()> {
     )?;
     need(
         &vm.sudo(&format!(
-            "echo \"somaxconn=$(sysctl -n net.core.somaxconn)\"; ls /etc/systemd/system/ | grep tunewright; grep '\"state\"' /var/lib/tunewright/transactions/{id}.json; systemctl status systemd-sysctl.service --no-pager | tail -5; test \"$(sysctl -n net.core.somaxconn)\" = 4096 && test ! -e /etc/systemd/system/tunewright-rollback-{id}.timer && grep -q '\"state\": \"confirmed\"' /var/lib/tunewright/transactions/{id}.json"
+            "echo \"somaxconn=$(sysctl -n net.core.somaxconn)\"; ls /etc/systemd/system/ | grep tunewright; grep '\"state\"' /var/lib/hosttuner/transactions/{id}.json; systemctl status systemd-sysctl.service --no-pager | tail -5; test \"$(sysctl -n net.core.somaxconn)\" = 4096 && test ! -e /etc/systemd/system/tunewright-rollback-{id}.timer && grep -q '\"state\": \"confirmed\"' /var/lib/hosttuner/transactions/{id}.json"
         ))?,
         "setting survived the reboot, timer gone, state confirmed",
     )?;
@@ -922,7 +927,7 @@ fn profiles(vm: &Vm, log: &mut Log) -> Result<()> {
     )?;
     vm.push(
         &reboot_profile,
-        "/etc/tunewright/profiles/reboot-test.toml",
+        "/etc/hosttuner/profiles/reboot-test.toml",
         "0644",
     )?;
     let _ = fs::remove_dir_all(&tmp);
@@ -998,7 +1003,7 @@ fn profiles(vm: &Vm, log: &mut Log) -> Result<()> {
     )?;
     log.pass("mid-package rollback");
     need(
-        &vm.sudo("rm -f /etc/tunewright/profiles/reboot-test.toml /tmp/fault.so")?,
+        &vm.sudo("rm -f /etc/hosttuner/profiles/reboot-test.toml /tmp/fault.so")?,
         "cleanup",
     )?;
     Ok(())
@@ -1029,7 +1034,7 @@ fn node(vm: &Vm, log: &mut Log) -> Result<()> {
         "0755",
     )?;
     need(
-        &vm.sudo("rm -rf /var/lib/eth /var/lib/tunewright; mkdir -p /var/lib/eth/geth/keystore /var/lib/eth/lh/validators; echo CANARY-PRIVATE-KEY >/var/lib/eth/geth/keystore/UTC--canary; echo CANARY-PRIVATE-KEY >/var/lib/eth/lh/validators/voting-keystore.json; sysctl -w vm.swappiness=60 >/dev/null")?,
+        &vm.sudo("rm -rf /var/lib/eth /var/lib/hosttuner; mkdir -p /var/lib/eth/geth/keystore /var/lib/eth/lh/validators; echo CANARY-PRIVATE-KEY >/var/lib/eth/geth/keystore/UTC--canary; echo CANARY-PRIVATE-KEY >/var/lib/eth/lh/validators/voting-keystore.json; sysctl -w vm.swappiness=60 >/dev/null")?,
         "canary key files",
     )?;
     let start_mocks = |flag: &str| -> Result<()> {
@@ -1133,7 +1138,7 @@ fn node(vm: &Vm, log: &mut Log) -> Result<()> {
         swappiness(vm)? == "60",
         "swappiness changed without evidence"
     );
-    need(&vm.sudo("rm -rf /var/lib/tunewright")?, "reset")?;
+    need(&vm.sudo("rm -rf /var/lib/hosttuner")?, "reset")?;
     log.pass("evidence gating on a node profile");
 
     log.step("5 node metrics before and after");
@@ -1223,7 +1228,7 @@ fn reboot_prompt(term: &mut crate::pty::Term) -> Result<()> {
 fn tui_flow(vm: &Vm, log: &mut Log) -> Result<()> {
     vm.push(Path::new("target/release/ht"), "/usr/local/bin/ht", "0755")?;
     need(
-        &vm.sudo("rm -rf /var/lib/tunewright; sysctl -w vm.swappiness=60 >/dev/null")?,
+        &vm.sudo("rm -rf /var/lib/hosttuner; sysctl -w vm.swappiness=60 >/dev/null")?,
         "start state",
     )?;
     let sw_is = |want: &'static str| move || -> Result<bool> { Ok(swappiness(vm)? == want) };
@@ -1321,7 +1326,7 @@ fn bench(vm: &Vm, log: &mut Log) -> Result<()> {
     vm.push(Path::new("target/release/ht"), "/usr/local/bin/ht", "0755")?;
     let args = "--pgbench-db twbench --wrk-url http://127.0.0.1:18080/ --iperf-peer 127.0.0.1 --fio-scratch";
     need(
-        &vm.sudo("rm -rf /var/lib/tunewright; sysctl -w vm.swappiness=60 >/dev/null")?,
+        &vm.sudo("rm -rf /var/lib/hosttuner; sysctl -w vm.swappiness=60 >/dev/null")?,
         "start state",
     )?;
 
@@ -1446,7 +1451,7 @@ fn show(vm: &Vm, log: &mut Log) -> Result<()> {
     fs::create_dir_all(&out_dir)?;
     let name = vm.distro.name;
     need(
-        &vm.sudo("sysctl -w vm.swappiness=60 >/dev/null; rm -rf /var/lib/tunewright")?,
+        &vm.sudo("sysctl -w vm.swappiness=60 >/dev/null; rm -rf /var/lib/hosttuner")?,
         "start state",
     )?;
 
@@ -1457,7 +1462,7 @@ fn show(vm: &Vm, log: &mut Log) -> Result<()> {
     let id = id_after(&run.stdout, "sudo ht rollback ")?;
     need(
         &vm.sudo(&format!(
-            "ht rollback {id} >/dev/null; rm -rf /var/lib/tunewright"
+            "ht rollback {id} >/dev/null; rm -rf /var/lib/hosttuner"
         ))?,
         "rollback",
     )?;
@@ -1468,7 +1473,7 @@ fn show(vm: &Vm, log: &mut Log) -> Result<()> {
     let mut t = start_tui_size(vm, 48, 170)?;
     let have = |f: &str| -> Result<bool> {
         Ok(vm
-            .sudo(&format!("test -e /var/lib/tunewright/benchmarks/{f}"))?
+            .sudo(&format!("test -e /var/lib/hosttuner/benchmarks/{f}"))?
             .ok())
     };
     let sw_is = |want: &'static str| move || -> Result<bool> { Ok(swappiness(vm)? == want) };
@@ -1534,7 +1539,7 @@ fn show(vm: &Vm, log: &mut Log) -> Result<()> {
         serde_json::to_string(&serde_json::json!({"rows": 48, "cols": 170, "marks": marks}))?,
     )?;
     need(
-        &vm.sudo("rm -rf /var/lib/tunewright; sysctl -w vm.swappiness=60 >/dev/null")?,
+        &vm.sudo("rm -rf /var/lib/hosttuner; sysctl -w vm.swappiness=60 >/dev/null")?,
         "cleanup",
     )?;
     log.pass(&format!("recorded {} bytes", t.raw.len()));

@@ -70,7 +70,7 @@ pub fn history(root: &Path) -> Vec<Change> {
             .unwrap_or(0)
     };
     let mut out = Vec::new();
-    for v in read_json_dir(&root.join("var/lib/tunewright/transactions")) {
+    for v in read_json_dir(&root.join("var/lib/hosttuner/transactions")) {
         let id = text(&v, "id");
         out.push(Change {
             kind: Kind::Settings,
@@ -193,7 +193,7 @@ pub fn backup_before_upgrade() -> Result<PathBuf> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
-    let dir = PathBuf::from(format!("/var/backups/tunewright/{stamp}"));
+    let dir = PathBuf::from(format!("/var/backups/hosttuner/{stamp}"));
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -219,7 +219,7 @@ pub fn backup_before_upgrade() -> Result<PathBuf> {
     );
     fs::set_permissions(&archive, fs::Permissions::from_mode(0o600))?;
     // Each copy of /etc takes space: keep the five newest.
-    if let Ok(entries) = fs::read_dir("/var/backups/tunewright") {
+    if let Ok(entries) = fs::read_dir("/var/backups/hosttuner") {
         let mut old: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
         old.sort();
         for path in old.iter().rev().skip(5) {
@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn history_reads_both_journals_newest_first() {
         let root = tempfile::tempdir().unwrap();
-        let tx = root.path().join("var/lib/tunewright/transactions");
+        let tx = root.path().join("var/lib/hosttuner/transactions");
         fs::create_dir_all(&tx).unwrap();
         fs::write(
             tx.join("1000-1.json"),

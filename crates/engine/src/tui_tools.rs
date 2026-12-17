@@ -32,6 +32,7 @@ pub enum Tool {
     Tree,
     People,
     Files,
+    Timers,
 }
 
 pub struct Item {
@@ -99,6 +100,9 @@ fn about(tool: Tool) -> &'static str {
         }
         Tool::Files => {
             "Files of the server. Enter opens, Backspace goes up. n new folder, m move, c copy, p permissions, d delete."
+        }
+        Tool::Timers => {
+            "What runs by itself: systemd timers and cron jobs. Enter runs a timer now, o switches it off or on."
         }
         Tool::People => {
             "Who can get in. Enter switches an account off or on, o gives or takes sudo. New users: sudo ht account add."
@@ -519,6 +523,7 @@ impl ToolScreen {
             ),
             Tool::Services => ("Services", "systemd does not answer."),
             Tool::People => ("People", "Nobody to show."),
+            Tool::Timers => ("Schedule", "No timers and no cron jobs."),
             Tool::Files => ("Files", "Empty. n makes a folder, Backspace goes up."),
         };
         let rows = Layout::default()

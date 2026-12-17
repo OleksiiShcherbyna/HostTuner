@@ -310,7 +310,7 @@ pub struct Running {
 /// program or losing the SSH connection does not interrupt dpkg half way.
 pub fn start(action: &Action) -> Result<Running> {
     crate::tui::ensure_root()?;
-    let dir = Path::new("/var/log/tunewright");
+    let dir = Path::new("/var/log/hosttuner");
     fs::create_dir_all(dir)?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?

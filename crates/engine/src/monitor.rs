@@ -7,7 +7,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-const CONFIG: &str = "/etc/tunewright/notify.toml";
+const CONFIG: &str = "/etc/hosttuner/notify.toml";
 const SERVICE: &str = "/etc/systemd/system/tunewright-check.service";
 const TIMER: &str = "/etc/systemd/system/tunewright-check.timer";
 

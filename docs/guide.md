@@ -9,7 +9,7 @@ their makers' official repositories, connected only after you confirm and pinned
 cannot replace the distribution's packages. On Ubuntu the AWS CLI is Amazon's official snap; on
 Debian it is the `awscli` package.
 
-To offer packages from another repository, describe it in `/etc/tunewright/repos.toml` (owned by
+To offer packages from another repository, describe it in `/etc/hosttuner/repos.toml` (owned by
 root, not writable by others):
 
 ```toml
@@ -32,7 +32,7 @@ sudo ht history               # what was changed and how to undo it
 ```
 
 `ht check --notify` (used by the timer) sends a message only when something needs attention.
-Set the destination in `/etc/tunewright/notify.toml`, owned by root with `chmod 600`:
+Set the destination in `/etc/hosttuner/notify.toml`, owned by root with `chmod 600`:
 
 ```toml
 telegram_token = "123456:your-bot-token"
@@ -111,7 +111,7 @@ sudo ht bench --after            # compare a measurement after the changes
 sudo ht rollback ID              # restore the previous values
 ```
 
-Profiles live in `/etc/tunewright/profiles/*.toml`; the built-in profiles are a safe fallback. TOML contains only typed rules and an allowlist. Arbitrary shell commands from profiles are never executed.
+Profiles live in `/etc/hosttuner/profiles/*.toml`; the built-in profiles are a safe fallback. TOML contains only typed rules and an allowlist. Arbitrary shell commands from profiles are never executed.
 
 ## The wizard and `ht run`
 
@@ -141,7 +141,7 @@ The text conditions help you decide. The program checks interface availability, 
 
 The plan splits settings into four groups: Apply, Already configured, Not supported, and Dangerous — skipped. Only the Apply group enters the transaction. "Already configured" means the value matches. "Not supported" means the interface or mode is missing. "Dangerous" holds conflicts and changes without enough grounds. If an active TuneD service or its PID file is found, automatic changes are blocked. This check is conservative, including for a PID file left over after a crash.
 
-If a file in `/etc/sysctl.d` already sets a parameter, HostTuner skips it. Before writing, the program checks conflicts again under a lock. It does not replace existing files, even under its own name. On error the steps are undone in reverse order. If someone replaced a created file or changed its content, rollback keeps that file and reports an error; check the content manually and use the transaction ID from the journal in `/var/lib/tunewright/transactions`. The lock protects against parallel HostTuner commands; other programs may still change settings independently.
+If a file in `/etc/sysctl.d` already sets a parameter, HostTuner skips it. Before writing, the program checks conflicts again under a lock. It does not replace existing files, even under its own name. On error the steps are undone in reverse order. If someone replaced a created file or changed its content, rollback keeps that file and reports an error; check the content manually and use the transaction ID from the journal in `/var/lib/hosttuner/transactions`. The lock protects against parallel HostTuner commands; other programs may still change settings independently.
 
 ## What the `low-latency` profile does
 
@@ -184,7 +184,7 @@ sudo ht report --format json > comparison.json
 sudo ht report --format markdown > comparison.md
 ```
 
-Raw data is stored in `/var/lib/tunewright/benchmarks/{baseline,after}.json`. Save the report before taking a new baseline. Every new baseline requires a new repeat measurement. For old files without a pair identifier, run both series again. The export contains system details, addresses and process names; keep it in a private directory.
+Raw data is stored in `/var/lib/hosttuner/benchmarks/{baseline,after}.json`. Save the report before taking a new baseline. Every new baseline requires a new repeat measurement. For old files without a pair identifier, run both series again. The export contains system details, addresses and process names; keep it in a private directory.
 
 For every metric the report shows the median and the range from minimum to maximum. p95 and p99 show the latencies within which 95% and 99% of operations finish. The report gives the medians of these percentiles over the five runs. For sysbench they are approximated from a histogram. Latency is in microseconds. JSON holds individual runs, errors, summaries and verdicts. The "no difference" threshold is ±3%. For latency lower is better, for speed higher is better. This is a simple comparison rule without a test of statistical significance.
 

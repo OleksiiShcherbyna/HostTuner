@@ -39,18 +39,35 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
-// The folder keeps the program's former name, so that saved servers are still found.
+/// Where the saved servers and settings are. A folder that still has the former name of the
+/// program is moved here once, with everything in it.
 pub fn config_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("TWC_CONFIG_DIR") {
         return dir.into();
     }
-    if cfg!(target_os = "macos") {
-        ssh::home().join("Library/Application Support/Tunewright")
-    } else if let Some(dir) = std::env::var_os("APPDATA") {
-        PathBuf::from(dir).join("Tunewright")
-    } else {
-        ssh::home().join(".config/tunewright")
-    }
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let (new, old) = if cfg!(target_os = "macos") {
+            let base = ssh::home().join("Library/Application Support");
+            (base.join("HostTuner"), base.join("Tunewright"))
+        } else if let Some(dir) = std::env::var_os("APPDATA") {
+            let base = PathBuf::from(dir);
+            (base.join("HostTuner"), base.join("Tunewright"))
+        } else {
+            let base = ssh::home().join(".config");
+            (base.join("hosttuner"), base.join("tunewright"))
+        };
+        if !new.exists() && old.is_dir() {
+            let _ = std::fs::rename(&old, &new);
+        }
+        // Where the move was not possible, the old folder is still the one in use.
+        if !new.exists() && old.is_dir() {
+            old
+        } else {
+            new
+        }
+    })
+    .clone()
 }
 
 /// What is written to disk about a server. There is no field for a password.

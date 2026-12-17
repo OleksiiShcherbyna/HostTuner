@@ -25,7 +25,7 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 
 A server collects trouble quietly: password logins left open, updates waiting, a disk filling with logs, a service that died last week. HostTuner finds it, says in plain words what each thing means, and fixes it one step at a time: **you see what will change, and nothing happens until you type a word.**
 
-- **No agent.** No service is installed on your servers. The window copies `ht` there over your own `ssh` and runs it; a copy stays in `/var/lib/tunewright/bin`, writable by root only, so the next task starts at once.
+- **No agent.** No service is installed on your servers. The window copies `ht` there over your own `ssh` and runs it; a copy stays in `/var/lib/hosttuner/bin`, writable by root only, so the next task starts at once.
 - **One file.** `ht` is a static binary: no runtime, no libraries.
 - **For people who are not sysadmins too.** Every tab and screen says what it is for.
 
@@ -106,7 +106,8 @@ The same work on the server itself. Without `sudo` it only looks.
 | `f` | problems and their fixes | `U` / `P` | updates, programs |
 | `D` / `X` | what is slow, what has failed | `S` / `N` | services, people |
 | `B` / `V` | CIS check, updates by CVE | `C` / `T` / `L` | cleanup, folders, logs |
-| `K` / `F` | backups, files | `H` / `w` | history and rollback, report |
+| `K` / `F` | backups, files | `R` | schedule: timers and cron jobs |
+| `H` / `w` | history and rollback, report | | |
 | `Enter`, `m`, `a` | plan, measure, apply | `?` | all keys |
 
 | | |

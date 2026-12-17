@@ -311,7 +311,7 @@ pub fn delete(path: &str) -> Result<String> {
 }
 
 /// Writes new contents into an existing file. Owner and permissions stay; the old version is
-/// kept in `/var/backups/tunewright/edits`, where only root can read it (never beside the
+/// kept in `/var/backups/hosttuner/edits`, where only root can read it (never beside the
 /// file: a web server would hand out a copy of a configuration as plain text).
 pub fn save(path: &str, content: &[u8]) -> Result<String> {
     ensure!(content.len() as u64 <= MAX_VIEW, "The file is too large");
@@ -341,7 +341,7 @@ pub fn save(path: &str, content: &[u8]) -> Result<String> {
 }
 
 fn keep(path: &Path, old: &[u8]) -> Result<PathBuf> {
-    let dir = Path::new("/var/backups/tunewright/edits");
+    let dir = Path::new("/var/backups/hosttuner/edits");
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

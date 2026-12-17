@@ -7,7 +7,7 @@ ssh_guest "sudo date -s @$(date +%s) >/dev/null"
 ssh_guest 'cat >/tmp/newtw && sudo install /tmp/newtw /usr/local/bin/ht' <target/release/ht
 ssh_guest 'cat >/tmp/tui-record.py' <tests/tui-record.py
 out=artifacts/show; mkdir -p "$out"
-ssh_guest 'set -e; sudo sysctl -w vm.swappiness=60 >/dev/null; sudo rm -rf /var/lib/tunewright; printf "MEASURE\nAPPLY\nMEASURE\nKEEP\n" | sudo ht run --profile low-latency --iperf-peer 127.0.0.1 >/tmp/show-run.log 2>&1 || { cat /tmp/show-run.log; exit 1; }; id=$(sed -nE "s/.*sudo ht rollback ([0-9-]+).*/\1/p" /tmp/show-run.log | tail -1); sudo ht rollback "$id" >/dev/null; sudo rm -rf /var/lib/tunewright; test "$(sudo sysctl -n vm.swappiness)" = 60; echo run-ok'
+ssh_guest 'set -e; sudo sysctl -w vm.swappiness=60 >/dev/null; sudo rm -rf /var/lib/hosttuner; printf "MEASURE\nAPPLY\nMEASURE\nKEEP\n" | sudo ht run --profile low-latency --iperf-peer 127.0.0.1 >/tmp/show-run.log 2>&1 || { cat /tmp/show-run.log; exit 1; }; id=$(sed -nE "s/.*sudo ht rollback ([0-9-]+).*/\1/p" /tmp/show-run.log | tail -1); sudo ht rollback "$id" >/dev/null; sudo rm -rf /var/lib/hosttuner; test "$(sudo sysctl -n vm.swappiness)" = 60; echo run-ok'
 ssh_guest 'cat /tmp/show-run.log' >"$out/$distro-run.txt"
 ssh_guest 'sudo python3 /tmp/tui-record.py'
 ssh_guest 'cat /tmp/tui.raw' >"$out/$distro-tui.raw"

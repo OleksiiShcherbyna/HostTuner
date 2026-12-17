@@ -1,7 +1,8 @@
 //! The rows of the maintenance screens (cleanup, baseline, CVE, what has failed, log rotation,
 //! backups, the folder tree) and what each confirmed word does.
 use crate::{
-    accounts, backup, cisfix, cleanup, compliance, cve, disktree, health, logrotate, ops, services,
+    accounts, backup, cisfix, cleanup, compliance, cve, disktree, health, logrotate, ops, schedule,
+    services,
     tui_tools::{Item, Tool},
 };
 use std::path::Path;
@@ -313,6 +314,56 @@ pub fn services() -> Vec<Item> {
         .collect()
 }
 
+fn timers() -> Vec<Item> {
+    let report = schedule::report();
+    let mut items = Vec::new();
+    for t in report.timers {
+        let detail = format!(
+            "Starts: {}\nNext: {}\nLast: {}\n{}",
+            t.activates,
+            if t.next.is_empty() { "-" } else { &t.next },
+            if t.last.is_empty() { "-" } else { &t.last },
+            if t.enabled { "On." } else { "Switched off." }
+        );
+        let label = format!("{}{}", t.unit, if t.enabled { "" } else { "  (off)" });
+        let mut item = can(
+            row(label, detail, t.unit.clone()),
+            "RUN",
+            format!("Run the service of {} now?", t.unit),
+        );
+        if !t.kept {
+            let (word, question) = if t.enabled {
+                (
+                    "OFF",
+                    format!(
+                        "Switch {} off? It will not fire until it is switched on.",
+                        t.unit
+                    ),
+                )
+            } else {
+                ("ON", format!("Switch {} on?", t.unit))
+            };
+            item.more.push(('o', word, question));
+            item.detail
+                .push_str("\n\nEnter: run now\no: switch off or on");
+        }
+        items.push(item);
+    }
+    for j in report.jobs {
+        let detail = format!(
+            "Cron job\nWhen: {}\nUser: {}\nCommand: {}\nWritten in: {}",
+            j.schedule, j.user, j.command, j.source
+        );
+        let label = format!("cron  {}  {}", j.schedule, j.command);
+        let mut item = row(label, detail, j.name.clone());
+        if j.own {
+            item = can(item, "JOB", format!("Remove the job {}?", j.name));
+        }
+        items.push(item);
+    }
+    items
+}
+
 fn people() -> Vec<Item> {
     let found = match accounts::read() {
         Ok(found) => found,
@@ -452,6 +503,7 @@ pub fn items(tool: Tool) -> Vec<Item> {
         Tool::Logs => logs(),
         Tool::Backups => backups(),
         Tool::People => people(),
+        Tool::Timers => timers(),
         _ => Vec::new(),
     }
 }
@@ -513,6 +565,14 @@ pub fn job(tool: Tool, key: String, word: &str) -> Job {
             let action = word.to_ascii_lowercase();
             Box::new(move || {
                 services::control(&action, &key).map(|()| format!("{key}: {action} done."))
+            })
+        }
+        Tool::Timers => {
+            let word = word.to_owned();
+            Box::new(move || match word.as_str() {
+                "RUN" => schedule::run_now(&key),
+                "JOB" => schedule::remove(&key),
+                other => schedule::switch(&key, other == "ON"),
             })
         }
         Tool::People => {

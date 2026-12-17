@@ -11,7 +11,13 @@ use std::{
 const AVAILABLE: &str = "/etc/nginx/sites-available";
 const ENABLED: &str = "/etc/nginx/sites-enabled";
 /// The first line of the files written here; only those are removed here.
-const MARK: &str = "# Written by Tunewright.";
+const MARK: &str = "# Written by HostTuner.";
+/// Sites written before the rename are still ours.
+const OLD_MARK: &str = "# Written by Tunewright.";
+
+fn ours(text: &str) -> bool {
+    text.starts_with(MARK) || text.starts_with(OLD_MARK)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Site {
@@ -65,7 +71,7 @@ fn nginx_sites(text: &str) -> Vec<Site> {
                         domains: Vec::new(),
                         target: String::new(),
                         https: false,
-                        own: text.starts_with(MARK),
+                        own: ours(text),
                     };
                     open = Some((depth, site));
                 }
@@ -323,7 +329,7 @@ pub fn remove(domain: &str) -> Result<String> {
     ensure!(valid_domain(domain), "`{domain}` is not a domain name");
     let file = Path::new(AVAILABLE).join(domain);
     let text = fs::read_to_string(&file).context("This site was not made here")?;
-    ensure!(text.starts_with(MARK), "This site was not made here");
+    ensure!(ours(&text), "This site was not made here");
     let _ = fs::remove_file(Path::new(ENABLED).join(domain));
     fs::remove_file(&file)?;
     run("nginx", &["-t"])?;

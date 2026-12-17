@@ -13,7 +13,9 @@ use std::{
 
 /// Seconds the administrator has to open a new session and confirm.
 pub const CONFIRM_WINDOW: u64 = 300;
-const HEADER: &str = "# Managed by Tunewright. Remove with: ht fix rollback ID\n";
+const HEADER: &str = "# Managed by HostTuner. Remove with: ht fix rollback ID\n";
+/// The first line of files written before the rename.
+const OLD_HEADER: &str = "# Managed by Tunewright. Remove with: tw fix rollback ID\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FixKind {
@@ -334,7 +336,7 @@ fn dropin_path(root: &Path, fix: &str) -> PathBuf {
     root.join(format!("etc/ssh/sshd_config.d/00-tunewright-{fix}.conf"))
 }
 pub(crate) fn journal_dir(root: &Path) -> PathBuf {
-    root.join("var/lib/tunewright/fixes")
+    root.join("var/lib/hosttuner/fixes")
 }
 fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
@@ -346,7 +348,16 @@ fn now_unix() -> u64 {
         .as_secs()
 }
 
-const APT_HEADER: &str = "// Managed by Tunewright. Remove with: ht fix rollback ID\n";
+const APT_HEADER: &str = "// Managed by HostTuner. Remove with: ht fix rollback ID\n";
+const OLD_APT_HEADER: &str = "// Managed by Tunewright. Remove with: tw fix rollback ID\n";
+
+fn ours(text: &str) -> bool {
+    text.starts_with(HEADER) || text.starts_with(OLD_HEADER)
+}
+
+fn ours_apt(text: &str) -> bool {
+    text.starts_with(APT_HEADER) || text.starts_with(OLD_APT_HEADER)
+}
 
 fn apt_path(root: &Path) -> PathBuf {
     root.join("etc/apt/apt.conf.d/52tunewright-auto-upgrades")
@@ -639,7 +650,7 @@ pub fn apply(
     let previous = match fs::read_to_string(&path) {
         Ok(old) => {
             anyhow::ensure!(
-                old.starts_with(HEADER),
+                ours(&old),
                 "Refused: {} exists and was not written by HostTuner",
                 path.display()
             );
@@ -713,7 +724,7 @@ fn apply_auto_updates(root: &Path, fix: &FixInfo) -> anyhow::Result<String> {
     let previous = match fs::read_to_string(&path) {
         Ok(old) => {
             anyhow::ensure!(
-                old.starts_with(APT_HEADER),
+                ours_apt(&old),
                 "Refused: {} exists and was not written by HostTuner",
                 path.display()
             );
@@ -931,9 +942,7 @@ fn rollback_unlocked(
     if kind == FixKind::AutoUpdates {
         if path.exists() {
             anyhow::ensure!(
-                fs::read_to_string(&path)
-                    .unwrap_or_default()
-                    .starts_with(APT_HEADER),
+                ours_apt(&fs::read_to_string(&path).unwrap_or_default()),
                 "Refused: {} was changed by someone else",
                 path.display()
             );
@@ -946,7 +955,7 @@ fn rollback_unlocked(
     if path.exists() {
         let current = fs::read_to_string(&path).unwrap_or_default();
         anyhow::ensure!(
-            current.starts_with(HEADER),
+            ours(&current),
             "Refused: {} was changed by someone else",
             path.display()
         );

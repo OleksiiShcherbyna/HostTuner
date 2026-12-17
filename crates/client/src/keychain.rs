@@ -6,7 +6,9 @@ use std::{
     process::{Command, Stdio},
 };
 
-const SERVICE: &str = "com.tunewright.servers";
+const SERVICE: &str = "com.hosttuner.servers";
+/// What it was called before; passwords kept then are still found, and moved on first use.
+const OLD_SERVICE: &str = "com.tunewright.servers";
 
 /// Values are kept as hex, so no character can change the meaning of a command.
 fn encode(text: &str) -> String {
@@ -79,34 +81,51 @@ pub fn store(key: &str, secret: &str) -> bool {
     }
 }
 
-pub fn load(key: &str) -> Option<String> {
-    let account = account(key);
+fn lookup(service: &str, account: &str) -> Option<String> {
     if cfg!(target_os = "macos") {
         ask(
             "security",
-            &["find-generic-password", "-s", SERVICE, "-a", &account, "-w"],
+            &["find-generic-password", "-s", service, "-a", account, "-w"],
         )
     } else {
         ask(
             "secret-tool",
-            &["lookup", "service", SERVICE, "account", &account],
+            &["lookup", "service", service, "account", account],
         )
     }
 }
 
-pub fn delete(key: &str) {
-    let account = account(key);
+fn remove(service: &str, account: &str) {
     let _ = if cfg!(target_os = "macos") {
         ask(
             "security",
-            &["delete-generic-password", "-s", SERVICE, "-a", &account],
+            &["delete-generic-password", "-s", service, "-a", account],
         )
     } else {
         ask(
             "secret-tool",
-            &["clear", "service", SERVICE, "account", &account],
+            &["clear", "service", service, "account", account],
         )
     };
+}
+
+/// The password kept for `key`. One kept under the former name is moved to the new one.
+pub fn load(key: &str) -> Option<String> {
+    let account = account(key);
+    if let Some(found) = lookup(SERVICE, &account) {
+        return Some(found);
+    }
+    let old = lookup(OLD_SERVICE, &account)?;
+    if store(key, &old) {
+        remove(OLD_SERVICE, &account);
+    }
+    Some(old)
+}
+
+pub fn delete(key: &str) {
+    let account = account(key);
+    remove(SERVICE, &account);
+    remove(OLD_SERVICE, &account);
 }
 
 #[cfg(test)]

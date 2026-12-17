@@ -330,6 +330,7 @@ pub fn run() -> anyhow::Result<()> {
                     ("X / K", "what has failed, backups"),
                     ("N", "people: switch off, sudo"),
                     ("F", "files: browse, move, delete"),
+                    ("R", "schedule: timers and cron jobs"),
                     ("w", "save the report as HTML"),
                     ("f", "fix the problems that were found"),
                     ("Enter", "prepare the plan for the chosen task"),
@@ -589,7 +590,7 @@ pub fn run() -> anyhow::Result<()> {
                 KeyCode::Char('S') if !needs_ssh_confirm => {
                     tool = Some(ToolScreen::new(Tool::Services))
                 }
-                KeyCode::Char(c @ ('C' | 'B' | 'V' | 'X' | 'L' | 'K' | 'T' | 'N' | 'F'))
+                KeyCode::Char(c @ ('C' | 'B' | 'V' | 'X' | 'L' | 'K' | 'T' | 'N' | 'F' | 'R'))
                     if !needs_ssh_confirm =>
                 {
                     tool = Some(ToolScreen::new(match c {
@@ -601,6 +602,7 @@ pub fn run() -> anyhow::Result<()> {
                         'K' => Tool::Backups,
                         'N' => Tool::People,
                         'F' => Tool::Files,
+                        'R' => Tool::Timers,
                         _ => Tool::Tree,
                     }))
                 }

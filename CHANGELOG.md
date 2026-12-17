@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
+- Folders on servers and on your computer now carry the new name: `/var/lib/hosttuner`, `/etc/hosttuner`, `/var/backups/hosttuner`, `/usr/local/lib/hosttuner`, `/var/log/hosttuner`, and the settings folder of the window. The first run moves everything over once and leaves the old name as a link, so rollbacks, backups, timers and older copies keep working. Saved passwords in the keychain are found under the old name and moved on first use.
+- Where `ht` is installed in `/usr/local/bin`, the old `tw` there becomes a link to it, so timers made by older versions run the new program.
+- Files written by the program say "HostTuner"; the ones written before are still recognised as its own.
+- The full-screen terminal program has a Schedule screen on `R`: timers (run now, switch off or on) and cron jobs.
 - Your own command on every ticked server (and so on a whole category): type it or take one of the kept terminal commands, confirm with the list of servers, and read the output under each server. `ht exec` on the server.
 
 ## 0.3.1

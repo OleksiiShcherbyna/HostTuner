@@ -18,7 +18,7 @@ struct Cli {
 enum Command {
     /// One read-only check of security, load and updates; with --notify it sends the result.
     Check {
-        /// Send to Telegram or e-mail from /etc/tunewright/notify.toml when something needs attention.
+        /// Send to Telegram or e-mail from /etc/hosttuner/notify.toml when something needs attention.
         #[arg(long)]
         notify: bool,
     },
@@ -458,6 +458,8 @@ fn main() -> anyhow::Result<()> {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
     let cli = Cli::parse();
+    // Folders that still have the former name of the program are moved once.
+    tw_engine::migrate::old_folders();
     let Some(command) = cli.command else {
         return tw_engine::tui::run();
     };
@@ -567,7 +569,7 @@ fn main() -> anyhow::Result<()> {
             let s = scan_host();
             let p = profiles::load(
                 &profile,
-                &[std::path::PathBuf::from("/etc/tunewright/profiles")],
+                &[std::path::PathBuf::from("/etc/hosttuner/profiles")],
             )?;
             let plan = build_plan(&p, &s);
             if json {
@@ -631,7 +633,7 @@ fn main() -> anyhow::Result<()> {
             } else {
                 profiles::load(
                     &file_or_name,
-                    &[std::path::PathBuf::from("/etc/tunewright/profiles")],
+                    &[std::path::PathBuf::from("/etc/hosttuner/profiles")],
                 )?
             };
             print!("{}", profiles::explain(&profile, &scan_host()));
@@ -864,7 +866,7 @@ fn main() -> anyhow::Result<()> {
             let scan = scan_host();
             let profile = profiles::load(
                 &profile,
-                &[std::path::PathBuf::from("/etc/tunewright/profiles")],
+                &[std::path::PathBuf::from("/etc/hosttuner/profiles")],
             )?;
             let plan = build_plan(&profile, &scan);
             if !json {

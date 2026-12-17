@@ -543,7 +543,7 @@ pub fn private(path: &Path, mode: u32) -> std::io::Result<()> {
 }
 
 /// Where a copy of `ht` stays between tasks: only root can write there.
-const STORE: &str = "/var/lib/tunewright/bin";
+const STORE: &str = "/var/lib/hosttuner/bin";
 
 /// The exit status of `stored_script` when the server has no copy of this build yet.
 pub const NOT_STORED: i32 = 94;

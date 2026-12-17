@@ -20,7 +20,7 @@ grep -q sudo /tmp/noroot.log || fail "no sudo hint"
 echo "== declining the measurement: no load starts"
 printf 'no\n' | sudo ht run --profile low-latency --cpu-only >/tmp/decline1.log 2>&1 && fail "refusal was treated as success"
 grep -q 'Step 3 of 9' /tmp/decline1.log || fail "no measurement step"
-test ! -e /var/lib/tunewright/benchmarks/baseline.json || fail "baseline created without consent"
+test ! -e /var/lib/hosttuner/benchmarks/baseline.json || fail "baseline created without consent"
 test "$(sw)" = 60 || fail "swappiness changed"
 
 echo "== declining consent: no changes"
@@ -58,4 +58,4 @@ test "$(sw)" = 60 || fail "file-server changed swappiness"
 echo 'PASS ht run'
 GUEST
 ssh_guest 'cat >/tmp/tui-flow.py' <tests/tui-flow.py
-ssh_guest 'set -e; sudo sysctl -w vm.swappiness=60 >/dev/null; sudo rm -rf /var/lib/tunewright/benchmarks; sudo python3 /tmp/tui-flow.py; id=$(sudo ht rollback latest | grep -oE "[0-9]{6,}[0-9-]*" | head -1); test "$(sudo sysctl -n vm.swappiness)" = 60; test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf; echo PASS tui rollback'
+ssh_guest 'set -e; sudo sysctl -w vm.swappiness=60 >/dev/null; sudo rm -rf /var/lib/hosttuner/benchmarks; sudo python3 /tmp/tui-flow.py; id=$(sudo ht rollback latest | grep -oE "[0-9]{6,}[0-9-]*" | head -1); test "$(sudo sysctl -n vm.swappiness)" = 60; test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf; echo PASS tui rollback'

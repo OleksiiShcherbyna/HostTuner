@@ -109,7 +109,7 @@ while (( SECONDS < end )) && [[ ! -e /tmp/tw-sysctl-write-blocked ]]; do
   sleep .01
 done
 [[ -e /tmp/tw-sysctl-write-blocked ]] || { cat /tmp/tw-apply.log; exit 1; }
-for f in /var/lib/tunewright/transactions/*.json; do
+for f in /var/lib/hosttuner/transactions/*.json; do
   [[ -e "$f" ]] || continue
   state=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("state",""))' "$f")
   [[ "$state" == prepared ]] || continue
@@ -180,7 +180,7 @@ start_pressure() {
 }
 assert_original() {
   local id=${1:-none}
-  ssh_vm "test \"\$(sudo sysctl -n net.core.somaxconn)\" = 128 && test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf && test ! -e /etc/systemd/system/tunewright-rollback-$id.timer && test ! -e /etc/systemd/system/tunewright-rollback-$id.service && test \"\$(sudo python3 -c 'import json; print(json.load(open(\"/var/lib/tunewright/transactions/$id.json\"))[\"state\"])')\" = rolled_back"
+  ssh_vm "test \"\$(sudo sysctl -n net.core.somaxconn)\" = 128 && test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf && test ! -e /etc/systemd/system/tunewright-rollback-$id.timer && test ! -e /etc/systemd/system/tunewright-rollback-$id.service && test \"\$(sudo python3 -c 'import json; print(json.load(open(\"/var/lib/hosttuner/transactions/$id.json\"))[\"state\"])')\" = rolled_back"
 }
 prepare() {
   stop_pressure; start_pressure
@@ -332,7 +332,7 @@ if [[ -n "$failed_iperf" || "$bench_iperf_failed" == 1 || "${TW_E2E_ISOLATE_ALL_
   else
     echo "Five-run batches were clean; explicitly requested per-setting isolation will still run to compare each control." | tee -a "$LOG"
   fi
-  ssh_vm "sudo cat /var/lib/tunewright/transactions/$id.json" >"$DIAG_HOST/transaction-$DISTRO.json"
+  ssh_vm "sudo cat /var/lib/hosttuner/transactions/$id.json" >"$DIAG_HOST/transaction-$DISTRO.json"
   mapfile -t applied_settings < <(python3 - "$DIAG_HOST/transaction-$DISTRO.json" <<'PY'
 import json,sys
 transaction=json.load(open(sys.argv[1]))
@@ -361,7 +361,7 @@ ssh_vm "sudo tar -C /var/tmp -czf /tmp/tw-iperf-diagnostics-final.tgz tw-iperf-d
 "${SCP[@]}" twtest@127.0.0.1:/tmp/tw-iperf-diagnostics-final.tgz "$DIAG_HOST/"
 grep -Eq 'cyclictest: before \[5 runs, .*p95 .*p99 .*\], after \[5 runs, .*p95 .*p99 .*\]' <<<"$after_output" || fail cyclictest-measurement
 if ! ssh_vm "set -e; test \"\$(sudo sysctl -n vm.swappiness)\" = 10; test \"\$(sudo cat /etc/sysctl.d/91-tunewright-low-latency.conf)\" = 'vm.swappiness = 10'; sudo ht rollback $id; sudo python3 /usr/local/sbin/tw-e2e-snapshot-v02 >/tmp/tw-v02-after.json; cmp -s /tmp/tw-v02-before.json /tmp/tw-v02-after.json; test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf"; then
-  ssh_vm "sudo python3 -c 'import json; t=json.load(open(\"/var/lib/tunewright/transactions/$id.json\")); print(json.dumps(t,indent=2))'; sudo find /sys/block -maxdepth 3 -path '*/queue/scheduler' -print -exec cat {} \\;"
+  ssh_vm "sudo python3 -c 'import json; t=json.load(open(\"/var/lib/hosttuner/transactions/$id.json\")); print(json.dumps(t,indent=2))'; sudo find /sys/block -maxdepth 3 -path '*/queue/scheduler' -print -exec cat {} \\;"
   fail low-latency-apply-rollback
 fi
 record low-latency-apply-rollback PASS

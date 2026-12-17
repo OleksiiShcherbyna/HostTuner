@@ -59,7 +59,7 @@ test "$(cat /proc/sys/kernel/random/boot_id)" != "$(cat boot)"
 id=$(cat id)
 test "$(sysctl -n net.core.somaxconn)" = 4096
 test ! -e "/etc/systemd/system/tunewright-rollback-$id.timer"
-grep '"state": "confirmed"' "/var/lib/tunewright/transactions/$id.json"
+grep '"state": "confirmed"' "/var/lib/hosttuner/transactions/$id.json"
 ht rollback "$id"
 test "$(sysctl -n net.core.somaxconn)" = 128
 test ! -e /etc/sysctl.d/90-tunewright-web-listen-backlog.conf
@@ -70,7 +70,7 @@ gcc -shared -fPIC -O2 -o "$fault" tests/fail-scheduler.c -ldl
 ssh_guest 'cat > /tmp/fault.so' <"$fault"
 rm -f "$fault"
 sed 's/reboot_required = false/reboot_required = true/' profiles/low-latency.toml |
-    ssh_guest 'sudo mkdir -p /etc/tunewright/profiles && sudo tee /etc/tunewright/profiles/reboot-test.toml >/dev/null'
+    ssh_guest 'sudo mkdir -p /etc/hosttuner/profiles && sudo tee /etc/hosttuner/profiles/reboot-test.toml >/dev/null'
 ssh_guest 'sudo bash -se' <<'CHECK'
 set -o pipefail
 cd /var/lib/tw-test

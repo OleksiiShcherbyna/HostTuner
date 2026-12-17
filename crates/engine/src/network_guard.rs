@@ -78,7 +78,7 @@ fn arm_kind(kind: &str, id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-const GUARD_DIR: &str = "/usr/local/lib/tunewright/guard";
+const GUARD_DIR: &str = "/usr/local/lib/hosttuner/guard";
 
 fn keep_copy(
     source: &std::path::Path,

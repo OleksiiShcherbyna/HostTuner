@@ -40,7 +40,7 @@ def until(cond, what, limit=420):
     print(buf.decode(errors='replace')[-800:])
     raise SystemExit('did not happen: ' + what)
 def sw(): return open('/proc/sys/vm/swappiness').read().strip()
-BASE = '/var/lib/tunewright/benchmarks/baseline.json'
+BASE = '/var/lib/hosttuner/benchmarks/baseline.json'
 wait('listening ports', 900)  # the start screen appears when the background check ends
 for _ in range(3): key('\x1b[B')
 key('\r')
