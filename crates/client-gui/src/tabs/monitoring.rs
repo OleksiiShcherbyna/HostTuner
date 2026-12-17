@@ -227,7 +227,7 @@ impl Twc {
                 let ranges = ui::row().gap_1().children([6u64, 24, 168].map(|h| {
                     ui::button(SharedString::from(format!("trh-{id}-{h}")))
                         .label(self.tr(&format!("trH{h}")))
-                        .when(hours == h, |b| b.primary())
+                        .when(hours == h, |b| b.outline())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.trend_hours.insert(id, h);
                             this.act(id, "trend-read", json!({"hours": h}), window, cx);
@@ -335,7 +335,7 @@ impl Twc {
                 [(40usize, "win2"), (100, "win5"), (200, "win10")].map(|(n, key)| {
                     ui::button(SharedString::from(format!("monitor-win-{n}")))
                         .label(self.tr(key))
-                        .when(window_points == n, |b| b.primary())
+                        .when(window_points == n, |b| b.outline())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.monitor_window = n;
                             cx.notify();
@@ -672,7 +672,7 @@ impl Twc {
                 let (level, period) = (level.clone(), period.clone());
                 ui::button(SharedString::from(format!("log-{is_level}-{value}")))
                     .label(this.tr(key))
-                    .when(current == value, |b| b.primary())
+                    .when(current == value, |b| b.outline())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if is_level {
                             run(this, value, &period, window, cx)
@@ -705,7 +705,7 @@ impl Twc {
                     )
                     .child(
                         ui::button(SharedString::from(format!("log-show-{id}")))
-                            .primary()
+                            .outline()
                             .loading(busy)
                             .disabled(busy)
                             .label(self.tr("showLogs"))
@@ -756,7 +756,7 @@ impl Twc {
             .child(
                 ui::button(SharedString::from(format!("log-follow-{id}")))
                     .label(self.tr("logFollow"))
-                    .when(self.log_follow.contains(&id), |b| b.primary())
+                    .when(self.log_follow.contains(&id), |b| b.outline())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.log_follow.remove(&id) {
                             this.log_follow.insert(id);
@@ -767,7 +767,7 @@ impl Twc {
             .child(
                 ui::button(SharedString::from(format!("log-marked-{id}")))
                     .label(self.tr("logOnly"))
-                    .when(only, |b| b.primary())
+                    .when(only, |b| b.outline())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.log_marked.remove(&id) {
                             this.log_marked.insert(id);

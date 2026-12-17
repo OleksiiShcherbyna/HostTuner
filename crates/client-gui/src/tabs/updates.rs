@@ -276,7 +276,7 @@ impl Twc {
             ui::button(SharedString::from(format!("up-{id}-{key}")))
                 .label(label)
                 .disabled(busy || plans.is_none())
-                .when(primary, |b| b.primary())
+                .when(primary, |b| b.outline())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(p) = plans.clone() {
                         this.upgrade(vec![(id, p)], window, cx);

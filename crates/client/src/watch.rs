@@ -172,6 +172,9 @@ pub struct Prefs {
     /// Commands kept for the terminal.
     #[serde(default)]
     pub snippets: Vec<String>,
+    /// The rail of tabs is open, with the names beside the icons.
+    #[serde(default)]
+    pub nav_open: bool,
 }
 
 pub const CHOICES: [u32; 4] = [0, 15, 60, 360];

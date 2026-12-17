@@ -143,7 +143,7 @@ impl Render for Panel {
         ok = if self.danger {
             ok.danger()
         } else {
-            ok.primary()
+            ok.outline()
         };
         let mut buttons = h_flex().gap_2().justify_end();
         buttons = buttons.child(
@@ -323,7 +323,7 @@ impl Render for ServerForm {
                 .label(t(lang, label))
                 .small();
             if self.auth == value {
-                b = b.primary();
+                b = b.outline();
             }
             b.on_click(cx.listener(move |this, _, _, cx| {
                 this.auth = value.to_owned();
@@ -420,7 +420,7 @@ impl Render for ServerForm {
                 .child(
                     crate::ui::pill("form-save")
                         .cursor_pointer()
-                        .primary()
+                        .outline()
                         .label(t(lang, "save"))
                         .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                 ),

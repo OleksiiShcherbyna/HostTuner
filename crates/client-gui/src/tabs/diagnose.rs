@@ -27,7 +27,7 @@ impl Twc {
         let run = {
             let (seconds, peer) = (seconds.clone(), peer.clone());
             ui::button(SharedString::from(format!("run-diagnose-{id}")))
-                .primary()
+                .outline()
                 .loading(busy)
                 .disabled(busy)
                 .label(self.tr("run"))
@@ -323,7 +323,7 @@ impl Twc {
         let chips = ui::row().gap_1().children(TOOLS.map(|name| {
             ui::button(SharedString::from(format!("tool-{id}-{name}")))
                 .label(self.tr(&format!("tool_{name}")))
-                .when(tool == name, |b| b.primary())
+                .when(tool == name, |b| b.outline())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.tool_pick.insert(id, (name, record, reverse));
                     cx.notify();
@@ -345,7 +345,7 @@ impl Twc {
             inputs = inputs.children(RECORDS.map(|rec| {
                 ui::button(SharedString::from(format!("rec-{id}-{rec}")))
                     .label(rec)
-                    .when(record == rec, |b| b.primary())
+                    .when(record == rec, |b| b.outline())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tool_pick.insert(id, (tool, rec, reverse));
                         cx.notify();
@@ -366,7 +366,7 @@ impl Twc {
         let run = {
             let (target, port) = (target.clone(), port.clone());
             ui::button(SharedString::from(format!("tool-run-{id}")))
-                .primary()
+                .outline()
                 .loading(busy)
                 .disabled(busy)
                 .label(self.tr("toolRun"))
@@ -405,7 +405,7 @@ impl Twc {
                         .child(
                             ui::button(SharedString::from(format!("tool-install-{id}")))
                                 .small()
-                                .primary()
+                                .outline()
                                 .label(self.trf("toolInstall", &[("pkg", pkg)]))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.install_programs(vec![id], vec![p.clone()], window, cx)

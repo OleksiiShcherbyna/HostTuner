@@ -228,7 +228,7 @@ impl Twc {
                         None => {
                             let fix_id = fix_id.clone();
                             ui::button(SharedString::from(format!("apply-fix-{id}-{fix_id}")))
-                                .primary()
+                                .outline()
                                 .small()
                                 .label(self.tr("apply"))
                                 .disabled(!met || applying)
@@ -773,7 +773,7 @@ impl Twc {
                 let b = ui::button(SharedString::from(format!("fw-{action}-{id}")))
                     .small()
                     .label(label.to_owned());
-                let b = if danger { b.danger() } else { b.primary() };
+                let b = if danger { b.danger() } else { b.outline() };
                 b.on_click(cx.listener(move |this, _, window, cx| {
                     let number: u64 = port.read(cx).value().trim().parse().unwrap_or(0);
                     let proto = this.access_form.get(&id).map_or("tcp", |f| f.1);
@@ -787,7 +787,7 @@ impl Twc {
                     .children(["tcp", "udp"].map(|p| {
                         ui::button(SharedString::from(format!("fw-proto-{id}-{p}")))
                             .label(p)
-                            .when(proto == p, |b| b.primary())
+                            .when(proto == p, |b| b.outline())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(f) = this.access_form.get_mut(&id) {
                                     f.1 = p;

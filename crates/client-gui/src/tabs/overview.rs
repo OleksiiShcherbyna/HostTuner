@@ -20,7 +20,7 @@ impl Twc {
                 ui::button(SharedString::from(format!("profile-{id}-{p}")))
                     .label(self.tr(&format!("p_{p}")))
                     .disabled(locked)
-                    .when(current == *p, |b| b.primary())
+                    .when(current == *p, |b| b.outline())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.m.form(id).profile = key.clone();
                         cx.notify();
@@ -440,7 +440,7 @@ impl Twc {
             .map(|a| {
                 let action = (a["fix"].as_str().is_some() || a["fix"] == true).then(|| {
                     ui::button(SharedString::from(format!("fix-{id}-{}", s(a, "text"))))
-                        .primary()
+                        .outline()
                         .label(self.tr("fix"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.tab = TABS.iter().position(|t| *t == "security").unwrap_or(0);

@@ -695,7 +695,7 @@ impl Twc {
                             self.tr(if full { "tmShrink" } else { "tmFull" }),
                             "⌘⏎".into(),
                         )
-                        .primary()
+                        .outline()
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_full(cx))),
                     ),
             )

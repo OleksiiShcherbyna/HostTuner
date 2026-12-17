@@ -26,7 +26,7 @@ impl Twc {
             ui::button(key)
                 .label(label)
                 .disabled(busy)
-                .when(primary, |b| b.primary())
+                .when(primary, |b| b.outline())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.catalogue = action == "programs";
                     this.bulk = Some((action.to_owned(), ids.clone()));
@@ -409,7 +409,7 @@ impl Twc {
         }
         let field = input.clone();
         let run = ui::button("exec-run")
-            .primary()
+            .outline()
             .label(self.tr("execRun"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let command = field.read(cx).value().trim().to_owned();
@@ -673,7 +673,7 @@ impl Twc {
                 )
                 .child(
                     ui::button("fleet-check-all")
-                        .primary()
+                        .outline()
                         .label(self.tr("checkAllBtn"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.command(Command::CheckAll, window, cx)
@@ -1019,7 +1019,7 @@ impl Twc {
                 )
                 .child(
                     ui::button("site-check")
-                        .primary()
+                        .outline()
                         .loading(busy)
                         .disabled(busy || self.sites.is_empty())
                         .label(self.tr("siteCheck"))

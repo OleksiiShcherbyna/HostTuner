@@ -269,7 +269,7 @@ impl Twc {
             .label(label.to_owned())
             .loading(busy)
             .disabled(busy)
-            .when(primary, |b| b.primary());
+            .when(primary, |b| b.outline());
         b.on_click(
             cx.listener(move |this, _, window, cx| {
                 this.act(id, action, params.clone(), window, cx)

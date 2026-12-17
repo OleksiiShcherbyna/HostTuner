@@ -218,6 +218,9 @@ pub struct Twc {
     pub log_marked: HashSet<u64>,
     /// The block of the network picture that is chosen, per server.
     pub net_sel: HashMap<u64, String>,
+    /// The rail was opened or closed just now: its width glides.
+    pub nav_moved: bool,
+    pub app_icon: std::sync::Arc<gpui::Image>,
     /// How many hours of the server's own history are shown, per server.
     pub trend_hours: HashMap<u64, u64>,
     /// The next upgrade of several servers goes one server at a time.
@@ -438,6 +441,11 @@ impl Twc {
             shown_log: HashMap::new(),
             log_marked: HashSet::new(),
             net_sel: HashMap::new(),
+            nav_moved: false,
+            app_icon: std::sync::Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                include_bytes!("../assets/app-icon.png").to_vec(),
+            )),
             trend_hours: HashMap::new(),
             rolling: false,
             log_follow: HashSet::new(),
@@ -1132,7 +1140,7 @@ impl Twc {
                 .child(
                     crate::ui::pill("update-now")
                         .cursor_pointer()
-                        .primary()
+                        .outline()
                         .small()
                         .label(self.tr("updateNow"))
                         .on_click(
@@ -1225,37 +1233,75 @@ impl Twc {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
         h_flex()
-            .gap_2()
+            .gap_3()
             .px_4()
-            .py_1p5()
+            .h(px(48.))
+            .flex_none()
             .items_center()
-            .bg(cx.theme().sidebar)
+            .bg(theme.sidebar)
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.55))
+            .border_color(theme.border.opacity(0.55))
+            // The real icon of the application, then its name.
             .child(
-                div()
-                    .size(px(20.))
-                    .text_xs()
-                    .rounded_lg()
-                    .bg(cx.theme().primary)
-                    .text_color(cx.theme().primary_foreground)
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .flex()
+                h_flex()
+                    .gap_2p5()
                     .items_center()
-                    .justify_center()
-                    .child("ht"),
+                    .child(
+                        gpui::img(self.app_icon.clone())
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .flex_none(),
+                    )
+                    // Where the menu is in the window, its first item already says the name.
+                    .when(self.menu_bar.is_none(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme.foreground)
+                                .child("HostTuner"),
+                        )
+                    }),
             )
-            // Where the menu is in the window, its first item already says the name.
-            .when(self.menu_bar.is_none(), |d| {
-                d.child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().foreground)
-                        .child("HostTuner"),
-                )
-            })
             .when_some(self.menu_bar.clone(), |d, bar| d.child(bar))
+            .child(div().flex_1())
+            // Search and commands: the way to anywhere, written out where it can be seen.
+            .child(
+                h_flex()
+                    .id("search")
+                    .w(px(360.))
+                    .max_w_full()
+                    .h(px(32.))
+                    .px_3()
+                    .gap_2()
+                    .items_center()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.foreground.opacity(0.03))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme.foreground.opacity(0.07)))
+                    .on_click(cx.listener(|this, _, window, cx| this.palette(window, cx)))
+                    .child(ui::icon("search", 14., theme.muted_foreground))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(self.tr("searchHint")),
+                    )
+                    .child(
+                        div()
+                            .px_1p5()
+                            .rounded_md()
+                            .text_xs()
+                            .bg(theme.foreground.opacity(0.07))
+                            .text_color(theme.muted_foreground)
+                            .child("⌘K"),
+                    ),
+            )
             .child(div().flex_1())
             .when_some(self.update_button(cx), |d, b| d.child(b))
             .child(
@@ -1278,15 +1324,6 @@ impl Twc {
                     .on_click(
                         cx.listener(|this, _, window, cx| this.command(Command::Fleet, window, cx)),
                     ),
-            )
-            .child(
-                crate::ui::pill("palette")
-                    .cursor_pointer()
-                    .ghost()
-                    .small()
-                    .icon(ui::icon("search", 16., cx.theme().muted_foreground))
-                    .tooltip("⌘K")
-                    .on_click(cx.listener(|this, _, window, cx| this.palette(window, cx))),
             )
             .child(
                 crate::ui::pill("settings")
@@ -1542,27 +1579,23 @@ impl Twc {
         let select = self.select_mode || !self.checked.is_empty();
         let ticked = self.checked.contains(&id);
         let theme = cx.theme().clone();
-        // Of everything known about the server, one label: the worst of it.
-        let success = theme.success;
-        let worst = chips
-            .iter()
-            .find(|c| c.0 != success)
-            .or(chips.first())
-            .cloned();
         let name = s["name"].as_str().unwrap_or_default().to_owned();
         h_flex()
             .id(("server", id))
             .group("server-row")
             .w_full()
             .gap_2p5()
-            .px_2p5()
-            .py_2()
+            .px_3()
+            .py_2p5()
             .when(indent, |d| d.ml_2())
-            .rounded_lg()
+            .rounded_xl()
             .items_center()
             .cursor_pointer()
             .when(active, |d| d.bg(theme.primary.opacity(0.14)))
-            .when(!active, |d| d.hover(|d| d.bg(theme.list_hover)))
+            .when(!active, |d| {
+                d.bg(theme.foreground.opacity(0.03))
+                    .hover(|d| d.bg(theme.foreground.opacity(0.07)))
+            })
             .on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = Some(id);
@@ -1598,20 +1631,15 @@ impl Twc {
                             .text_color(theme.foreground)
                             .child(name),
                     )
-                    .child(ui::muted(cx, address).text_xs().truncate()),
+                    .child(ui::muted(cx, address).text_xs().truncate())
+                    .when(!chips.is_empty(), |d| {
+                        d.child(
+                            h_flex().gap_1().flex_wrap().pt_1().children(
+                                chips.iter().map(|(color, text)| ui::chip(*color, text.clone())),
+                            ),
+                        )
+                    }),
             )
-            .when_some(worst, |d, (color, text)| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .px_1p5()
-                        .rounded_full()
-                        .text_xs()
-                        .bg(color.opacity(0.14))
-                        .text_color(color)
-                        .child(text),
-                )
-            })
             .child(
                 div()
                     .flex_none()
@@ -1825,7 +1853,7 @@ impl Twc {
                             .cursor_pointer()
                             .ghost()
                             .xsmall()
-                            .when(self.select_mode, |b| b.primary())
+                            .when(self.select_mode, |b| b.outline())
                             .icon(ui::icon("check", 14., cx.theme().foreground))
                             .tooltip(self.tr("selectServers"))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1919,7 +1947,7 @@ impl Twc {
                                 .child(
                                     crate::ui::pill("category-save")
                                         .cursor_pointer()
-                                        .primary()
+                                        .outline()
                                         .label(self.tr("catCreate"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.save_category(window, cx)
@@ -1985,7 +2013,7 @@ impl Twc {
                     .child(
                         crate::ui::pill(("confirm", server))
                             .cursor_pointer()
-                            .primary()
+                            .outline()
                             .label(self.tr("confirmAccess"))
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -2124,7 +2152,7 @@ impl Twc {
                     div().child(
                         crate::ui::pill("add-first")
                             .cursor_pointer()
-                            .primary()
+                            .outline()
                             .label(self.tr("add"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 ServerForm::open(this, None, window, cx)
@@ -2254,68 +2282,122 @@ impl Twc {
         body.child(content).into_any_element()
     }
 
-    /// The tabs of a server, in groups. ⌘1… ⌘0 still follow the order of `TABS`.
-    /// The rail of tabs: icons only, a hair between the groups, the open one a solid block of
-    /// the accent colour across the whole width.
+    /// The rail of tabs. Closed: icons only. Open: the names beside them, and the groups named.
+    /// Each tab is a rounded tile that lightens under the pointer; the open one is tinted with the
+    /// accent. The chevron at the top opens and closes the rail, and the choice is kept.
     fn nav(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.prefs.nav_open;
+        let (closed_w, open_w) = (64., 208.);
         // Every icon has to fit without scrolling: the rows shrink with the window, down to a
         // size that is still easy to hit; below that the rail scrolls and says so with a fade.
         let count: usize = GROUPS.iter().map(|g| g.1.len()).sum();
-        let seps = GROUPS.len().saturating_sub(1) as f32 * 17.;
-        let room = f32::from(window.viewport_size().height) - 104. - seps;
-        let row = (room / count as f32).clamp(30., 44.);
-        let overflows = row * count as f32 + seps + 104. > f32::from(window.viewport_size().height);
+        let gaps = GROUPS.len() as f32 * if open { 30. } else { 17. };
+        let height = f32::from(window.viewport_size().height);
+        let row = ((height - 150. - gaps) / count as f32).clamp(32., 44.);
+        let overflows = row * count as f32 + gaps + 150. > height;
+        let theme = cx.theme().clone();
         let mut column = v_flex()
             .id("nav")
-            .w(px(64.))
-            .flex_none()
-            .h_full()
-            .items_center()
-            .bg(cx.theme().sidebar)
+            .size_full()
+            .px_2()
+            .pt_2()
+            .gap_0p5()
+            .bg(theme.sidebar)
             .border_r_1()
-            .border_color(cx.theme().border.opacity(0.55))
+            .border_color(theme.border.opacity(0.55))
             .overflow_y_scrollbar();
-        for (n, (_, tabs)) in GROUPS.iter().enumerate() {
-            if n > 0 {
-                column = column.child(
-                    div()
-                        .w(px(28.))
-                        .h(px(1.))
-                        .my_2()
-                        .bg(cx.theme().border.opacity(0.7)),
-                );
-            }
+        // Open and close.
+        let toggle_tip = self.tr(if open { "navClose" } else { "navOpen" });
+        column = column.child(
+            h_flex()
+                .w_full()
+                .h(px(row))
+                .flex_none()
+                .when(open, |d| d.justify_end())
+                .when(!open, |d| d.justify_center())
+                .child(
+                    crate::ui::pill("nav-toggle")
+                        .cursor_pointer()
+                        .ghost()
+                        .small()
+                        .icon(ui::icon(
+                            if open { "panel-left-close" } else { "panel-left-open" },
+                            17.,
+                            theme.muted_foreground,
+                        ))
+                        .tooltip(toggle_tip)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.prefs.nav_open = !this.prefs.nav_open;
+                            this.nav_moved = true;
+                            this.prefs.save(&state::config_dir());
+                            cx.notify();
+                        })),
+                ),
+        );
+        for (n, (group, tabs)) in GROUPS.iter().enumerate() {
+            column = column.child(if open {
+                div()
+                    .px_3()
+                    .pt(px(if n == 0 { 4. } else { 12. }))
+                    .pb_1()
+                    .text_size(px(10.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme.muted_foreground.opacity(0.8))
+                    .child(self.tr(group).to_uppercase())
+            } else {
+                div()
+                    .mx_3()
+                    .my_2()
+                    .h(px(1.))
+                    .bg(theme.border.opacity(if n == 0 { 0. } else { 0.7 }))
+            });
             for tab in *tabs {
                 let Some(index) = TABS.iter().position(|t| t == tab) else {
                     continue;
                 };
                 let (icon, _) = tabs::tab_look(tab);
                 let active = self.tab == index;
-                let tint = if active {
-                    cx.theme().primary_foreground
-                } else {
-                    cx.theme().muted_foreground
-                };
-                let item = div()
-                        .w_full()
-                        .h(px(row))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(active, |d| d.bg(cx.theme().primary))
-                        .child(
-                            crate::ui::pill(gpui::SharedString::from(format!("nav-{tab}")))
-                                .cursor_pointer()
-                                .ghost()
-                                .icon(ui::icon(icon, 18., tint))
-                                .tooltip(self.tr(&format!("t_{tab}")))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.tab = index;
-                                    cx.notify();
-                                })),
-                        );
-                // The block of the open tab lights up softly each time it moves.
+                let label = self.tr(&format!("t_{tab}"));
+                let tip = label.clone();
+                let tint = if active { theme.primary } else { theme.muted_foreground };
+                let item = h_flex()
+                    .id(("nav-item", index))
+                    .w_full()
+                    .h(px(row - 4.))
+                    .flex_none()
+                    .gap_3()
+                    .items_center()
+                    .when(!open, |d| d.justify_center())
+                    .when(open, |d| d.px_3())
+                    .rounded_xl()
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(theme.primary.opacity(0.16)))
+                    .when(!active, |d| d.hover(|d| d.bg(theme.foreground.opacity(0.07))))
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tab = index;
+                        cx.notify();
+                    }))
+                    .child(ui::icon(icon, 18., tint))
+                    .when(open, |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(if active {
+                                    gpui::FontWeight::MEDIUM
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(if active { theme.foreground } else { theme.muted_foreground })
+                                .child(label),
+                        )
+                    });
+                // The tile of the open tab lights up softly each time it moves.
                 column = column.child(if active {
                     item.with_animation(
                         ("nav-on", index),
@@ -2343,18 +2425,31 @@ impl Twc {
                 .pb_1()
                 .bg(gpui::linear_gradient(
                     180.,
-                    gpui::linear_color_stop(cx.theme().sidebar.opacity(0.), 0.),
-                    gpui::linear_color_stop(cx.theme().sidebar, 1.),
+                    gpui::linear_color_stop(theme.sidebar.opacity(0.), 0.),
+                    gpui::linear_color_stop(theme.sidebar, 1.),
                 ))
-                .child(ui::icon("chevron-down", 14., cx.theme().muted_foreground))
+                .child(ui::icon("chevron-down", 14., theme.muted_foreground))
         });
-        div()
+        let frame = div()
+            .id("nav-frame")
             .relative()
             .h_full()
             .flex_none()
             .child(column)
-            .children(hint)
-            .into_any_element()
+            .children(hint);
+        // The width glides to the new one when the rail is opened or closed.
+        if self.nav_moved {
+            let (from, to) = if open { (closed_w, open_w) } else { (open_w, closed_w) };
+            frame
+                .with_animation(
+                    ("nav-width", u64::from(open)),
+                    Animation::new(Duration::from_millis(200)).with_easing(gpui::ease_out_quint()),
+                    move |d, t| d.w(px(from + (to - from) * t)),
+                )
+                .into_any_element()
+        } else {
+            frame.w(px(if open { open_w } else { closed_w })).into_any_element()
+        }
     }
 
     fn confirm_remove(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {

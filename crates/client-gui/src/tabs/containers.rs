@@ -122,7 +122,7 @@ impl Twc {
         let tabs = ui::row().gap_1().children(counts.map(|(key, label, n)| {
             ui::button(SharedString::from(format!("cf-{id}-{key}")))
                 .label(format!("{} · {n}", self.tr(label)))
-                .when(filter == key, |b| b.primary())
+                .when(filter == key, |b| b.outline())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.cont_filter.insert(id, key);
                     cx.notify();
@@ -200,7 +200,7 @@ impl Twc {
                 .child(
                     ui::button(SharedString::from(format!("c-logs-{id}-{name}")))
                         .ghost()
-                        .when(logs_open, |b| b.primary())
+                        .when(logs_open, |b| b.outline())
                         .label(self.tr("logsBtn"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if this.logs_for.get(&id).is_some_and(|n| *n == n1) {
@@ -250,7 +250,7 @@ impl Twc {
                         }))
                 } else {
                     ui::button(SharedString::from(format!("c-start-{id}-{name}")))
-                        .primary()
+                        .outline()
                         .label(self.tr("cStart"))
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, window, cx| {

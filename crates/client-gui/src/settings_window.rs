@@ -6,7 +6,6 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Root,
-    button::ButtonVariants as _,
     setting::{SettingField, SettingGroup, SettingItem, SettingPage, Settings},
     v_flex,
 };
@@ -350,7 +349,7 @@ impl Render for SettingsView {
                             buttons = buttons.child(
                                 crate::ui::pill("up-now")
                                     .cursor_pointer()
-                                    .primary()
+                                    .outline()
                                     .label(now_label.clone())
                                     .on_click(move |_, window, cx| {
                                         install
@@ -382,7 +381,7 @@ impl Render for SettingsView {
                     .child(
                         crate::ui::pill("support-open")
                             .cursor_pointer()
-                            .primary()
+                            .outline()
                             .label(support_label.clone())
                             .on_click(|_, _, cx| cx.open_url(menus::SUPPORT)),
                     )

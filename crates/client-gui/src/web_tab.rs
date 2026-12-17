@@ -6,7 +6,6 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _,
-    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputState},
 };
@@ -155,7 +154,7 @@ impl Twc {
         }
         let inputs = self.web_forms[&id].clone();
         let create = ui::button(SharedString::from(format!("site-add-{id}")))
-            .primary()
+            .outline()
             .label(self.tr("wbCreate"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let Some(inputs) = this.web_forms.get(&id) else {

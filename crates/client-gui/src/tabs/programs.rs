@@ -324,7 +324,7 @@ impl Twc {
                         let install_one = (!installed && !bulk).then(|| {
                             let n = name.clone();
                             ui::button(SharedString::from(format!("in-{prefix}{name}")))
-                                .primary()
+                                .outline()
                                 .label(self.tr("install"))
                                 .disabled(
                                     self.m.is_busy(id, "install")
@@ -459,7 +459,7 @@ impl Twc {
                     )
                     .child(
                         ui::button(SharedString::from(format!("install-programs-{bulk}-{id}")))
-                            .primary()
+                            .outline()
                             .label(format!("{} ({count})", self.tr("install")))
                             .disabled(names.is_empty() || busy)
                             .on_click(cx.listener(move |this, _, window, cx| {

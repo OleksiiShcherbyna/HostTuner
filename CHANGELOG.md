@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **Side rail**: every tab is a rounded tile that lightens under the pointer, the open one is tinted with the accent (no more dark square). The chevron at the top opens the rail with the names and group titles, and closes it again; the choice is kept and the width glides.
+- **Server list**: each server is a block with its address and status labels under the name (the address is no longer cut by the label).
+- **Top bar**: the real application icon instead of "ht", a taller bar, and a visible search field (⌘K) in the middle.
+- **Buttons**: the filled accent buttons are contour buttons now, so the screen is not full of bright colour.
 - **Hardware and containers** (Monitoring): temperatures and fans from the kernel, NVIDIA video cards, and the processor and memory of every container; `ht hardware` on the server.
 - **Build, packaging and signing are now Rust**, not shell: `cargo xtask release | sign | verify | linux | mac | install-mac | screens`. The old scripts under `tests/` and `packaging/` (and the unused Python helpers) are gone; CI uses the same commands. Mac install is now `cargo xtask install-mac`.
 - `docs/competitors.md`: what similar tools have that HostTuner lacks, and the order to do it in.

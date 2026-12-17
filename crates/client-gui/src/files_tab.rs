@@ -646,7 +646,7 @@ impl Twc {
                 (*place).to_owned(),
                 cx,
             )
-            .when(here == *place, |b| b.primary())
+            .when(here == *place, |b| b.outline())
         }));
         let hidden = self.checkbox_hidden(id, browser.hidden, cx);
         let folder = here.clone();
@@ -756,7 +756,7 @@ impl Twc {
             .cursor_pointer()
             .small()
             .label(self.tr("fmHidden"))
-            .when(on, |b| b.primary())
+            .when(on, |b| b.outline())
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(b) = this.file_views.get_mut(&id) {
                     b.hidden = !b.hidden;
@@ -877,7 +877,7 @@ impl Twc {
                 crate::ui::pill(SharedString::from(format!("fm-ok-{id}")))
                     .cursor_pointer()
                     .small()
-                    .primary()
+                    .outline()
                     .label(self.tr(if copy { "fmCopy" } else { "fmMove" }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let to = input.read(cx).value().trim().to_owned();
@@ -976,7 +976,7 @@ impl Twc {
                 crate::ui::pill(SharedString::from(format!("fm-save-{id}")))
                     .cursor_pointer()
                     .small()
-                    .primary()
+                    .outline()
                     .label(self.tr("fmSave"))
                     .icon(ui::icon("save", 14., cx.theme().primary_foreground))
                     .on_click(cx.listener(move |this, _, window, cx| {

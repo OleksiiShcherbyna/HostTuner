@@ -179,7 +179,7 @@ impl Twc {
         let picker = ui::row().gap_1().children(TEMPLATES.map(|p| {
             ui::button(SharedString::from(format!("kr-prof-{id}-{p}")))
                 .label(self.tr(&format!("p_{p}")))
-                .when(profile == p, |b| b.primary())
+                .when(profile == p, |b| b.outline())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.kernel_profile.insert(id, p);
                     cx.notify();
@@ -244,7 +244,7 @@ impl Twc {
         let busy = build_state == "running";
         let params_profile = profile;
         let build_button = ui::button(SharedString::from(format!("kr-build-{id}")))
-            .primary()
+            .outline()
             .label(self.tr("krBuild"))
             .disabled(busy || !blockers.is_empty() || self.m.is_busy(id, "kernel-build"))
             .on_click(cx.listener(move |this, _, window, cx| {

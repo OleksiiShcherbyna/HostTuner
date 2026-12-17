@@ -207,7 +207,7 @@ impl Twc {
             ui::row()
                 .child(
                     ui::button(SharedString::from(format!("clean-run-{id}")))
-                        .primary()
+                        .outline()
                         .loading(busy)
                         .disabled(busy || ids.is_empty())
                         .label(self.trf("dkCleanBtn", &[("size", human(selected))]))

@@ -143,7 +143,7 @@ impl Twc {
                     div()
                         .child(
                             ui::button(SharedString::from(format!("restart-{id}")))
-                                .primary()
+                                .outline()
                                 .label(self.tr("restart"))
                                 .disabled(chosen.is_empty())
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -251,7 +251,7 @@ impl Twc {
                     cx.notify();
                 }));
             if wanted == mode {
-                button = button.primary();
+                button = button.outline();
             }
             filters = filters.child(button);
         }
@@ -464,7 +464,7 @@ impl Twc {
                             ui::button(SharedString::from(format!("pp-g-{id}-{name}-{group}")))
                                 .label(group.clone());
                         button = if member {
-                            button.primary()
+                            button.outline()
                         } else {
                             button.ghost()
                         };
@@ -574,7 +574,7 @@ impl Twc {
                     this.confirmed(id, action, "ADD", params, question, "accounts", window, cx)
                 }))
         };
-        let add = send(self, "account-add", "ppAdd", cx).primary();
+        let add = send(self, "account-add", "ppAdd", cx).outline();
         let add_key = send(self, "account-key", "ppAddKey", cx);
         let body = vec![
             ui::muted(cx, self.tr("ppNewNote")).into_any_element(),

@@ -154,7 +154,7 @@ impl Twc {
                             .child(
                                 ui::button(SharedString::from(format!("measure-before-{id}")))
                                     .label(self.tr("measureBefore"))
-                                    .when(!has_baseline, |b| b.primary())
+                                    .when(!has_baseline, |b| b.outline())
                                     .disabled(measure_busy)
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.measure(id, false, window, cx)
@@ -162,7 +162,7 @@ impl Twc {
                             )
                             .child(
                                 ui::button(SharedString::from(format!("apply-plan-{id}")))
-                                    .primary()
+                                    .outline()
                                     .label(self.tr("applyPlan"))
                                     .disabled(!has_baseline || apply_busy)
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -215,7 +215,7 @@ impl Twc {
                         ui::row()
                             .child(
                                 ui::button(SharedString::from(format!("measure-after-{id}")))
-                                    .primary()
+                                    .outline()
                                     .label(self.tr("measureAfter"))
                                     .disabled(pending || measure_busy)
                                     .on_click(cx.listener(move |this, _, window, cx| {

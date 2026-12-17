@@ -6,7 +6,6 @@ use gpui::{
 };
 use gpui_component::{
     Sizable as _,
-    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputState},
 };
@@ -182,7 +181,7 @@ impl Twc {
         }
         let inputs = self.job_forms[&id].clone();
         let create = ui::button(SharedString::from(format!("job-add-{id}")))
-            .primary()
+            .outline()
             .label(self.tr("scCreate"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let Some(inputs) = this.job_forms.get(&id) else {

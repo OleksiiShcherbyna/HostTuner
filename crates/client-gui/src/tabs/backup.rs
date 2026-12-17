@@ -47,7 +47,7 @@ impl Twc {
         });
         let typed = to.read(cx).value().trim().to_owned();
         let save = ui::button(SharedString::from(format!("bk-setup-{id}")))
-            .primary()
+            .outline()
             .label(self.tr(if strings(&status["paths"]).is_empty() {
                 "bkSetup"
             } else {
@@ -329,7 +329,7 @@ impl Twc {
         } else {
             let good = cx.theme().success;
             let run = ui::button(SharedString::from(format!("bk-run-{id}")))
-                .primary()
+                .outline()
                 .label(self.tr("bkRun"))
                 .loading(self.m.is_busy(id, "backup-run"))
                 .on_click(cx.listener(move |this, _, window, cx| {

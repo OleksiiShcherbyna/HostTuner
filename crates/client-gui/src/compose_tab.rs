@@ -92,7 +92,7 @@ impl Twc {
         };
         let (saved, name) = (editor.clone(), project.clone());
         let save = ui::button(SharedString::from(format!("cm-save-{id}")))
-            .primary()
+            .outline()
             .label(self.tr("cmSave"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let content = saved.read(cx).value().to_string();

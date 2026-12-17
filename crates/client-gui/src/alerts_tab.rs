@@ -6,7 +6,6 @@ use gpui::{
 };
 use gpui_component::{
     Sizable as _,
-    button::ButtonVariants as _,
     checkbox::Checkbox,
     input::{Input, InputState},
     v_flex,
@@ -168,7 +167,7 @@ impl Twc {
         );
         let save = crate::ui::pill(SharedString::from(format!("al-save-{id}")))
             .cursor_pointer()
-            .primary()
+            .outline()
             .label(self.tr(if on { "alSave" } else { "alOn" }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let Some(form) = this.alert_forms.get(&id) else {
