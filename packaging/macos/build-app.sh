@@ -34,7 +34,8 @@ for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
 done
 
 # The window is its own Cargo workspace: GPUI needs a newer Rust than the server tools.
-rustup toolchain install beta --profile minimal
+# No update of rustup itself (a dropped connection there stops the build); a toolchain that is already there is enough.
+rustup toolchain install beta --profile minimal --no-self-update || rustup run beta rustc --version >/dev/null || { echo "The beta toolchain is missing and could not be downloaded; check the connection and run again."; exit 1; }
 (cd crates/client-gui && cargo +beta build --release --locked)
 gui_target=${CARGO_TARGET_DIR:-crates/client-gui/target}
 
