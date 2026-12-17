@@ -84,36 +84,40 @@ fn timers() -> Vec<Timer> {
     ) else {
         return Vec::new();
     };
+    let units: Vec<&str> = files
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let (unit, state) = (fields.next()?, fields.next()?);
+            (unit.ends_with(".timer") && matches!(state, "enabled" | "disabled" | "static"))
+                .then_some(unit)
+        })
+        .collect();
+    // One call for all of them: a block of properties per unit, in the order asked.
+    let mut args = vec![
+        "show",
+        "-p",
+        "Id,Unit,NextElapseUSecRealtime,LastTriggerUSec,ActiveState",
+    ];
+    args.extend(&units);
+    let shown = run("systemctl", &args).unwrap_or_default();
     let mut found = Vec::new();
-    for line in files.lines() {
-        let mut fields = line.split_whitespace();
-        let (Some(unit), Some(state)) = (fields.next(), fields.next()) else {
-            continue;
-        };
-        if !unit.ends_with(".timer") || !matches!(state, "enabled" | "disabled" | "static") {
+    for block in shown.split("\n\n").filter(|b| !b.trim().is_empty()) {
+        let unit = property(block, "Id");
+        if unit.is_empty() {
             continue;
         }
-        let shown = run(
-            "systemctl",
-            &[
-                "show",
-                unit,
-                "-p",
-                "Unit,NextElapseUSecRealtime,LastTriggerUSec,ActiveState",
-            ],
-        )
-        .unwrap_or_default();
-        let active = property(&shown, "ActiveState") == "active";
+        let active = property(block, "ActiveState") == "active";
         found.push(Timer {
             unit: unit.to_owned(),
-            activates: property(&shown, "Unit").to_owned(),
+            activates: property(block, "Unit").to_owned(),
             enabled: active,
             next: if active {
-                property(&shown, "NextElapseUSecRealtime").to_owned()
+                property(block, "NextElapseUSecRealtime").to_owned()
             } else {
                 String::new()
             },
-            last: property(&shown, "LastTriggerUSec").to_owned(),
+            last: property(block, "LastTriggerUSec").to_owned(),
             kept: unit.starts_with("tunewright"),
         });
     }
