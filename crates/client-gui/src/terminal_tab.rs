@@ -1017,7 +1017,7 @@ impl Twc {
         let frame = if full {
             frame.size_full()
         } else {
-            let height = (f32::from(window.viewport_size().height) - 190.).max(320.);
+            let height = (f32::from(window.viewport_size().height) - 150.).max(320.);
             frame.h(px(height)).border_1().rounded_lg()
         };
         frame

@@ -353,7 +353,7 @@ impl Twc {
             let body = vec![
                 ui::callout(cx, good, self.trf("bkOn", &[("list", paths.join(", "))]))
                     .into_any_element(),
-                ui::muted(cx, self.trf("bkNext", &[("when", s(&status, "next"))]))
+                ui::muted(cx, self.trf("bkNext", &[("when", plain_time(&s(&status, "next")))]))
                     .into_any_element(),
                 ui::row()
                     .child(run)
@@ -367,4 +367,15 @@ impl Twc {
         out.push(self.backup_archives_card(id, &status, cx));
         out
     }
+}
+
+/// `Fri 2026-12-18 03:41:01 UTC` of systemd as `2026-12-18 03:41 UTC`: no English weekday, no
+/// seconds. Anything else is shown as it came.
+fn plain_time(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let [_day, date, time, zone] = words[..] else {
+        return text.to_owned();
+    };
+    let time = time.rsplit_once(':').map_or(time, |(t, _)| t);
+    format!("{date} {time} {zone}")
 }

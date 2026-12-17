@@ -1427,12 +1427,17 @@ impl Twc {
             .id(("server", id))
             .gap_2()
             .px_2()
-            .py_1()
-            .when(indent, |d| d.pl_5())
-            .rounded_sm()
+            .py_1p5()
+            .when(indent, |d| d.ml_3())
+            .rounded_md()
             .items_center()
             .cursor_pointer()
-            .when(active, |d| d.bg(cx.theme().list_active))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(active, |d| {
+                d.bg(cx.theme().list_active)
+                    .border_color(cx.theme().primary.opacity(0.4))
+            })
             .hover(|d| d.bg(cx.theme().list_hover))
             .on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1483,7 +1488,7 @@ impl Twc {
         let all_ids: Vec<u64> = servers.iter().filter_map(|s| s["id"].as_u64()).collect();
         let all_checked = !all_ids.is_empty() && all_ids.iter().all(|id| self.checked.contains(id));
 
-        let mut list = v_flex().gap_px();
+        let mut list = v_flex().gap_3();
         for g in &groups {
             let g = g.clone();
             let members: Vec<&Value> = servers
@@ -1500,7 +1505,8 @@ impl Twc {
                 .id(gpui::SharedString::from(format!("group-{g}")))
                 .gap_2()
                 .px_2()
-                .py_1()
+                .py_1p5()
+                .rounded_md()
                 .items_center()
                 .cursor_pointer()
                 .hover(|d| d.bg(cx.theme().list_hover))
@@ -1518,12 +1524,28 @@ impl Twc {
                         .child(if folded { "▸" } else { "▾" }),
                 )
                 .child(
-                    div()
+                    h_flex()
                         .flex_1()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!("{} ({})", g.to_uppercase(), ids.len())),
+                        .min_w_0()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(g.clone()),
+                        )
+                        .child(
+                            div()
+                                .px_1p5()
+                                .rounded_full()
+                                .text_xs()
+                                .bg(cx.theme().muted_foreground.opacity(0.15))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(ids.len().to_string()),
+                        ),
                 )
                 .child(
                     Button::new(gpui::SharedString::from(format!("gedit-{g}")))
@@ -1604,11 +1626,11 @@ impl Twc {
             loose = loose.child(
                 div()
                     .px_2()
-                    .py_1()
-                    .text_xs()
+                    .py_1p5()
+                    .text_sm()
                     .font_semibold()
                     .text_color(cx.theme().muted_foreground)
-                    .child(self.tr("catNone").to_uppercase()),
+                    .child(self.tr("catNone")),
             );
         }
         for s in servers
