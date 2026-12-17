@@ -72,7 +72,7 @@ git clone https://github.com/OleksiiShcherbyna/HostTuner.git && cd HostTuner
 packaging/macos/build-app.sh && open dist/HostTuner.app
 ```
 
-The script builds the app (`dist/HostTuner.app`) and the disk image `dist/HostTuner-<version>-macos-GUI-<arm64|x86_64>.dmg` in one go; the first run takes a while.
+To build, replace the installed app and start it in one go: `packaging/macos/install.sh` (it also removes an old `Tunewright.app`). The build script builds the app (`dist/HostTuner.app`) and the disk image `dist/HostTuner-<version>-macos-GUI-<arm64|x86_64>.dmg` in one go; the first run takes a while.
 
 The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy: `xattr -dr com.apple.quarantine /Applications/HostTuner.app`.
 
