@@ -90,8 +90,9 @@ impl Term {
                 &mut m,
                 &mut s,
                 std::ptr::null_mut(),
-                std::ptr::null(),
-                &size,
+                std::ptr::null_mut(),
+                // macOS takes mutable pointers here, Linux const ones; a mutable one fits both.
+                std::ptr::from_ref(&size).cast_mut(),
             )
         };
         ensure!(rc == 0, "openpty failed");
@@ -103,7 +104,7 @@ impl Term {
         unsafe {
             cmd.pre_exec(|| {
                 libc::setsid();
-                libc::ioctl(0, libc::TIOCSCTTY, 0);
+                libc::ioctl(0, libc::TIOCSCTTY as _, 0);
                 Ok(())
             });
         }
