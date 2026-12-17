@@ -33,13 +33,13 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 
 | | |
 |---|---|
-| **Check** | diagnostics of CPU, memory, disk and network · live graphs · the system journal · failed services and containers · a report in HTML or PDF |
+| **Check** | diagnostics of CPU, memory, disk and network · live graphs, plus a day and week of history kept by a timer on the server · the system journal and a follow mode · PostgreSQL and MySQL/MariaDB status and sizes · failed services and containers · a report in HTML or PDF |
 | **Files** | a file browser for the server: folders, viewing, upload, download, move, copy, delete, permissions and owner; system files are shown only |
-| **Secure** | audit with one-at-a-time fixes and automatic undo · a selection of CIS recommendations · security updates sorted by CVE, attacked ones first · SSH keys, firewall, login attempts |
+| **Secure** | audit with one-at-a-time fixes and automatic undo · a selection of CIS recommendations · security updates sorted by CVE, attacked ones first · automatic security updates in one button · vulnerabilities of container images (Trivy) · fail2ban · alerts for a new user, SSH key or open port · SSH keys, firewall, login attempts |
 | **Maintain** | package updates · install and remove programs · disk cleanup and "what ate the disk" · log rotation · nightly backups · services · containers grouped by application |
 | **People** | users and groups · new users with an SSH key · switching an account off · folder permissions |
 | **Tune** | profiles for web, low latency, database, file server, Ethereum node · repeated benchmarks with before/after charts · rollback · a careful custom-kernel workflow |
-| **Many servers** | groups · one summary for all · watched websites and certificates · background checks with notifications |
+| **Many servers** | groups · one summary for all · side-by-side comparison of two servers · rolling updates one server at a time that stop on failure · watched websites and certificates · background checks with notifications |
 
 ## Install
 
@@ -156,7 +156,7 @@ All commands, profiles, measurements, fixes, the custom kernel and testing: **[d
 | Window | [GPUI](https://www.gpui.rs) (the toolkit of the Zed editor) + [gpui-component](https://github.com/longbridge/gpui-component) |
 | Connection | your system's OpenSSH; no server process, no open port |
 | On the server | apt and dpkg, systemd, ufw, the Docker CLI; static musl binaries for x86-64 and ARM |
-| Secrets | macOS Keychain or Secret Service; the window's own password as an Argon2id hash |
+| Secrets | macOS Keychain, Windows Credential Manager or Secret Service; the window's own password as an Argon2id hash |
 | Checks | unit and mutation tests, QEMU end-to-end runs, GitHub Actions releases |
 
 ```
