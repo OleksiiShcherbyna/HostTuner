@@ -12,7 +12,7 @@
 
 Архив `HostTuner-*-linux-GUI-x86_64.tar.gz`: распакуйте и запустите `./htc` из этой папки. Нужны графический рабочий стол с Vulkan,
 системный `ssh`, Ubuntu 24.04, Debian 13 или новее. Файлы `*-linux-TUI-*` рядом с `htc` не удаляйте: они копируются на серверы.
-Собрать самому: `packaging/linux/build.sh`. Обновляет себя только версия для Mac.
+Собрать самому: `packaging/linux/build.sh`; на Mac `packaging/macos/build-app.sh` делает и приложение, и образ `dist/HostTuner-<версия>-macos-GUI-<arm64|x86_64>.dmg`. Обновляет себя только версия для Mac.
 
 ## Сборка на Mac
 

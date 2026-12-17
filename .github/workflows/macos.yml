@@ -17,15 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@beta
       - run: packaging/macos/build-app.sh
-      - name: Make a disk image (keeps the signature and permissions)
-        run: |
-          mkdir dmg
-          cp -R dist/HostTuner.app dmg/
-          ln -s /Applications dmg/Applications
-          version=$(cargo pkgid -p tw-client | sed 's/.*[#@]//')
-          hdiutil create -volname HostTuner -srcfolder dmg -ov -format UDZO "HostTuner-$version-macos-GUI-arm64.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: HostTuner-macos
-          path: HostTuner-*-macos-GUI-arm64.dmg
+          path: dist/HostTuner-*-macos-GUI-*.dmg
           retention-days: 30

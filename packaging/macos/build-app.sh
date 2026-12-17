@@ -3,6 +3,7 @@
 # Needs rustup (https://rustup.rs) and Xcode with its command line tools (Metal compiler).
 # The script installs the Rust beta toolchain the window needs, next to your own.
 #   packaging/macos/build-app.sh            -> dist/HostTuner.app
+#                                              and dist/HostTuner-<version>-macos-GUI-<arm64|x86_64>.dmg
 #   DIST=/path/to/linux-binaries ...        -> use ready HostTuner-*-linux-TUI-* files
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -65,7 +66,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>HostTuner</string>
-  <key>CFBundleIdentifier</key><string>io.github.tunewright.client</string>
+  <key>CFBundleIdentifier</key><string>io.github.hosttuner.client</string>
   <key>CFBundleExecutable</key><string>htc</string>
   <key>CFBundleIconFile</key><string>HostTuner</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -80,4 +81,15 @@ PLIST
 
 # Apple Silicon runs only signed code; a local ad-hoc signature is enough for your own Mac.
 codesign --force --deep --sign - "$app"
+
+# The disk image to hand out: the app and a link to Applications. The name says what it is.
+case "$(uname -m)" in arm64) mac_arch=arm64 ;; *) mac_arch=x86_64 ;; esac
+dmg="dist/HostTuner-$version-macos-GUI-$mac_arch.dmg"
+stage=$(mktemp -d)
+cp -R "$app" "$stage/"
+ln -s /Applications "$stage/Applications"
+rm -f "$dmg"
+hdiutil create -volname HostTuner -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+rm -rf "$stage"
 echo "Ready: $app"
+echo "Ready: $dmg"
