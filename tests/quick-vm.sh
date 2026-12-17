@@ -7,7 +7,7 @@ case "$distro" in
   debian-13) url=https://cloud.debian.org/images/cloud/trixie/latest; image=debian-13-generic-amd64.qcow2; sum=sha512sum ;;
   *) exit 2 ;;
 esac
-cargo build --locked --release -p tw
+cargo build --locked --release -p ht
 umask 077
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/tw-vm
 dir=$cache/$distro
@@ -98,7 +98,7 @@ if [[ ${2:-} == bench ]]; then
     ssh_guest 'sudo env TW_DISPOSABLE_GUEST=1 bash -s' <tests/bench-setup.sh
     save_snapshot bench
   fi
-  ssh_guest 'cat >/tmp/newtw && sudo install /tmp/newtw /usr/local/bin/tw' <target/release/tw
+  ssh_guest 'cat >/tmp/newtw && sudo install /tmp/newtw /usr/local/bin/ht' <target/release/ht
   ssh_guest 'sudo env TW_DISPOSABLE_GUEST=1 bash -s' <tests/bench-guest.sh
   exit 0
 fi
@@ -130,18 +130,18 @@ fi
 # Use one SSH connection for both the new executable and the smoke test.
 guest_test=$(cat <<'GUEST'
 set -eo pipefail
-test ! -e /usr/local/bin/tw
-cat > /tmp/tw
-sudo install /tmp/tw /usr/local/bin/tw
+test ! -e /usr/local/bin/ht
+cat > /tmp/ht
+sudo install /tmp/ht /usr/local/bin/ht
 sudo sysctl -w vm.swappiness=60
-sudo tw scan >/dev/null
-echo MEASURE | sudo tw bench --cpu-only >/dev/null
-sudo tw plan low-latency | grep 'vm.swappiness: 60 → 10'
-id=$(printf 'APPLY\n' | sudo tw apply low-latency | sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\1/p' | tail -1)
+sudo ht scan >/dev/null
+echo MEASURE | sudo ht bench --cpu-only >/dev/null
+sudo ht plan low-latency | grep 'vm.swappiness: 60 → 10'
+id=$(printf 'APPLY\n' | sudo ht apply low-latency | sed -nE 's/.*sudo ht rollback ([0-9-]+).*/\1/p' | tail -1)
 test -n "$id"
 test "$(sudo sysctl -n vm.swappiness)" = 10
-echo MEASURE | sudo tw bench --cpu-only --after >/dev/null
-sudo tw rollback "$id"
+echo MEASURE | sudo ht bench --cpu-only --after >/dev/null
+sudo ht rollback "$id"
 test "$(sudo sysctl -n vm.swappiness)" = 60
 test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf
 echo 'PASS scan, bench, plan, apply, rollback'
@@ -152,4 +152,4 @@ for i in {1..100}; do
   [[ -S $dir/qmp ]] && break
   sleep 0.1
 done
-ssh_guest "$guest_test" <target/release/tw
+ssh_guest "$guest_test" <target/release/ht

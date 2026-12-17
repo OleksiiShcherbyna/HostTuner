@@ -18,13 +18,13 @@ use std::{
 const PARALLEL: usize = 8;
 const KEPT_JOBS: usize = 200;
 const LOG_LIMIT: usize = 200 * 1024;
-/// What `tw updates apply --expect-stdin` says when the list is no longer the previewed one.
+/// What `ht updates apply --expect-stdin` says when the list is no longer the previewed one.
 const STALE: &str = "changed since the preview";
-/// How `tw ... --progress` marks the lines that say how far apt is.
+/// How `ht ... --progress` marks the lines that say how far apt is.
 const PROGRESS: &str = "@progress ";
 const STEP: &str = "@step ";
 const PARTIAL: &str = "@partial ";
-/// What `tw` and the upload script report on the error output.
+/// What `ht` and the upload script report on the error output.
 const STEPS: [&str; 5] = ["run", "system", "updates", "security", "services"];
 
 /// A panic in one job must not stop the whole program.
@@ -990,7 +990,7 @@ impl App {
         };
         let path = find_binary(self.bin_dir.as_deref(), &probe.arch)?.ok_or_else(|| {
             format!(
-                "There is no Linux binary of tw for {}. Build it with tests/release.sh and start twc with --bin-dir dist.",
+                "There is no Linux binary of ht for {}. Build it with tests/release.sh and start htc with --bin-dir dist.",
                 probe.arch
             )
         })?;
@@ -1228,11 +1228,11 @@ fn explain(stderr: &str) -> String {
     let text = last_lines(stderr);
     if text.contains("unrecognized subcommand") || text.contains("unexpected argument") {
         return format!(
-            "The tw binary is older than this client. Build it again with tests/release.sh.\n{text}"
+            "The ht binary is older than this client. Build it again with tests/release.sh.\n{text}"
         );
     }
     if text.is_empty() {
-        "tw failed without a message".into()
+        "ht failed without a message".into()
     } else {
         text
     }
@@ -1376,7 +1376,7 @@ fn default_dirs(program_dir: &Path) -> Vec<PathBuf> {
         // Inside HostTuner.app the binaries are in Contents/Resources.
         program_dir.join("../Resources"),
     ];
-    // `target/debug/twc` in a source tree.
+    // `target/debug/htc` in a source tree.
     if cfg!(debug_assertions) {
         dirs.push(program_dir.join("../../dist"));
     }
@@ -1444,7 +1444,7 @@ fn read_binary(path: &Path) -> Result<Vec<u8>, String> {
     Ok(binary)
 }
 
-/// The newest usable `tw` for `arch`. An error says why the one that is there is not used.
+/// The newest usable `ht` for `arch`. An error says why the one that is there is not used.
 pub fn find_binary(chosen: Option<&Path>, arch: &str) -> Result<Option<PathBuf>, String> {
     let dirs = match chosen {
         Some(path) if path.is_file() => {
@@ -1473,7 +1473,7 @@ pub fn find_binary(chosen: Option<&Path>, arch: &str) -> Result<Option<PathBuf>,
                     .and_then(|n| n.to_str())
                     // `tw-...` is how the files were called up to 0.2.5.
                     .is_some_and(|n| {
-                        (n.contains("-server-linux-") || n.starts_with("tw-")) && n.contains(arch)
+                        (n.contains("-linux-TUI-") || n.starts_with("tw-")) && n.contains(arch)
                     })
                     && is_linux_binary(p, arch)
             })

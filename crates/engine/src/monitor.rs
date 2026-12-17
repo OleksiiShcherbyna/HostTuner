@@ -227,11 +227,11 @@ pub fn schedule(on: bool) -> Result<()> {
         let binary = std::env::current_exe()?;
         // The timer runs this file as root: nobody else may be able to replace it.
         only_root_can_change(&binary)
-            .context("install tw first: sudo install -m 0755 tw /usr/local/bin/tw")?;
+            .context("install ht first: sudo install -m 0755 ht /usr/local/bin/ht")?;
         let binary = binary.to_str().context("unexpected program path")?;
         anyhow::ensure!(
             !binary.contains(char::is_whitespace),
-            "Install tw to a path without spaces first"
+            "Install ht to a path without spaces first"
         );
         let (service, timer) = units(binary);
         fs::write(SERVICE, service)?;
@@ -270,9 +270,9 @@ mod tests {
         assert!(Notify::parse("telegram_token='a\"b'").is_err());
         assert!(Notify::parse("password='x'").is_err());
         assert!(
-            units("/usr/local/bin/tw")
+            units("/usr/local/bin/ht")
                 .0
-                .contains("ExecStart=/usr/local/bin/tw check --notify")
+                .contains("ExecStart=/usr/local/bin/ht check --notify")
         );
     }
 }

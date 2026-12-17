@@ -4,7 +4,7 @@ if not pid:
     fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 170, 0, 0))
     os.environ['TERM'] = 'xterm-256color'
     os.environ['TW_NO_UPDATE_OFFER'] = '1'
-    os.execv('/usr/local/bin/tw', ['tw'])
+    os.execv('/usr/local/bin/ht', ['ht'])
 buf = b''
 def pump(t=1.0):
     global buf

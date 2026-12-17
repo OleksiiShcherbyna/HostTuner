@@ -507,7 +507,7 @@ impl Vm {
             );
         }
         // Under software emulation udev can miss the default 90 s for /boot and /boot/efi,
-        // which drops the guest into emergency mode. This has nothing to do with `tw`.
+        // which drops the guest into emergency mode. This has nothing to do with `ht`.
         ensure!(
             self.sudo("mkdir -p /etc/systemd/system.conf.d && printf '[Manager]\\nDefaultDeviceTimeoutSec=900s\\n' >/etc/systemd/system.conf.d/90-slow-emulation.conf")?
                 .ok(),

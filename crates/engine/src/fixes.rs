@@ -13,7 +13,7 @@ use std::{
 
 /// Seconds the administrator has to open a new session and confirm.
 pub const CONFIRM_WINDOW: u64 = 300;
-const HEADER: &str = "# Managed by Tunewright. Remove with: tw fix rollback ID\n";
+const HEADER: &str = "# Managed by Tunewright. Remove with: ht fix rollback ID\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FixKind {
@@ -346,7 +346,7 @@ fn now_unix() -> u64 {
         .as_secs()
 }
 
-const APT_HEADER: &str = "// Managed by Tunewright. Remove with: tw fix rollback ID\n";
+const APT_HEADER: &str = "// Managed by Tunewright. Remove with: ht fix rollback ID\n";
 
 fn apt_path(root: &Path) -> PathBuf {
     root.join("etc/apt/apt.conf.d/52tunewright-auto-upgrades")
@@ -544,10 +544,10 @@ pub fn preview(root: &Path, id: &str, ssh: &dyn SshControl) -> anyhow::Result<St
     }
     text.push_str(&format!("\nEffect: {}\nRisk: {}\n", fix.effect, fix.risk));
     if fix.kind == FixKind::AutoUpdates {
-        text.push_str("\nSafety:\n  - only a file HostTuner wrote is touched; it cannot cut off access, so no timer is needed\n  - undo by hand: sudo tw fix rollback ID\n");
+        text.push_str("\nSafety:\n  - only a file HostTuner wrote is touched; it cannot cut off access, so no timer is needed\n  - undo by hand: sudo ht fix rollback ID\n");
     } else {
         text.push_str(&format!(
-        "\nSafety:\n  - sshd -t checks the configuration before it is used\n  - existing sessions stay open\n  - unless you confirm from a NEW session within {} minutes, the change is undone automatically\n  - undo by hand: sudo tw fix rollback ID\n",
+        "\nSafety:\n  - sshd -t checks the configuration before it is used\n  - existing sessions stay open\n  - unless you confirm from a NEW session within {} minutes, the change is undone automatically\n  - undo by hand: sudo ht fix rollback ID\n",
         CONFIRM_WINDOW / 60
     ));
     }
@@ -575,7 +575,7 @@ fn preview_firewall(root: &Path, fix: &FixInfo, ssh: &dyn SshControl) -> anyhow:
     text.push_str("  - ufw is switched on\n");
     text.push_str(&format!("\nEffect: {}\nRisk: {}\n", fix.effect, fix.risk));
     text.push_str(&format!(
-        "\nSafety:\n  - ufw must be off now, so no rule of yours is changed\n  - SSH stays allowed, and open sessions are not cut\n  - unless you confirm from a NEW session within {} minutes, ufw is switched off and the added rules are removed\n  - undo by hand: sudo tw fix rollback ID\n  - a node's peer-to-peer ports are allowed only while the client is listening on them; start the clients first\n",
+        "\nSafety:\n  - ufw must be off now, so no rule of yours is changed\n  - SSH stays allowed, and open sessions are not cut\n  - unless you confirm from a NEW session within {} minutes, ufw is switched off and the added rules are removed\n  - undo by hand: sudo ht fix rollback ID\n  - a node's peer-to-peer ports are allowed only while the client is listening on them; start the clients first\n",
         CONFIRM_WINDOW / 60
     ));
     match preconditions(root, fix, ssh) {
@@ -679,7 +679,7 @@ pub fn apply(
         match restored {
             Ok(()) => reason.context("The change was undone and sshd was left as it was"),
             Err(e) => reason.context(format!(
-                "Undo did not finish: {e:#}. Run: sudo tw fix rollback {txid}"
+                "Undo did not finish: {e:#}. Run: sudo ht fix rollback {txid}"
             )),
         }
     };
@@ -801,7 +801,7 @@ fn apply_firewall(
         match restored {
             Ok(()) => reason.context("The change was undone and the firewall was left off"),
             Err(e) => reason.context(format!(
-                "Undo did not finish: {e:#}. Run: sudo tw fix rollback {txid}"
+                "Undo did not finish: {e:#}. Run: sudo ht fix rollback {txid}"
             )),
         }
     };
@@ -983,7 +983,7 @@ pub fn render_list() -> String {
     for f in &FIXES {
         t.push_str(&format!("  {:<20} {}\n", f.id, f.title));
     }
-    t.push_str("\nUse: tw fix preview ID, then sudo tw fix apply ID. Unconfirmed changes are undone automatically.\n");
+    t.push_str("\nUse: ht fix preview ID, then sudo ht fix apply ID. Unconfirmed changes are undone automatically.\n");
     t
 }
 

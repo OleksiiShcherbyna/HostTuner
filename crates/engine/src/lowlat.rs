@@ -532,7 +532,7 @@ pub fn findings(l: &Latency, isolate: Option<&[usize]>) -> Vec<Finding> {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            "Test with processor.max_cstate=1 (intel_idle.max_cstate=1) on the command line, or write 1 to the state's `disable` file at runtime. Measure with `tw bench` before keeping it.",
+            "Test with processor.max_cstate=1 (intel_idle.max_cstate=1) on the command line, or write 1 to the state's `disable` file at runtime. Measure with `ht bench` before keeping it.",
         );
     }
     if let Some(true) = l.turbo_disabled {
@@ -802,7 +802,7 @@ pub fn render(l: &Latency, items: &[Finding]) -> String {
             }
         }
     }
-    out.push_str("\nA candidate is something worth testing, not a promise. Measure with `tw bench` before and after, on the real hardware.\nBoot parameters are never written by HostTuner; a wrong choice can stop the machine from booting.\n");
+    out.push_str("\nA candidate is something worth testing, not a promise. Measure with `ht bench` before and after, on the real hardware.\nBoot parameters are never written by HostTuner; a wrong choice can stop the machine from booting.\n");
     out
 }
 

@@ -124,7 +124,7 @@ pub fn apply_confirmed(
     anyhow::ensure!(!recommendations.is_empty(), "The plan has no changes");
     let _lock = OperationLock::acquire(root)?;
     crate::bench::load_baseline(root)
-        .map_err(|_| anyhow::anyhow!("Run `sudo tw bench` first for a baseline measurement"))?;
+        .map_err(|_| anyhow::anyhow!("Run `sudo ht bench` first for a baseline measurement"))?;
     let epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
@@ -249,7 +249,7 @@ pub fn apply_confirmed(
         save_transaction(&tx_dir, &tx)?;
         if let Err(undo) = rollback_result {
             anyhow::bail!(
-                "{error:#}. Rollback did not finish: {undo:#}. Retry sudo tw rollback {id}"
+                "{error:#}. Rollback did not finish: {undo:#}. Retry sudo ht rollback {id}"
             );
         }
         if needs_guard {
@@ -302,7 +302,7 @@ pub fn rollback_only(
     // The timer would later undo everything, so its network changes must be settled first.
     anyhow::ensure!(
         tx.state == "confirmed" || !tx.entries.iter().any(|e| e.key.starts_with("net.")),
-        "Network changes await confirmation: run `tw confirm {id}` or undo the whole transaction"
+        "Network changes await confirmation: run `ht confirm {id}` or undo the whole transaction"
     );
     let matches = |e: &Entry| {
         e.key == only || e.rule_id == only || e.rule_id.starts_with(&format!("{only}."))
@@ -676,7 +676,7 @@ pub fn describe_change(rec: &Recommendation) -> String {
         Err(_) => "(unknown rule)".into(),
     };
     format!(
-        "{}: {} -> {}\n    writes {runtime}; {persistent}\n    undo: the old value is saved in the journal; `tw rollback ID` restores it{}",
+        "{}: {} -> {}\n    writes {runtime}; {persistent}\n    undo: the old value is saved in the journal; `ht rollback ID` restores it{}",
         rec.key,
         rec.current,
         rec.proposed,

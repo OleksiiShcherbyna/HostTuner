@@ -4,9 +4,9 @@
 Recorded from the real program in a throwaway Ubuntu 24.04 container, like
 `tests/screenshots.py`, whose terminal driver it uses.
 
-    cargo build --release -p tw
+    cargo build --release -p ht
     pip install pyte pillow
-    python3 tests/demo_gif.py [path/to/tw]      # writes docs/screenshots/demo.gif
+    python3 tests/demo_gif.py [path/to/ht]      # writes docs/screenshots/demo.gif
 """
 import os
 import signal
@@ -58,7 +58,7 @@ def main():
     subprocess.run(["docker", "rm", "-f", NAME], capture_output=True, check=False)
     subprocess.run(
         ["docker", "run", "-d", "--rm", "--name", NAME, "--hostname", "demo-server", "--cpus", "2",
-         "-v", f"{binary}:/usr/local/bin/tw:ro", "ubuntu:24.04", "sh", "-c", base.SETUP],
+         "-v", f"{binary}:/usr/local/bin/ht:ro", "ubuntu:24.04", "sh", "-c", base.SETUP],
         check=True, capture_output=True,
     )
     try:
@@ -69,9 +69,9 @@ def main():
         else:
             raise SystemExit("the container did not get ready")
         term = base.Terminal(["docker", "exec", "-it", "-e", "TERM=xterm-256color", "-e", "TW_ICONS=plain",
-                              "-w", "/root", NAME, "tw"])
+                              "-w", "/root", NAME, "ht"])
         term.pump(400, "UPDATES AVAILABLE")
-        show(term, "1. sudo tw checks the server: updates are waiting", 3)
+        show(term, "1. sudo ht checks the server: updates are waiting", 3)
         term.key("\x1b", 3, needle="WHAT IS THE SERVER")
         term.pump(180, "listening ports")
         show(term, "2. The check is done. Nothing has been changed", 3.5)

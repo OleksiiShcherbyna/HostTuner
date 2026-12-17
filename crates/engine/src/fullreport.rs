@@ -132,7 +132,7 @@ pub fn render(p: &Parts) -> String {
             };
             let fix = i
                 .fix
-                .map(|f| format!("`tw fix preview {f}`"))
+                .map(|f| format!("`ht fix preview {f}`"))
                 .unwrap_or_default();
             m.push_str(&format!(
                 "| {level} | {} | {} | {fix} |\n",
@@ -159,7 +159,7 @@ pub fn render(p: &Parts) -> String {
                 cell(&r.risk)
             ));
         }
-        m.push_str("\nEvery change is saved in a journal and can be undone with `tw rollback`.\n");
+        m.push_str("\nEvery change is saved in a journal and can be undone with `ht rollback`.\n");
     }
     m.push_str("\n## Latency review\n\n");
     m.push_str(&format!(
@@ -192,7 +192,7 @@ pub fn render(p: &Parts) -> String {
     m.push_str("\n## Measurements\n\n");
     match &p.comparison {
         Some(text) => m.push_str(text),
-        None => m.push_str("No before/after measurement is saved yet. Run `sudo tw bench`, apply, then `sudo tw bench --after`.\n"),
+        None => m.push_str("No before/after measurement is saved yet. Run `sudo ht bench`, apply, then `sudo ht bench --after`.\n"),
     }
     if h.virtualization.is_some() {
         m.push_str("\n> This host is a virtual machine. Results here do not prove the same speed-ups on real hardware.\n");
@@ -346,7 +346,7 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}");
         }
-        assert!(text.contains("a \\| b") && text.contains("`tw fix preview ssh-root-login-off`"));
+        assert!(text.contains("a \\| b") && text.contains("`ht fix preview ssh-root-login-off`"));
         assert!(text.contains("No before/after measurement"));
     }
 

@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 command -v multipass >/dev/null || { echo "install Multipass first: https://multipass.run"; exit 2; }
 case "$(uname -m)" in arm64|aarch64) arch=aarch64 ;; *) arch=x86_64 ;; esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-name=HostTuner-$version-server-linux-$arch
+name=HostTuner-$version-linux-TUI-$arch
 [[ -f dist/$name && -f dist/SHA256SUMS ]] || { echo "dist/$name is missing; run tests/release.sh on a Linux machine first"; exit 2; }
 vm=tw-test-$$
 trap 'multipass delete --purge "$vm" >/dev/null 2>&1 || true' EXIT
@@ -20,22 +20,22 @@ set -euo pipefail
 name=$1; mode=$2
 cd ~
 grep " $name\$" SHA256SUMS | sha256sum -c -
-sudo install -m 0755 "$name" /usr/local/bin/tw
-tw --version
-tw scan | head -12
-tw plan low-latency >/dev/null
-sudo tw audit | head -12
-tw fix list
-sudo tw kernel check | head -12
+sudo install -m 0755 "$name" /usr/local/bin/ht
+ht --version
+ht scan | head -12
+ht plan low-latency >/dev/null
+sudo ht audit | head -12
+ht fix list
+sudo ht kernel check | head -12
 echo "PASS read-only commands"
 if [[ $mode == apply ]]; then
   sudo sysctl -w vm.swappiness=60 >/dev/null
-  echo MEASURE | sudo tw bench --cpu-only
-  id=$(printf 'APPLY\n' | sudo tw apply low-latency | sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\1/p' | tail -1)
+  echo MEASURE | sudo ht bench --cpu-only
+  id=$(printf 'APPLY\n' | sudo ht apply low-latency | sed -nE 's/.*sudo ht rollback ([0-9-]+).*/\1/p' | tail -1)
   test "$(sudo sysctl -n vm.swappiness)" = 10
-  echo MEASURE | sudo tw bench --cpu-only --after
-  sudo tw report --format markdown | head -20
-  sudo tw rollback "$id"
+  echo MEASURE | sudo ht bench --cpu-only --after
+  sudo ht report --format markdown | head -20
+  sudo ht rollback "$id"
   test "$(sudo sysctl -n vm.swappiness)" = 60
   echo "PASS apply and rollback"
 fi

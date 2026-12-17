@@ -1,5 +1,5 @@
 //! Everything that goes through the system `ssh`: options, passwords, host keys and the
-//! remote script that runs a temporary copy of `tw`.
+//! remote script that runs a temporary copy of `ht`.
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -243,7 +243,7 @@ fn sharing(command: &mut Command, share: bool) {
         options(
             command,
             &[
-                // `tw` is sent with every task; compressed it takes less than half the time.
+                // `ht` is sent with every task; compressed it takes less than half the time.
                 "Compression=yes",
                 "ControlMaster=auto",
                 "ControlPersist=600",
@@ -542,7 +542,7 @@ pub fn private(path: &Path, mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Where a copy of `tw` stays between tasks: only root can write there.
+/// Where a copy of `ht` stays between tasks: only root can write there.
 const STORE: &str = "/var/lib/tunewright/bin";
 
 /// The exit status of `stored_script` when the server has no copy of this build yet.
@@ -582,9 +582,9 @@ exec "$bin" {args}
     )
 }
 
-/// The script that receives `tw` on its standard input and runs it. It runs as root and
+/// The script that receives `ht` on its standard input and runs it. It runs as root and
 /// receives the file in a directory only root can open, so nobody can swap it; a copy is
-/// then kept for the next tasks. After the binary the rest of the input goes to `tw`: these
+/// then kept for the next tasks. After the binary the rest of the input goes to `ht`: these
 /// are the typed consent words.
 pub fn payload_script(marker: &str, size: usize, name: &str, args: &[String]) -> String {
     let (skip, args) = (skip_to(marker), quoted(args));
@@ -599,23 +599,23 @@ for base in /var/tmp /run /root /tmp; do
   if "$d/probe" 2>/dev/null; then dir=$d; break; fi
   rm -rf "$d"
 done
-[ -n "$dir" ] || {{ echo "no directory to run tw from" >&2; exit 97; }}
+[ -n "$dir" ] || {{ echo "no directory to run ht from" >&2; exit 97; }}
 trap 'rm -rf "$dir"' EXIT
 trap 'exit 98' HUP INT TERM
-head -c {size} > "$dir/tw"
-[ "$(wc -c < "$dir/tw")" -eq {size} ] || {{ echo "tw was not copied completely" >&2; exit 96; }}
-chmod 700 "$dir/tw"
-# The strict mask was for the copy. apt, packages and tw itself need the usual one.
+head -c {size} > "$dir/ht"
+[ "$(wc -c < "$dir/ht")" -eq {size} ] || {{ echo "ht was not copied completely" >&2; exit 96; }}
+chmod 700 "$dir/ht"
+# The strict mask was for the copy. apt, packages and ht itself need the usual one.
 umask 022
 # Keep it, with the two builds before it. Not being able to is no reason to stop.
 if [ "$(id -u)" = 0 ] && mkdir -p {STORE} 2>/dev/null; then
   chmod 700 {STORE}/.. 2>/dev/null
-  cp "$dir/tw" "{STORE}/.new.$$" 2>/dev/null && chmod 755 "{STORE}/.new.$$" && mv -f "{STORE}/.new.$$" "{STORE}/{name}"
+  cp "$dir/ht" "{STORE}/.new.$$" 2>/dev/null && chmod 755 "{STORE}/.new.$$" && mv -f "{STORE}/.new.$$" "{STORE}/{name}"
   rm -f "{STORE}/.new.$$"
   ls -t {STORE}/tw-* 2>/dev/null | tail -n +4 | while IFS= read -r old; do rm -f "$old"; done
 fi
 echo "@step run" >&2
-"$dir/tw" {args}
+"$dir/ht" {args}
 "#
     )
 }
@@ -675,7 +675,7 @@ mod tests {
     fn the_payload_quotes_every_argument() {
         assert_eq!(quote("a'b"), "'a'\\''b'");
         let script = payload_script("M", 3, "tw-x", &["x; rm -rf /".into(), "$(id)".into()]);
-        assert!(script.contains("\"$dir/tw\" 'x; rm -rf /' '$(id)'"));
+        assert!(script.contains("\"$dir/ht\" 'x; rm -rf /' '$(id)'"));
         assert!(script.contains("head -c 3"));
     }
 

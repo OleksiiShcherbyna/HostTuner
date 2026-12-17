@@ -15,7 +15,7 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 ![Servers](https://img.shields.io/badge/servers-Ubuntu%2024.04%20%7C%20Debian%2013-E95420?logo=ubuntu&logoColor=white)
 ![Window](https://img.shields.io/badge/window-macOS%20%7C%20Linux%20%7C%20Windows-555?logo=linux&logoColor=white)
 
-[Install](#install) · [The window](#the-window-twc) · [The terminal](#the-terminal-sudo-tw) · [Safety](#safety) · [Built with](#built-with) · [Reference](docs/guide.md)
+[Install](#install) · [The window](#the-window-htc) · [The terminal](#the-terminal-sudo-ht) · [Safety](#safety) · [Built with](#built-with) · [Reference](docs/guide.md)
 
 <img src="docs/screenshots/demo.gif" width="860" alt="Check the server, read the problems found, fix one, see it in the history">
 
@@ -25,8 +25,8 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 
 A server collects trouble quietly: password logins left open, updates waiting, a disk filling with logs, a service that died last week. HostTuner finds it, says in plain words what each thing means, and fixes it one step at a time: **you see what will change, and nothing happens until you type a word.**
 
-- **No agent.** No service is installed on your servers. The window copies `tw` there over your own `ssh` and runs it; a copy stays in `/var/lib/tunewright/bin`, writable by root only, so the next task starts at once.
-- **One file.** `tw` is a static binary: no runtime, no libraries.
+- **No agent.** No service is installed on your servers. The window copies `ht` there over your own `ssh` and runs it; a copy stays in `/var/lib/tunewright/bin`, writable by root only, so the next task starts at once.
+- **One file.** `ht` is a static binary: no runtime, no libraries.
 - **For people who are not sysadmins too.** Every tab and screen says what it is for.
 
 ## What it does
@@ -47,23 +47,23 @@ Take a file from **[Releases](https://github.com/OleksiiShcherbyna/HostTuner/rel
 
 | You want | File |
 |---|---|
-| `tw` on a server, Intel or AMD | `HostTuner-*-server-linux-x86_64` |
-| `tw` on a server, ARM | `HostTuner-*-server-linux-aarch64` |
-| The window on a Linux desktop (x86-64) | `HostTuner-*-window-linux-x86_64.tar.gz` |
-| The window on Windows 10 or 11 (x86-64) | `HostTuner-*-window-windows-x86_64.zip` |
-| The window on a Mac (Apple Silicon) | `HostTuner-*-window-macos-arm64.dmg`, when the release has one |
+| `ht` on a server, Intel or AMD | `HostTuner-*-linux-TUI-x86_64` |
+| `ht` on a server, ARM | `HostTuner-*-linux-TUI-aarch64` |
+| The window on a Linux desktop (x86-64) | `HostTuner-*-linux-GUI-x86_64.tar.gz` |
+| The window on Windows 10 or 11 (x86-64) | `HostTuner-*-windows-GUI-x86_64.zip` |
+| The window on a Mac (Apple Silicon) | `HostTuner-*-macos-GUI-arm64.dmg`, when the release has one |
 
 **On a server:**
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS      # must print: OK
-sudo install -m 0755 HostTuner-*-server-linux-$(uname -m) /usr/local/bin/tw
-sudo tw
+sudo install -m 0755 HostTuner-*-linux-TUI-$(uname -m) /usr/local/bin/ht
+sudo ht
 ```
 
 > The Linux window in release 0.2.5 starts without showing a window. It is fixed in the code and comes with the next release.
 
-**On Linux desktop:** unpack the archive and run `./twc` from that folder (Ubuntu 24.04, Debian 13 or newer, Vulkan).
+**On Linux desktop:** unpack the archive and run `./htc` from that folder (Ubuntu 24.04, Debian 13 or newer, Vulkan).
 
 **On a Mac:** open the disk image, or build it yourself (Rust from rustup, Xcode):
 
@@ -74,7 +74,7 @@ packaging/macos/build-app.sh && open dist/HostTuner.app
 
 The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy: `xattr -dr com.apple.quarantine /Applications/HostTuner.app`.
 
-## The window: `twc`
+## The window: `htc`
 
 <div align="center">
 <img src="docs/screenshots/window-overview.png" width="860" alt="Overview: the score, what to do first and what to fix">
@@ -97,7 +97,7 @@ The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy
 
 `⌘K` (`Ctrl+K`) opens a command palette. The interface is in English and Russian. Passwords are kept in memory; if you tick "Remember", also in the system keychain. More in [docs/client.md](docs/client.md) (in Russian).
 
-## The terminal: `sudo tw`
+## The terminal: `sudo ht`
 
 The same work on the server itself. Without `sudo` it only looks.
 
@@ -121,17 +121,17 @@ The same work on the server itself. Without `sudo` it only looks.
 **Commands**, for scripts and quick looks:
 
 ```sh
-tw scan                       # what this server is
-tw audit                      # security audit, read-only
-tw diagnose                   # what is the bottleneck right now
-tw health                     # failed services and containers
-tw updates cve                # security updates by CVE, attacked ones first
-sudo tw compliance            # CIS recommendations; --fix ID, --undo ID
-sudo tw service list          # all services; start, stop, restart, enable, log
-sudo tw account list          # people; add, key, group, lock, perms
-sudo tw backup setup --path /etc --path /srv
-sudo tw history               # what was changed and how to undo it
-tw report --full -o report.html
+ht scan                       # what this server is
+ht audit                      # security audit, read-only
+ht diagnose                   # what is the bottleneck right now
+ht health                     # failed services and containers
+ht updates cve                # security updates by CVE, attacked ones first
+sudo ht compliance            # CIS recommendations; --fix ID, --undo ID
+sudo ht service list          # all services; start, stop, restart, enable, log
+sudo ht account list          # people; add, key, group, lock, perms
+sudo ht backup setup --path /etc --path /srv
+sudo ht history               # what was changed and how to undo it
+ht report --full -o report.html
 ```
 
 All commands, profiles, measurements, fixes, the custom kernel and testing: **[docs/guide.md](docs/guide.md)**.

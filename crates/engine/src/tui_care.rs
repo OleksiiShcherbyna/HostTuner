@@ -172,7 +172,7 @@ fn backups() -> Vec<Item> {
         )
     };
     let about = format!(
-        "{about}\n\nThe archives stay on this server, so they do not protect against losing its disk.\nOther folders: tw backup setup --path DIR"
+        "{about}\n\nThe archives stay on this server, so they do not protect against losing its disk.\nOther folders: ht backup setup --path DIR"
     );
     let mut items = Vec::new();
     if status.paths.is_empty() {

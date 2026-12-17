@@ -4,7 +4,7 @@
 Nothing from the machine that runs this ends up in the pictures except its kernel version,
 CPU model and load: the container has its own packages, SSH settings and journals.
 
-    cargo build --release -p tw
+    cargo build --release -p ht
     pip install pyte
     python3 tests/screenshots.py          # writes docs/screenshots/*.svg
 """
@@ -24,7 +24,7 @@ import pyte
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "screenshots")
-BINARY = os.path.join(ROOT, "target", "release", "tw")
+BINARY = os.path.join(ROOT, "target", "release", "ht")
 NAME = "tw-screenshots"
 COLS, ROWS = 110, 34
 CELL_W, CELL_H = 9, 19
@@ -122,7 +122,7 @@ def main():
     subprocess.run(["docker", "rm", "-f", NAME], capture_output=True, check=False)
     subprocess.run(
         ["docker", "run", "-d", "--rm", "--name", NAME, "--hostname", "demo-server",
-         "-v", f"{BINARY}:/usr/local/bin/tw:ro", "ubuntu:24.04", "sh", "-c", SETUP],
+         "-v", f"{BINARY}:/usr/local/bin/ht:ro", "ubuntu:24.04", "sh", "-c", SETUP],
         check=True, capture_output=True,
     )
     try:
@@ -133,7 +133,7 @@ def main():
         else:
             raise SystemExit("the container did not get ready")
         term = Terminal(["docker", "exec", "-it", "-e", "TERM=xterm-256color", "-e", "TW_ICONS=plain",
-                         "-w", "/root", NAME, "tw"])
+                         "-w", "/root", NAME, "ht"])
         term.pump(300, "UPDATES AVAILABLE")
         term.shot("01-updates-offer")
         term.key("c", needle="PACKAGE UPDATES")

@@ -1,5 +1,5 @@
 //! "Fix problems" screen: the audit findings, what each fix changes, and applying one after the
-//! same typed consent as `tw fix apply`.
+//! same typed consent as `ht fix apply`.
 use crate::{
     audit::{AuditItem, Severity},
     fixes::{self, FixKind},
@@ -69,7 +69,7 @@ enum Stage {
     },
 }
 
-/// The words `tw fix apply` asks for, each with its question.
+/// The words `ht fix apply` asks for, each with its question.
 fn consent_words(id: &str) -> Vec<(&'static str, &'static str)> {
     let mut words = vec![("APPLY", "Apply this change?")];
     if id == "ssh-password-off" {
@@ -247,10 +247,10 @@ impl FixScreen {
             self.stage = match (self.actions.apply)(id) {
                 Ok(tx) => {
                     let text = if fixes::info(id).is_ok_and(|f| f.kind == FixKind::AutoUpdates) {
-                        format!("Done.\n\nUndo: press u here, or run\n  sudo tw fix rollback {tx}")
+                        format!("Done.\n\nUndo: press u here, or run\n  sudo ht fix rollback {tx}")
                     } else {
                         format!(
-                            "Applied for now. Do NOT close this session.\n\n1. Open a NEW terminal and log in to this server.\n2. If that works, run there within {} minutes:\n  sudo tw fix confirm {tx}\n\nIf you do nothing, the change is undone automatically.\nUndo now: press u here, or run\n  sudo tw fix rollback {tx}",
+                            "Applied for now. Do NOT close this session.\n\n1. Open a NEW terminal and log in to this server.\n2. If that works, run there within {} minutes:\n  sudo ht fix confirm {tx}\n\nIf you do nothing, the change is undone automatically.\nUndo now: press u here, or run\n  sudo ht fix rollback {tx}",
                             fixes::CONFIRM_WINDOW / 60
                         )
                     };
@@ -310,7 +310,7 @@ impl FixScreen {
                                 format!("APPLIED. Undo: press u (ID {tx}).")
                             }
                             Some(tx) => format!(
-                                "APPLIED. Confirm from a NEW session: sudo tw fix confirm {tx}. Undo: press u."
+                                "APPLIED. Confirm from a NEW session: sudo ht fix confirm {tx}. Undo: press u."
                             ),
                             None => "Press Enter to apply. You type APPLY to confirm.".into(),
                         };

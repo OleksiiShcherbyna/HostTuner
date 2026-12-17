@@ -298,7 +298,7 @@ pub fn change_lines(data: &ChartData, width: u16) -> Vec<Line<'static>> {
     out
 }
 
-/// Same charts without colors, for `tw run` and logs.
+/// Same charts without colors, for `ht run` and logs.
 pub fn plain(data: &ChartData) -> String {
     lines(data, 80)
         .iter()

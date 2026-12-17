@@ -7,7 +7,7 @@ if not pid:
     fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', ROWS, COLS, 0, 0))
     os.environ['TERM'] = 'xterm-256color'
     os.environ['TW_NO_UPDATE_OFFER'] = '1'
-    os.execv('/usr/local/bin/tw', ['tw'])
+    os.execv('/usr/local/bin/ht', ['ht'])
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', ROWS, COLS, 0, 0))
 raw = bytearray()
 marks = []

@@ -1,4 +1,4 @@
-//! Shared path for the wizard and `tw run`: the same steps, consents and checks.
+//! Shared path for the wizard and `ht run`: the same steps, consents and checks.
 use crate::{Profile, Recommendation, apply, bench, build_plan, network_guard, profiles, report};
 use std::io::{BufRead, Write};
 
@@ -193,7 +193,7 @@ fn verdict_is_bad(text: &str) -> bool {
         || text.contains("Worse")
 }
 
-/// Full `tw run` path. Any answer other than the exact consent word means refusal.
+/// Full `ht run` path. Any answer other than the exact consent word means refusal.
 pub fn run(
     profile_name: &str,
     settings: &Settings,
@@ -219,7 +219,7 @@ pub fn run(
     } else {
         writeln!(
             out,
-            "Security audit ({} item(s) need attention; details: tw audit):",
+            "Security audit ({} item(s) need attention; details: ht audit):",
             notable.len()
         )?;
         for item in notable.iter().take(8) {
@@ -295,7 +295,7 @@ pub fn run(
     writeln!(out, "\n{}", progress(4))?;
     writeln!(
         out,
-        "All changes can be undone with `sudo tw rollback ID`.\nTo apply, type APPLY. Any other answer changes nothing:"
+        "All changes can be undone with `sudo ht rollback ID`.\nTo apply, type APPLY. Any other answer changes nothing:"
     )?;
     anyhow::ensure!(
         ask(input)? == "APPLY",
@@ -338,7 +338,7 @@ pub fn run(
         } else {
             writeln!(
                 out,
-                "Access not confirmed. The auto-rollback timer stays active: the settings will revert by themselves. Stopping. To revert manually: sudo tw rollback {id}"
+                "Access not confirmed. The auto-rollback timer stays active: the settings will revert by themselves. Stopping. To revert manually: sudo ht rollback {id}"
             )?;
             return Ok(());
         }
@@ -390,11 +390,11 @@ pub fn run(
         }
         "KEEP" => writeln!(
             out,
-            "Changes kept. Roll back at any time: sudo tw rollback {id}"
+            "Changes kept. Roll back at any time: sudo ht rollback {id}"
         )?,
         _ => writeln!(
             out,
-            "No choice made, the changes stay. Roll back at any time: sudo tw rollback {id}"
+            "No choice made, the changes stay. Roll back at any time: sudo ht rollback {id}"
         )?,
     }
     Ok(())

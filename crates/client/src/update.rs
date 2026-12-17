@@ -49,7 +49,7 @@ pub fn read_release(json: &Value) -> Option<Release> {
             ))
         })
     };
-    let (image_name, image) = find(&|n| n.ends_with("-macos-arm64.dmg"))?;
+    let (image_name, image) = find(&|n| n.ends_with("-macos-GUI-arm64.dmg"))?;
     let (_, sums) = find(&|n| n == "SHA256SUMS")?;
     Some(Release {
         version,
@@ -301,7 +301,7 @@ mod tests {
             "tag_name": "v0.3.0",
             "assets": [
                 {"name": "tw-0.3.0-x86_64-linux-musl", "browser_download_url": "https://github.com/a"},
-                {"name": "HostTuner-0.3.0-macos-arm64.dmg", "browser_download_url": "https://github.com/b"},
+                {"name": "HostTuner-0.3.0-macos-GUI-arm64.dmg", "browser_download_url": "https://github.com/b"},
                 {"name": "SHA256SUMS", "browser_download_url": "https://github.com/c"},
             ]
         });
@@ -320,7 +320,7 @@ mod tests {
             json!({
                 "tag_name": tag, "prerelease": pre, "draft": false,
                 "assets": [
-                    {"name": format!("HostTuner-{}-macos-arm64.dmg", tag.trim_start_matches('v')), "browser_download_url": "https://github.com/b"},
+                    {"name": format!("HostTuner-{}-macos-GUI-arm64.dmg", tag.trim_start_matches('v')), "browser_download_url": "https://github.com/b"},
                     {"name": "SHA256SUMS", "browser_download_url": "https://github.com/c"},
                 ]
             })
@@ -339,11 +339,11 @@ mod tests {
     fn the_checksum_is_looked_up_by_exact_name() {
         let hash = "a".repeat(64);
         let sums = format!(
-            "{hash}  HostTuner-0.3.0-macos-arm64.dmg\n{}  other\n",
+            "{hash}  HostTuner-0.3.0-macos-GUI-arm64.dmg\n{}  other\n",
             "b".repeat(64)
         );
         assert_eq!(
-            checksum_for(&sums, "HostTuner-0.3.0-macos-arm64.dmg"),
+            checksum_for(&sums, "HostTuner-0.3.0-macos-GUI-arm64.dmg"),
             Some(hash)
         );
         assert_eq!(checksum_for(&sums, "HostTuner-0.3.0"), None);

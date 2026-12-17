@@ -1,4 +1,4 @@
-//! Commands with machine-readable output, used by the `twc` client over SSH. Changes keep the
+//! Commands with machine-readable output, used by the `htc` client over SSH. Changes keep the
 //! same rule as everywhere else: the consent word is read from standard input.
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -1299,7 +1299,7 @@ fn follow(action: &updates::Action, progress: bool) -> Result<()> {
                     println!("The package lists are up to date.");
                 } else {
                     if unread.iter().any(|u| u.contains("signing key")) {
-                        println!("Renew it with: sudo tw updates fix-keys");
+                        println!("Renew it with: sudo ht updates fix-keys");
                         println!("Updated, except for {}", unread.join("; "));
                     }
                 }
@@ -1770,7 +1770,7 @@ pub fn fix_list_json() -> Result<()> {
     Ok(())
 }
 
-/// `tw fix apply ID --json`: the preview and questions go to the error stream, the result to
+/// `ht fix apply ID --json`: the preview and questions go to the error stream, the result to
 /// standard output.
 pub fn fix_apply_json(id: &str) -> Result<()> {
     crate::require_root()?;

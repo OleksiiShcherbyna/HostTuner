@@ -444,7 +444,7 @@ pub fn export_markdown(before: &Measurement, after: &Measurement) -> String {
     let verdicts = metric_verdicts(before, after, issues.is_empty());
     let mut doc = String::from("# HostTuner — measurement results\n\n");
     if !issues.is_empty() {
-        doc.push_str("**Result not confirmed.** Check the errors below. To roll back, run `sudo tw rollback latest`.\n\n");
+        doc.push_str("**Result not confirmed.** Check the errors below. To roll back, run `sudo ht rollback latest`.\n\n");
     }
     doc.push_str("## Medians of five runs\n\n| Test | Unit | Before | After | Verdict |\n|---|---|---:|---:|---|\n");
     let mut row = |name: &str, unit: &str, old: f64, new: f64| {
@@ -511,7 +511,7 @@ pub fn render_comparison(before: &Measurement, after: &Measurement) -> String {
     let counter = |n: Option<u64>| n.map_or_else(|| "no data".into(), |v| v.to_string());
     let mut output = String::new();
     if !failed_tools.is_empty() {
-        output.push_str("RESULT NOT CONFIRMED: there are errors or incomparable measurements. Do not treat the change as successful. Check the cause; to return, run `sudo tw rollback latest`.\n");
+        output.push_str("RESULT NOT CONFIRMED: there are errors or incomparable measurements. Do not treat the change as successful. Check the cause; to return, run `sudo ht rollback latest`.\n");
         for failure in &failed_tools {
             output.push_str(&format!("Measurement error — {failure}\n"));
         }
@@ -802,7 +802,7 @@ mod tests {
         after.tools.push(timeout);
         let report = render_comparison(&before, &after);
         assert!(report.contains("RESULT NOT CONFIRMED"));
-        assert!(report.contains("sudo tw rollback latest"));
+        assert!(report.contains("sudo ht rollback latest"));
         assert!(report.contains("iperf3"));
         assert!(report.contains("CPU test: unconfirmed"));
         assert!(report.contains("Effect on TCP backlog: unconfirmed"));
@@ -822,7 +822,7 @@ mod tests {
         assert_eq!(json["verdicts"]["CPU"], "unconfirmed");
         let md = export_markdown(&before, &after);
         assert!(
-            md.contains("| CPU |") && md.contains("sudo tw rollback") && md.contains("no data")
+            md.contains("| CPU |") && md.contains("sudo ht rollback") && md.contains("no data")
         );
         assert!(!md.contains("Some("));
     }

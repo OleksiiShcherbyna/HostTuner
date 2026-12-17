@@ -21,7 +21,7 @@ pub struct AuditItem {
     pub area: &'static str,
     pub severity: Severity,
     pub text: String,
-    /// ID for `tw fix preview <id>`. `None` means advice only.
+    /// ID for `ht fix preview <id>`. `None` means advice only.
     pub fix: Option<&'static str>,
 }
 
@@ -345,7 +345,7 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
         None => add("firewall-unknown", "firewall", Warn, "The firewall state could not be determined; check it by hand.".into(), None, Vec::new()),
         Some(s) if s.to_lowercase().contains("inactive") || s.contains("no rules found") => add("firewall-off", 
             "firewall", Warn,
-            "The firewall is off or has no active rules. `tw fix preview firewall-ufw` shows a plan that keeps SSH and every port that listens now open.".into(), Some("firewall-ufw"), Vec::new()),
+            "The firewall is off or has no active rules. `ht fix preview firewall-ufw` shows a plan that keeps SSH and every port that listens now open.".into(), Some("firewall-ufw"), Vec::new()),
         Some(_) => add("firewall-on", "firewall", Ok, "A firewall with rules is active.".into(), None, Vec::new()),
     }
     // Updates
@@ -511,7 +511,7 @@ pub fn render(items: &[AuditItem]) -> String {
         };
         text.push_str(&format!("[{tag}] {}: {}", item.area, item.text));
         if let Some(fix) = item.fix {
-            text.push_str(&format!("  -> tw fix preview {fix}"));
+            text.push_str(&format!("  -> ht fix preview {fix}"));
         }
         text.push('\n');
     }

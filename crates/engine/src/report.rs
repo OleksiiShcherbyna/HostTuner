@@ -22,7 +22,7 @@ pub fn render_profile(
         output.push_str(&format!("\nCheck: {} · {}\n  Support: {}. {}\n  What to do: {}\n  Risk: {}\n  VM measurement: {}\n", check.area, check.id, check.support, check.observed, check.summary, check.risk, check.vm_note));
     }
     if !profile.checks.is_empty() {
-        output.push_str("\nComparison: run `sudo tw bench` before applying and `sudo tw bench --after` afterwards. Governor, IRQ and scheduler values show that a setting changed, but do not prove lower latency on a physical server.\n");
+        output.push_str("\nComparison: run `sudo ht bench` before applying and `sudo ht bench --after` afterwards. Governor, IRQ and scheduler values show that a setting changed, but do not prove lower latency on a physical server.\n");
     }
     output
 }

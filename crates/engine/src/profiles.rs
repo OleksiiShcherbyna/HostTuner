@@ -105,7 +105,7 @@ pub fn load(id: &str, directories: &[std::path::PathBuf]) -> anyhow::Result<Prof
     builtin(id)
 }
 
-/// Parses and fully validates profile text exactly as `tw plan` would, for `tw profile check`.
+/// Parses and fully validates profile text exactly as `ht plan` would, for `ht profile check`.
 pub fn check_text(raw: &str) -> anyhow::Result<Profile> {
     anyhow::ensure!(raw.len() <= 256 * 1024, "Profile is too large");
     parse_profile(raw)

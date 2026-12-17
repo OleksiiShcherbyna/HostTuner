@@ -6,7 +6,7 @@ mod remote;
 
 #[derive(Parser)]
 #[command(
-    name = "tw",
+    name = "ht",
     version,
     about = "HostTuner — safe tuning for Linux servers"
 )]
@@ -22,7 +22,7 @@ enum Command {
         #[arg(long)]
         notify: bool,
     },
-    /// Run `tw check --notify` every day through a systemd timer: `on` or `off`.
+    /// Run `ht check --notify` every day through a systemd timer: `on` or `off`.
     Schedule {
         #[arg(value_parser = ["on", "off"])]
         state: String,
@@ -183,7 +183,7 @@ enum Command {
         folders: bool,
     },
     /// Remove caches, leftovers and old logs, one kind or several, after the word CLEAN.
-    /// `tw disk --json` lists the kinds that have something to remove.
+    /// `ht disk --json` lists the kinds that have something to remove.
     Clean {
         #[arg(required = true)]
         what: Vec<String>,
@@ -328,7 +328,7 @@ enum Command {
         /// Show exactly what would change and stop.
         #[arg(long)]
         dry_run: bool,
-        /// A line of the reviewed plan (see `tw plan --dry-run`); the plan must match them all.
+        /// A line of the reviewed plan (see `ht plan --dry-run`); the plan must match them all.
         #[arg(long)]
         expect: Vec<String>,
         /// Print only the change ID, as JSON.
@@ -449,7 +449,7 @@ enum Format {
 }
 
 fn main() -> anyhow::Result<()> {
-    // `tw audit | head` must end quietly instead of panicking on a closed pipe.
+    // `ht audit | head` must end quietly instead of panicking on a closed pipe.
     // No code here writes to a child's stdin, so the default action is safe.
     #[cfg(unix)]
     unsafe {
@@ -876,7 +876,7 @@ fn main() -> anyhow::Result<()> {
             let baseline = tw_engine::bench::load_baseline(std::path::Path::new("/"))?;
             anyhow::ensure!(
                 tw_engine::bench::matches_host(&baseline, &scan),
-                "The baseline belongs to a different configuration; run `sudo tw bench` first"
+                "The baseline belongs to a different configuration; run `sudo ht bench` first"
             );
             anyhow::ensure!(
                 !plan.is_empty(),
@@ -926,11 +926,11 @@ fn main() -> anyhow::Result<()> {
                 );
             } else if network {
                 println!(
-                    "Settings are applied temporarily; the effect is not yet confirmed by a measurement. Check SSH access within 2 minutes: sudo tw confirm {id}. If the later measurement fails, roll back: sudo tw rollback {id}. Without SSH confirmation HostTuner will cancel the network change automatically."
+                    "Settings are applied temporarily; the effect is not yet confirmed by a measurement. Check SSH access within 2 minutes: sudo ht confirm {id}. If the later measurement fails, roll back: sudo ht rollback {id}. Without SSH confirmation HostTuner will cancel the network change automatically."
                 );
             } else {
                 println!(
-                    "Settings are applied, but their effect is not yet confirmed by a measurement. To restore the original values, run: sudo tw rollback {id}."
+                    "Settings are applied, but their effect is not yet confirmed by a measurement. To restore the original values, run: sudo ht rollback {id}."
                 );
             }
         }
@@ -997,10 +997,10 @@ fn main() -> anyhow::Result<()> {
                     }
                     let tx = fixes::apply(root, &id, true, &fixes::RealSsh, &SystemdFixGuard)?;
                     if fixes::info(&id)?.kind == fixes::FixKind::AutoUpdates {
-                        println!("Applied. Undo: sudo tw fix rollback {tx}");
+                        println!("Applied. Undo: sudo ht fix rollback {tx}");
                     } else {
                         println!(
-                            "Applied. Do NOT close this session yet.\nOpen a NEW terminal and log in to this server.\nIf that works, run there within {} minutes: sudo tw fix confirm {tx}\nIf you do nothing, the change is undone automatically. Undo now: sudo tw fix rollback {tx}",
+                            "Applied. Do NOT close this session yet.\nOpen a NEW terminal and log in to this server.\nIf that works, run there within {} minutes: sudo ht fix confirm {tx}\nIf you do nothing, the change is undone automatically. Undo now: sudo ht fix rollback {tx}",
                             fixes::CONFIRM_WINDOW / 60
                         );
                     }
@@ -1013,7 +1013,7 @@ fn main() -> anyhow::Result<()> {
                     )?;
                     let fix = fixes::confirm(root, &id, &SystemdFixGuard)?;
                     println!(
-                        "Kept: {fix}. The automatic undo was cancelled. To undo later: sudo tw fix rollback {id}"
+                        "Kept: {fix}. The automatic undo was cancelled. To undo later: sudo ht fix rollback {id}"
                     );
                 }
                 FixAction::Rollback { id } => {
@@ -1096,7 +1096,7 @@ fn main() -> anyhow::Result<()> {
                         &pre,
                         &kernel::RealKernelSystem,
                     )?;
-                    println!("Installed {release}. Next: sudo tw kernel trial {release}");
+                    println!("Installed {release}. Next: sudo ht kernel trial {release}");
                 }
                 KernelAction::Trial { release } => {
                     require_root()?;
@@ -1107,7 +1107,7 @@ fn main() -> anyhow::Result<()> {
                     )?;
                     let entry = kernel::trial(root, &release, &pre, &kernel::RealKernelSystem)?;
                     println!(
-                        "Trial armed ({entry}). Reboot yourself when ready. If the kernel fails to start, the next boot uses the old kernel.\nAfter it boots: sudo tw kernel measure"
+                        "Trial armed ({entry}). Reboot yourself when ready. If the kernel fails to start, the next boot uses the old kernel.\nAfter it boots: sudo ht kernel measure"
                     );
                 }
                 KernelAction::Measure {
@@ -1138,7 +1138,7 @@ fn main() -> anyhow::Result<()> {
                         "MAKE DEFAULT",
                     )?;
                     let entry = kernel::promote(root, &running, &kernel::RealKernelSystem)?;
-                    println!("Default boot entry is now {entry}. Undo with: sudo tw kernel revert");
+                    println!("Default boot entry is now {entry}. Undo with: sudo ht kernel revert");
                 }
                 KernelAction::Revert => {
                     require_root()?;

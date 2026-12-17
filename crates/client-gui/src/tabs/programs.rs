@@ -213,7 +213,7 @@ impl Twc {
         );
     }
 
-    /// The catalogue with tick boxes, grouped as `tw` sends it.
+    /// The catalogue with tick boxes, grouped as `ht` sends it.
     pub(crate) fn catalogue_list(
         &self,
         cx: &mut Context<Self>,

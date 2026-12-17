@@ -6,23 +6,23 @@ set -euo pipefail
 [[ $(systemd-detect-virt) =~ ^(qemu|kvm)$ ]]
 cd "$(mktemp -d /var/tmp/tw-bench.XXXXXX)"
 echo "logs=$PWD"
-sha256sum /usr/local/bin/tw
+sha256sum /usr/local/bin/ht
 id=
-trap 'if [[ -n $id ]]; then tw rollback "$id"; fi' EXIT
+trap 'if [[ -n $id ]]; then ht rollback "$id"; fi' EXIT
 args=(--pgbench-db twbench --wrk-url http://127.0.0.1:18080/ --iperf-peer 127.0.0.1 --fio-scratch)
-if echo NO | tw bench "${args[@]}" >declined 2>&1; then exit 1; fi
+if echo NO | ht bench "${args[@]}" >declined 2>&1; then exit 1; fi
 grep 'No load was started' declined
-echo MEASURE | tw bench "${args[@]}" | tee baseline
-if tw report --format json >stale 2>&1; then exit 1; fi
+echo MEASURE | ht bench "${args[@]}" | tee baseline
+if ht report --format json >stale 2>&1; then exit 1; fi
 test "$(sysctl -n vm.swappiness)" = 60
-printf 'APPLY\n' | tw apply low-latency >plan
-id=$(sed -nE 's/.*sudo tw rollback ([0-9-]+).*/\1/p' plan | tail -1)
+printf 'APPLY\n' | ht apply low-latency >plan
+id=$(sed -nE 's/.*sudo ht rollback ([0-9-]+).*/\1/p' plan | tail -1)
 test -n "$id"
 test "$(sysctl -n vm.swappiness)" = 10
-echo MEASURE | tw bench --after "${args[@]}" | tee comparison
-tw report --format json >report.json
-tw report --format markdown >report.md
-tw rollback "$id"
+echo MEASURE | ht bench --after "${args[@]}" | tee comparison
+ht report --format json >report.json
+ht report --format markdown >report.md
+ht rollback "$id"
 id=
 test "$(sysctl -n vm.swappiness)" = 60
 test ! -e /etc/sysctl.d/91-tunewright-low-latency.conf

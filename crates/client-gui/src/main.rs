@@ -1,4 +1,4 @@
-//! `twc`: the HostTuner client as a window of its own (GPUI, the toolkit of the Zed editor).
+//! `htc`: the HostTuner client as a window of its own (GPUI, the toolkit of the Zed editor).
 //! It drives HostTuner on servers over the system `ssh`; the part that does this is `tw-client`.
 // Without this Windows opens a console beside the window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -56,9 +56,9 @@ use tw_client::{
     state::{self, App as Client},
 };
 
-const USAGE: &str = "twc — HostTuner client\n\n\
-Usage: twc [--bin-dir DIR]\n\n\
-  --bin-dir DIR   directory with the server files HostTuner-*-server-linux-{x86_64,aarch64}\n";
+const USAGE: &str = "htc — HostTuner client\n\n\
+Usage: htc [--bin-dir DIR]\n\n\
+  --bin-dir DIR   directory with the server files HostTuner-*-linux-TUI-{x86_64,aarch64}\n";
 
 /// Width of the server list until it is dragged.
 const SIDEBAR: f32 = 230.;
@@ -282,13 +282,13 @@ fn main() {
         match arg.as_str() {
             "--bin-dir" => match args.next() {
                 Some(dir) => bin_dir = Some(dir.into()),
-                None => return eprintln!("twc: --bin-dir needs a path"),
+                None => return eprintln!("htc: --bin-dir needs a path"),
             },
             "-h" | "--help" => return print!("{USAGE}"),
-            "-V" | "--version" => return println!("twc {}", env!("CARGO_PKG_VERSION")),
+            "-V" | "--version" => return println!("htc {}", env!("CARGO_PKG_VERSION")),
             // macOS adds a process serial number when an app is opened from Finder.
             other if other.starts_with("-psn_") => {}
-            other => return eprintln!("twc: unknown argument {other}\n{USAGE}"),
+            other => return eprintln!("htc: unknown argument {other}\n{USAGE}"),
         }
     }
     let app = Arc::new(Client::new(state::config_dir(), bin_dir));
@@ -2117,10 +2117,10 @@ impl Twc {
 }
 
 fn tracing_free_log(error: &str) {
-    eprintln!("twc: {error}");
+    eprintln!("htc: {error}");
 }
 
-/// The last line `tw` printed: what happened, without the question before it.
+/// The last line `ht` printed: what happened, without the question before it.
 pub fn outcome(job: &Value) -> String {
     job["result"]["text"]
         .as_str()

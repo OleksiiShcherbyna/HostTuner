@@ -16,7 +16,7 @@ Stop and ask for help if a step does not give the result shown.
 ## B. Build the release file
 
 - [ ] `rustup target add x86_64-unknown-linux-musl` (once).
-- [ ] `tests/release.sh` ends with a line like `dist/HostTuner-X.Y.Z-server-linux-x86_64` and `OK` for the checksum.
+- [ ] `tests/release.sh` ends with a line like `dist/HostTuner-X.Y.Z-linux-TUI-x86_64` and `OK` for the checksum.
 - [ ] `dist/` now holds the binary and `SHA256SUMS`. Do not rebuild after the next step: you test THIS file.
 
 ## C. Test the same file in clean virtual machines
@@ -29,20 +29,20 @@ Stop and ask for help if a step does not give the result shown.
 ## D. Read it once as a newcomer
 
 - [ ] Open `README.md`. Can you find: install, first commands, how to roll back, the limits?
-- [ ] Run `tw scan`, `tw audit` and `tw plan low-latency` in a test VM. Do the texts make sense?
+- [ ] Run `ht scan`, `ht audit` and `ht plan low-latency` in a test VM. Do the texts make sense?
 
 ## E. Decide (a human must do this)
 
 - [ ] You accept the limits listed in the README ("Limits").
 - [ ] You choose where the files will be published and who may download them.
-- [ ] Only then publish `dist/HostTuner-*-server-linux-x86_64` together with `dist/SHA256SUMS`, and tag the version in git.
+- [ ] Only then publish `dist/HostTuner-*-linux-TUI-x86_64` together with `dist/SHA256SUMS`, and tag the version in git.
 
 Never publish a file you did not test in step C. Never skip the checksum.
 
 ## Releases on GitHub
 
 `git tag v0.1.0 && git push github v0.1.0` starts the `Release` workflow. It builds the Linux window and both
-static `tw` files (the Mac image: the manual "macOS app" workflow), writes one `SHA256SUMS` and publishes the release at once, so push the tag only after steps A to E.
+static `ht` files (the Mac image: the manual "macOS app" workflow), writes one `SHA256SUMS` and publishes the release at once, so push the tag only after steps A to E.
 To try the build without a release: Actions, Release, Run workflow.
 
 ## Signing the checksum file

@@ -12,7 +12,7 @@ ssh-keygen -q -A
 ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/id_ed25519
 cp /root/.ssh/id_ed25519.pub /root/.ssh/authorized_keys
 /usr/sbin/sshd
-cp /src/target/x86_64-unknown-linux-musl/release/tw /bin-dir/HostTuner-0.0.0-server-linux-x86_64
+cp /src/target/x86_64-unknown-linux-musl/release/ht /bin-dir/HostTuner-0.0.0-linux-TUI-x86_64
 chmod -R go-w /bin-dir
 printf '[{"name":"demo","host":"127.0.0.1","port":null,"user":"root","auth":"key","key_path":"/root/.ssh/id_ed25519","group":"","remember":false}]' >/cfg/servers.json
 
@@ -22,7 +22,7 @@ sleep 1
 tabs=("$@")
 [ ${#tabs[@]} -gt 0 ] || tabs=(overview updates security disk services terminal alerts processes)
 for tab in "${tabs[@]}"; do
-  TWC_SHOW=$tab /build/debug/twc --bin-dir /bin-dir >"/shots/$tab.log" 2>&1 &
+  TWC_SHOW=$tab /build/debug/htc --bin-dir /bin-dir >"/shots/$tab.log" 2>&1 &
   pid=$!
   sleep "${WAIT:-12}"
   import -window root "/shots/$tab.png" || true

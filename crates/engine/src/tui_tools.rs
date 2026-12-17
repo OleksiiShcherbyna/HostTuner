@@ -101,7 +101,7 @@ fn about(tool: Tool) -> &'static str {
             "Files of the server. Enter opens, Backspace goes up. n new folder, m move, c copy, p permissions, d delete."
         }
         Tool::People => {
-            "Who can get in. Enter switches an account off or on, o gives or takes sudo. New users: sudo tw account add."
+            "Who can get in. Enter switches an account off or on, o gives or takes sudo. New users: sudo ht account add."
         }
     }
 }

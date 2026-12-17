@@ -1,5 +1,5 @@
 // LD_PRELOAD tracer for tests: appends the path of every file-system call to $TW_TRACE_FILE.
-// Used only inside disposable VMs to prove that tw never touches validator key paths.
+// Used only inside disposable VMs to prove that ht never touches validator key paths.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>

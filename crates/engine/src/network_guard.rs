@@ -7,7 +7,7 @@ pub trait RollbackGuard {
 }
 
 pub struct SystemdGuard;
-/// Same persistent timer, but for security fixes: it runs `tw fix-guard ID`.
+/// Same persistent timer, but for security fixes: it runs `ht fix-guard ID`.
 pub struct SystemdFixGuard;
 
 impl RollbackGuard for SystemdGuard {
@@ -41,7 +41,7 @@ fn systemctl(args: &[&str]) -> anyhow::Result<std::process::Output> {
 
 fn arm_kind(kind: &str, id: &str) -> anyhow::Result<()> {
     validate_id(id)?;
-    // The timer may fire after `tw` is gone: it can be a temporary copy that a remote client
+    // The timer may fire after `ht` is gone: it can be a temporary copy that a remote client
     // removes. Keep our own copy until the timer is disarmed.
     let executable = keep_copy(
         &std::env::current_exe()?,
@@ -97,7 +97,7 @@ fn keep_copy(
     if let Err(error) = copy {
         let _ = fs::remove_file(&target);
         return Err(anyhow::anyhow!(
-            "Could not keep a copy of tw for the automatic undo; the change was cancelled: {error}"
+            "Could not keep a copy of ht for the automatic undo; the change was cancelled: {error}"
         ));
     }
     Ok(target)
@@ -193,8 +193,8 @@ mod tests {
     }
     #[test]
     fn fix_guard_runs_its_own_subcommand_and_unit_names() {
-        let service = unit_service("fix", "7-8", "\"/usr/local/bin/tw\"");
-        assert!(service.contains("\"/usr/local/bin/tw\" fix-guard 7-8"));
+        let service = unit_service("fix", "7-8", "\"/usr/local/bin/ht\"");
+        assert!(service.contains("\"/usr/local/bin/ht\" fix-guard 7-8"));
         assert!(unit_timer("fix", "7-8").contains("Unit=tunewright-fix-7-8.service"));
         assert!(unit_service("rollback", "7-8", "x").contains("rollback-guard 7-8"));
     }
@@ -211,10 +211,10 @@ mod tests {
     #[test]
     fn systemd_arguments_are_quoted_and_specifiers_escaped() {
         assert_eq!(
-            quote_systemd_arg("/opt/Tune % tools/tw").unwrap(),
-            "\"/opt/Tune %% tools/tw\""
+            quote_systemd_arg("/opt/Tune % tools/ht").unwrap(),
+            "\"/opt/Tune %% tools/ht\""
         );
-        assert!(quote_systemd_arg("/bin/tw\nExecStart=/evil").is_err());
+        assert!(quote_systemd_arg("/bin/ht\nExecStart=/evil").is_err());
     }
     #[test]
     fn generated_service_and_timer_pass_systemd_unit_validation() {

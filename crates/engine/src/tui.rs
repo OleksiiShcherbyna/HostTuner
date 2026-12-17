@@ -374,7 +374,7 @@ pub fn run() -> anyhow::Result<()> {
                 let width = frame.area().width.saturating_sub(12).min(92);
                 let mut lines = highlight(&plan_preview, width);
                 lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled("Changes can be undone with `tw rollback ID`. Network changes get an auto-rollback timer.", Style::default().fg(GOOD))));
+                lines.push(Line::from(Span::styled("Changes can be undone with `ht rollback ID`. Network changes get an auto-rollback timer.", Style::default().fg(GOOD))));
                 modal(frame, "Review and confirm", WARN, lines, &[("!", "apply"), ("↑/↓", "scroll"), ("Esc", "cancel")], 100, scroll, open);
             }
         })?;
@@ -545,11 +545,11 @@ pub fn run() -> anyhow::Result<()> {
                             needs_ssh_confirm = ssh;
                             result = Some(if ssh {
                                 format!(
-                                    "Settings are applied temporarily; the result is not yet confirmed by a measurement. Check SSH and press c within 2 minutes. If the measurement fails, run sudo tw rollback {tx}. Without SSH confirmation the timer restores the settings automatically."
+                                    "Settings are applied temporarily; the result is not yet confirmed by a measurement. Check SSH and press c within 2 minutes. If the measurement fails, run sudo ht rollback {tx}. Without SSH confirmation the timer restores the settings automatically."
                                 )
                             } else {
                                 format!(
-                                    "Changes were made; their effect is not yet confirmed by a measurement. Press m to check. If the measurement fails or you do not like the result, run sudo tw rollback {tx}."
+                                    "Changes were made; their effect is not yet confirmed by a measurement. Press m to check. If the measurement fails or you do not like the result, run sudo ht rollback {tx}."
                                 )
                             });
                             scroll = 0;
@@ -704,7 +704,7 @@ pub fn run() -> anyhow::Result<()> {
                             Ok(_) => {
                                 needs_ssh_confirm = false;
                                 result = Some(format!(
-                                    "SSH confirmed. The timer was cancelled. Manual rollback: sudo tw rollback {id}. Press m to measure after the changes."
+                                    "SSH confirmed. The timer was cancelled. Manual rollback: sudo ht rollback {id}. Press m to measure after the changes."
                                 ));
                             }
                             Err(error) => {
@@ -720,7 +720,7 @@ pub fn run() -> anyhow::Result<()> {
                     if let Some(id) = applied_id.as_deref() {
                         finished = true;
                         result = Some(format!(
-                            "Changes kept. Roll back at any time: sudo tw rollback {id}"
+                            "Changes kept. Roll back at any time: sudo ht rollback {id}"
                         ));
                         scroll = 0;
                     }
@@ -791,7 +791,7 @@ fn apply_profile(
             node.clients
                 .iter()
                 .all(|c| c.network == crate::node::detect::NetworkClass::Testnet),
-            "A detected client is on mainnet or its network is not stated. The wizard only changes testnet hosts. Use `sudo tw run --profile ethereum-node --network mainnet` for the extra warnings"
+            "A detected client is on mainnet or its network is not stated. The wizard only changes testnet hosts. Use `sudo ht run --profile ethereum-node --network mainnet` for the extra warnings"
         );
     }
     let plan = crate::build_plan(&profile, &host);
@@ -818,7 +818,7 @@ pub(crate) fn ensure_root() -> anyhow::Result<()> {
     #[cfg(unix)]
     anyhow::ensure!(
         unsafe { libc::geteuid() } == 0,
-        "To measure and apply, run the wizard through sudo tw"
+        "To measure and apply, run the wizard through sudo ht"
     );
     Ok(())
 }

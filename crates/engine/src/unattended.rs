@@ -9,7 +9,7 @@ pub struct RunConfig {
     /// Consent words, the same ones that are typed in the interactive flow.
     #[serde(default)]
     pub consent: Vec<String>,
-    /// Lines from `tw plan --dry-run --lines`. When set, the plan must match them exactly.
+    /// Lines from `ht plan --dry-run --lines`. When set, the plan must match them exactly.
     #[serde(default)]
     pub expect_plan: Vec<String>,
 }
@@ -147,7 +147,7 @@ mod tests {
             text.contains("proc/sys/vm/swappiness")
                 && text.contains("91-tunewright-low-latency.conf")
         );
-        assert!(text.contains("tw rollback"));
+        assert!(text.contains("ht rollback"));
         assert!(render_dry_run(&[]).contains("No changes"));
     }
 }

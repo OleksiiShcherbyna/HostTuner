@@ -541,7 +541,7 @@ pub fn security_lines(items: &[AuditItem]) -> Vec<Line<'static>> {
         lines.push(Line::from(Span::raw(format!("   {}", item.text))));
         if let Some(fix) = item.fix {
             lines.push(Line::from(Span::styled(
-                format!("   {} tw fix preview {fix}", glyph::ok()),
+                format!("   {} ht fix preview {fix}", glyph::ok()),
                 Style::default().fg(ACCENT),
             )));
         }
@@ -620,7 +620,7 @@ mod tests {
         assert!(problem < warning);
         assert!(
             text.iter()
-                .any(|l| l.contains("tw fix preview ssh-root-login-off"))
+                .any(|l| l.contains("ht fix preview ssh-root-login-off"))
         );
     }
 

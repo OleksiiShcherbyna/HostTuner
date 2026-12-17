@@ -26,11 +26,11 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - run: cargo build --release -p tw
+      - run: cargo build --release -p ht
       - uses: actions/upload-artifact@v4
         with:
           name: tunewright-linux-amd64
-          path: target/release/tw
+          path: target/release/ht
           retention-days: 1
 
   window:
@@ -59,7 +59,7 @@ jobs:
       - name: Verify the x86-64 binary runs on this runner
         run: |
           set -e
-          f=$(ls dist/HostTuner-*-server-linux-x86_64)
+          f=$(ls dist/HostTuner-*-linux-TUI-x86_64)
           "$f" --version
       - uses: actions/upload-artifact@v4
         with:
@@ -84,7 +84,7 @@ jobs:
         with:
           name: tunewright-linux-amd64
           path: target/release
-      - run: chmod 0755 target/release/tw
+      - run: chmod 0755 target/release/ht
       - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client gcc
       - name: Boot disposable QEMU guest and run rollback scenarios
         env:

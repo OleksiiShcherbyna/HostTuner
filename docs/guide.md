@@ -25,13 +25,13 @@ packages = { "postgresql-17" = "PostgreSQL 17 server" }
 ## Daily check and other commands
 
 ```sh
-tw check                      # security problems, serious load problems and waiting updates
-sudo tw schedule on           # run the check every day; `off` removes the timer
-tw containers                 # health checks that cost CPU, missing memory limits, restart loops
-sudo tw history               # what was changed and how to undo it
+ht check                      # security problems, serious load problems and waiting updates
+sudo ht schedule on           # run the check every day; `off` removes the timer
+ht containers                 # health checks that cost CPU, missing memory limits, restart loops
+sudo ht history               # what was changed and how to undo it
 ```
 
-`tw check --notify` (used by the timer) sends a message only when something needs attention.
+`ht check --notify` (used by the timer) sends a message only when something needs attention.
 Set the destination in `/etc/tunewright/notify.toml`, owned by root with `chmod 600`:
 
 ```toml
@@ -49,21 +49,21 @@ at; changes are limited to places that hold data (`/home`, `/var/www`, `/srv`, `
 Up to 20 MB moves through the window; use `scp` for more. In a terminal:
 
 ```sh
-sudo tw files list /var/www
-sudo tw files view /var/www/site/index.html
-sudo tw files mode /var/www/site/index.html 644
+sudo ht files list /var/www
+sudo ht files view /var/www/site/index.html
+sudo ht files mode /var/www/site/index.html 644
 ```
 
 ## Security audit and fixes
 
-`tw audit` is read-only. It checks SSH settings, the firewall, automatic updates, pending security updates, file permissions, open ports and risky services. Where an automatic fix exists it prints the command.
+`ht audit` is read-only. It checks SSH settings, the firewall, automatic updates, pending security updates, file permissions, open ports and risky services. Where an automatic fix exists it prints the command.
 
 ```sh
-tw fix list
-tw fix preview ssh-password-off     # shows the exact file, effect and risk
-sudo tw fix apply ssh-password-off  # asks APPLY, then KEY LOGIN OK
-sudo tw fix confirm ID              # run it from a NEW SSH session; asks ACCESS OK
-sudo tw fix rollback ID
+ht fix list
+ht fix preview ssh-password-off     # shows the exact file, effect and risk
+sudo ht fix apply ssh-password-off  # asks APPLY, then KEY LOGIN OK
+sudo ht fix confirm ID              # run it from a NEW SSH session; asks ACCESS OK
+sudo ht fix rollback ID
 ```
 
 - Each fix is one small file in `/etc/ssh/sshd_config.d/`. HostTuner never edits the main `sshd_config` and never overwrites a file it did not write.
@@ -79,15 +79,15 @@ sudo tw fix rollback ID
 Only the `low-latency` profile has a kernel template; for the other purposes a stock kernel is enough and HostTuner says so.
 
 ```sh
-tw kernel check                                   # read-only; also lists what fallback cannot cover
-tw kernel template low-latency
-tw kernel export-config                           # copy this server's config for the build machine
-tw kernel build-script low-latency --kernel 6.12.3   # writes a script; run it on ANOTHER machine
-sudo tw kernel install linux-image-6.12.3-tw-low-latency_*.deb   # beside the old kernel
-sudo tw kernel trial 6.12.3-tw-low-latency        # arms ONE boot; you reboot yourself
-sudo tw kernel measure                            # after the trial boot
-sudo tw kernel promote                            # only after a clean measurement and MAKE DEFAULT
-sudo tw kernel revert
+ht kernel check                                   # read-only; also lists what fallback cannot cover
+ht kernel template low-latency
+ht kernel export-config                           # copy this server's config for the build machine
+ht kernel build-script low-latency --kernel 6.12.3   # writes a script; run it on ANOTHER machine
+sudo ht kernel install linux-image-6.12.3-tw-low-latency_*.deb   # beside the old kernel
+sudo ht kernel trial 6.12.3-tw-low-latency        # arms ONE boot; you reboot yourself
+sudo ht kernel measure                            # after the trial boot
+sudo ht kernel promote                            # only after a clean measurement and MAKE DEFAULT
+sudo ht kernel revert
 ```
 
 HostTuner never compiles a kernel and never reboots. The build script downloads the source from kernel.org and stops if the PGP signature check fails. The kernel gets the suffix `-tw-<profile>` and installs next to the old one. The old kernel stays the default until `promote`, so a kernel that fails to start falls back to it on the next boot. Install checks free space in `/boot`, `update-initramfs`, Secure Boot (an unsigned kernel is refused at boot) and lists DKMS modules (they need the headers package from the same build).
@@ -97,25 +97,25 @@ HostTuner never compiles a kernel and never reboots. The build script downloads 
 ## Use from a source build
 
 ```sh
-cargo build --release -p tw
-sudo install -m 0755 target/release/tw /usr/local/bin/tw
-sudo tw                          # guided wizard for beginners (TUI)
-sudo tw run --profile low-latency  # the same nine steps in the CLI
-tw scan                          # diagnostics, read-only
-tw plan low-latency              # explanations, support, risks and available changes
-sudo tw bench                    # baseline CPU/system measurement and installed tools
-sudo tw bench --iperf-peer HOST  # 5 network tests of 5 seconds each
-sudo tw bench --fio-scratch      # 5 temporary 16 MiB files, one at a time
-sudo tw apply low-latency        # shows the plan and requires typing APPLY
-sudo tw bench --after            # compare a measurement after the changes
-sudo tw rollback ID              # restore the previous values
+cargo build --release -p ht
+sudo install -m 0755 target/release/ht /usr/local/bin/ht
+sudo ht                          # guided wizard for beginners (TUI)
+sudo ht run --profile low-latency  # the same nine steps in the CLI
+ht scan                          # diagnostics, read-only
+ht plan low-latency              # explanations, support, risks and available changes
+sudo ht bench                    # baseline CPU/system measurement and installed tools
+sudo ht bench --iperf-peer HOST  # 5 network tests of 5 seconds each
+sudo ht bench --fio-scratch      # 5 temporary 16 MiB files, one at a time
+sudo ht apply low-latency        # shows the plan and requires typing APPLY
+sudo ht bench --after            # compare a measurement after the changes
+sudo ht rollback ID              # restore the previous values
 ```
 
 Profiles live in `/etc/tunewright/profiles/*.toml`; the built-in profiles are a safe fallback. TOML contains only typed rules and an allowlist. Arbitrary shell commands from profiles are never executed.
 
-## The wizard and `tw run`
+## The wizard and `ht run`
 
-`sudo tw` opens the wizard. `sudo tw run --profile <name>` walks the same nine steps in the terminal:
+`sudo ht` opens the wizard. `sudo ht run --profile <name>` walks the same nine steps in the terminal:
 
 1. Check (read-only scan and audit)
 2. What the server is for (profile: `web`, `database`, `blockchain`, `low-latency`, `files` / `file-server`, or `common` for diagnostics only)
@@ -127,7 +127,7 @@ Profiles live in `/etc/tunewright/profiles/*.toml`; the built-in profiles are a 
 8. Measure after
 9. Keep or roll back
 
-Consent is given by typing exact words: `MEASURE` before any load, `APPLY` for changes, `WITH REBOOT` for settings that need a reboot, `ACCESS OK` after the SSH check, and finally `KEEP` or `ROLLBACK`. Any other answer, including end of input, means "no". Dangerous actions are never selected by default. `tw run` needs root. In the wizard, press `m` then capital `M` to measure, `!` to apply, `k` to keep and `r` to roll back.
+Consent is given by typing exact words: `MEASURE` before any load, `APPLY` for changes, `WITH REBOOT` for settings that need a reboot, `ACCESS OK` after the SSH check, and finally `KEEP` or `ROLLBACK`. Any other answer, including end of input, means "no". Dangerous actions are never selected by default. `ht run` needs root. In the wizard, press `m` then capital `M` to measure, `!` to apply, `k` to keep and `r` to roll back.
 
 ### Look of the wizard
 
@@ -151,11 +151,11 @@ If a file in `/etc/sysctl.d` already sets a parameter, HostTuner skips it. Befor
 - `net.core.somaxconn=4096` is offered only when new overflows were seen and a socket with a known process and port is full.
 - IRQ counters and the presence of irqbalance are shown for observation; affinity is never changed automatically. Huge pages are checked, but the memory reservation is never changed automatically: the application decides the needed amount.
 
-Every applied setting is recorded in the transaction journal. `tw rollback ID` restores the previous runtime values and restores or deletes created files. For network changes an auto-rollback timer stays active until `tw confirm`. Governor and scheduler changes do not survive a reboot and can be rolled back manually before it.
+Every applied setting is recorded in the transaction journal. `ht rollback ID` restores the previous runtime values and restores or deletes created files. For network changes an auto-rollback timer stays active until `ht confirm`. Governor and scheduler changes do not survive a reboot and can be rolled back manually before it.
 
 ## Measurements
 
-Before every series `tw bench` warns about the load and asks you to type `MEASURE`. Any other answer or end of input cancels the run. In the wizard press `m`, read the warning and press capital `M` to confirm. While the test runs the wizard just waits for the result. Confirm network changes first, after checking SSH access, otherwise the timer may roll the settings back in the middle of a measurement.
+Before every series `ht bench` warns about the load and asks you to type `MEASURE`. Any other answer or end of input cancels the run. In the wizard press `m`, read the warning and press capital `M` to confirm. While the test runs the wizard just waits for the result. Confirm network changes first, after checking SSH access, otherwise the timer may roll the settings back in the middle of a measurement.
 
 Each test runs five times. Run on a test server or in an agreed window. Repeat the same parameters with the same targets before and after a change. For a quick check without external programs use `--cpu-only`.
 
@@ -174,14 +174,14 @@ External tools are installed separately. The program never creates databases, st
 ### Example check and export
 
 ```sh
-sudo tw bench --cpu-only
-sudo tw plan low-latency
-sudo tw apply low-latency
-# If requested, check access and run sudo tw confirm ID
-sudo tw bench --after --cpu-only
-sudo tw report
-sudo tw report --format json > comparison.json
-sudo tw report --format markdown > comparison.md
+sudo ht bench --cpu-only
+sudo ht plan low-latency
+sudo ht apply low-latency
+# If requested, check access and run sudo ht confirm ID
+sudo ht bench --after --cpu-only
+sudo ht report
+sudo ht report --format json > comparison.json
+sudo ht report --format markdown > comparison.md
 ```
 
 Raw data is stored in `/var/lib/tunewright/benchmarks/{baseline,after}.json`. Save the report before taking a new baseline. Every new baseline requires a new repeat measurement. For old files without a pair identifier, run both series again. The export contains system details, addresses and process names; keep it in a private directory.
@@ -193,29 +193,29 @@ If there is an error, a timeout, an incomplete series or a different target, the
 ## Latency review, dry run, unattended use and reports
 
 ```sh
-sudo tw rollback latest --only vm.swappiness   # undo one setting, keep the rest
-tw scan --json; tw audit --json --fail-on-problem   # for scripts: exit 0 ok, 1 error, 2 problem found
-tw diagnose --peer 10.0.0.5:5432   # read-only: what is the bottleneck right now; --json, --fail-on-problem
-tw latency                      # read-only: CPU isolation, interrupts, idle states, memory, network card, time
-tw latency --isolate 2-7        # check your own CPU list and show the GRUB line for it
-tw plan low-latency --dry-run   # exactly which files each change touches, and lines to pin the plan
-sudo tw apply low-latency --consent APPLY            # no typing; needs a saved baseline as always
-sudo tw apply -c deploy.toml                         # profile, consent words and an optional pinned plan
-tw report --full --profile web -o report.md          # one Markdown file with everything, including the diagnosis
-tw report --full -o report.html                      # the same as a self-contained HTML page
-tw profile check my-profile.toml                     # validate a custom profile and see what it does here
-tw updates cve                  # waiting security updates by CVE, those already used in attacks first; --json
-sudo tw disk --json             # what can be cleaned; sudo tw clean apt-cache journal (word CLEAN)
-tw tree /var                    # sizes inside a folder; sudo tw delete PATH removes data (word DELETE)
-sudo tw logrotate list          # large logs and whether anything rotates them; add PATH (word ROTATE)
-tw health                       # failed services and containers, with their last lines
-sudo tw backup setup --path /etc --path /srv   # nightly archives on this server; verify, restore, off
-sudo tw compliance              # a selection of common CIS recommendations (not the full benchmark); --fix ID, --undo ID
+sudo ht rollback latest --only vm.swappiness   # undo one setting, keep the rest
+ht scan --json; ht audit --json --fail-on-problem   # for scripts: exit 0 ok, 1 error, 2 problem found
+ht diagnose --peer 10.0.0.5:5432   # read-only: what is the bottleneck right now; --json, --fail-on-problem
+ht latency                      # read-only: CPU isolation, interrupts, idle states, memory, network card, time
+ht latency --isolate 2-7        # check your own CPU list and show the GRUB line for it
+ht plan low-latency --dry-run   # exactly which files each change touches, and lines to pin the plan
+sudo ht apply low-latency --consent APPLY            # no typing; needs a saved baseline as always
+sudo ht apply -c deploy.toml                         # profile, consent words and an optional pinned plan
+ht report --full --profile web -o report.md          # one Markdown file with everything, including the diagnosis
+ht report --full -o report.html                      # the same as a self-contained HTML page
+ht profile check my-profile.toml                     # validate a custom profile and see what it does here
+ht updates cve                  # waiting security updates by CVE, those already used in attacks first; --json
+sudo ht disk --json             # what can be cleaned; sudo ht clean apt-cache journal (word CLEAN)
+ht tree /var                    # sizes inside a folder; sudo ht delete PATH removes data (word DELETE)
+sudo ht logrotate list          # large logs and whether anything rotates them; add PATH (word ROTATE)
+ht health                       # failed services and containers, with their last lines
+sudo ht backup setup --path /etc --path /srv   # nightly archives on this server; verify, restore, off
+sudo ht compliance              # a selection of common CIS recommendations (not the full benchmark); --fix ID, --undo ID
 ```
 
-`tw latency` never changes anything. Boot parameters (`isolcpus`, `nohz_full`, `rcu_nocbs`, `irqaffinity`) are only printed: a wrong choice can stop the machine from booting, so you apply them by hand, with console access and the old boot entry kept. It reports idle states, turbo, huge pages, NUMA balancing, KSM, the clock source, chrony/PTP, the network card's interrupt coalescing, offloads and queues, the open-file limit, access-time mounts and TCP congestion control, each as a candidate to measure, not as a promise. On a virtual machine the hardware advice is withheld.
+`ht latency` never changes anything. Boot parameters (`isolcpus`, `nohz_full`, `rcu_nocbs`, `irqaffinity`) are only printed: a wrong choice can stop the machine from booting, so you apply them by hand, with console access and the old boot entry kept. It reports idle states, turbo, huge pages, NUMA balancing, KSM, the clock source, chrony/PTP, the network card's interrupt coalescing, offloads and queues, the open-file limit, access-time mounts and TCP congestion control, each as a candidate to measure, not as a promise. On a virtual machine the hardware advice is withheld.
 
-A config file for `tw apply -c` looks like this. If `expect_plan` is present, the plan on the host must match it exactly or nothing is changed:
+A config file for `ht apply -c` looks like this. If `expect_plan` is present, the plan on the host must match it exactly or nothing is changed:
 
 ```toml
 profile = "low-latency"
@@ -237,7 +237,7 @@ tests/quick-vm.sh ubuntu-24.04
 tests/quick-vm.sh debian-13
 ```
 
-The VMs need QEMU x86-64, qemu-img, cloud-localds, genisoimage, Python 3, curl, flock and OpenSSH. Run the script as a normal user. It builds the current `tw`, verifies the image checksum on first run and saves a snapshot of the booted VM before `tw` is installed. A repeat run restores the snapshot and delivers a fresh binary. Without KVM, TCG software emulation is used (much slower).
+The VMs need QEMU x86-64, qemu-img, cloud-localds, genisoimage, Python 3, curl, flock and OpenSSH. Run the script as a normal user. It builds the current `ht`, verifies the image checksum on first run and saves a snapshot of the booted VM before `ht` is installed. A repeat run restores the snapshot and delivers a fresh binary. Without KVM, TCG software emulation is used (much slower).
 
 Inside the VM the script runs scan, bench, plan, apply, bench --after and rollback for low-latency. It checks that swappiness goes 60 → 10 → 60 and that the settings file is removed. Full scenarios with reboot, SSH loss, crashes and iperf3 stay in `tests/e2e-qemu.sh`.
 
@@ -252,14 +252,14 @@ tests/quick-vm.sh debian-13 profiles
 
 This mode needs gcc on the machine that runs it. It reboots only the guest, compares boot IDs and checks confirmation, rollback, a sysctl conflict, detection of a test service named TuneD, and separate consent. To test a failure in the middle of a bundle, the library from `tests/fail-scheduler.c` makes a scheduler write fail inside the VM. The test expects a virtual disk with `mq-deadline` available.
 
-### Wizard and `tw run` check in a VM
+### Wizard and `ht run` check in a VM
 
 ```sh
 tests/quick-vm.sh ubuntu-24.04 run
 tests/quick-vm.sh debian-13 run
 ```
 
-Runs `tw run` through refusal without root, refusal at measurement, refusal at consent, the full path with rollback, keep followed by manual rollback, diagnostics-only mode and the `file-server` alias. Then it drives the TUI through a pseudo-terminal (`tests/tui-flow.py`): apply is refused without a baseline, the baseline is saved, swappiness goes 60 → 10, `k` keeps the change and rollback restores 60. The TUI test checks system state (files, swappiness) rather than screen text, because the terminal library redraws only changed cells.
+Runs `ht run` through refusal without root, refusal at measurement, refusal at consent, the full path with rollback, keep followed by manual rollback, diagnostics-only mode and the `file-server` alias. Then it drives the TUI through a pseudo-terminal (`tests/tui-flow.py`): apply is refused without a baseline, the baseline is saved, swappiness goes 60 → 10, `k` keeps the change and rollback restores 60. The TUI test checks system state (files, swappiness) rather than screen text, because the terminal library redraws only changed cells.
 
 ### Benchmark check in a disposable VM
 

@@ -28,17 +28,17 @@ pub enum Output {
 
 #[derive(Debug)]
 pub struct Step {
-    /// Arguments of `tw`.
+    /// Arguments of `ht`.
     pub args: Vec<String>,
-    /// Sent to `tw` before the words: the list of updates the person agreed to.
+    /// Sent to `ht` before the words: the list of updates the person agreed to.
     pub expect: Option<String>,
-    /// Lines typed into `tw` when it asks.
+    /// Lines typed into `ht` when it asks.
     pub words: Vec<&'static str>,
     pub output: Output,
     pub timeout: Duration,
     /// Confirmations may not wait behind other work on the same server: a timer is running.
     pub urgent: bool,
-    /// `tw` reports how far apt is with `@progress` lines.
+    /// `ht` reports how far apt is with `@progress` lines.
     pub progress: bool,
 }
 
@@ -76,7 +76,7 @@ fn valid_version(version: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "+-.:~".contains(c))
 }
 
-/// Names from the catalogue; `tw` refuses anything that is not in it.
+/// Names from the catalogue; `ht` refuses anything that is not in it.
 fn programs(params: &Value) -> Result<Vec<String>, String> {
     let names = strings(params, "names")?;
     if names.is_empty() || names.len() > 200 || !names.iter().all(|n| valid_package(n)) {
@@ -85,7 +85,7 @@ fn programs(params: &Value) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// The repositories shown in the preview, as `tw` described them.
+/// The repositories shown in the preview, as `ht` described them.
 fn repositories(params: &Value) -> Result<String, String> {
     let pins = strings(params, "repositories")?;
     if pins.len() > 50
@@ -122,7 +122,7 @@ fn previewed(params: &Value, unknown: bool) -> Result<String, String> {
     Ok(serde_json::json!(lines).to_string())
 }
 
-/// The packages a removal preview listed, as `tw` expects them back: name and version, and
+/// The packages a removal preview listed, as `ht` expects them back: name and version, and
 /// nothing for the new version.
 fn removal_list(params: &Value) -> Result<String, String> {
     let list = params["plan"]
@@ -1028,7 +1028,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         }
         _ => return Err("unknown action".into()),
     };
-    // `tw apply` takes its words as arguments; the others ask on standard input.
+    // `ht apply` takes its words as arguments; the others ask on standard input.
     let words = match action {
         "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure"
         | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" | "clean"

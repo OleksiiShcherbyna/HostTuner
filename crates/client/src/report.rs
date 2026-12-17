@@ -48,7 +48,7 @@ fn close(html: &mut String, open: &mut &'static str, next: &'static str) {
     }
 }
 
-/// A self-contained HTML page from the Markdown of `tw report --full`. All of it is escaped, and
+/// A self-contained HTML page from the Markdown of `ht report --full`. All of it is escaped, and
 /// the page forbids scripts and anything loaded from elsewhere.
 pub fn to_html(markdown: &str) -> String {
     let mut html = String::from(

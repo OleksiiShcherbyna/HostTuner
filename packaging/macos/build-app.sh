@@ -3,7 +3,7 @@
 # Needs rustup (https://rustup.rs) and Xcode with its command line tools (Metal compiler).
 # The script installs the Rust beta toolchain the window needs, next to your own.
 #   packaging/macos/build-app.sh            -> dist/HostTuner.app
-#   DIST=/path/to/linux-binaries ...        -> use ready HostTuner-*-server-linux-* files
+#   DIST=/path/to/linux-binaries ...        -> use ready HostTuner-*-linux-TUI-* files
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ "$(uname -s)" = Darwin ] || { echo "Run this on a Mac."; exit 1; }
@@ -14,22 +14,22 @@ version=$(cargo pkgid -p tw-client | sed 's/.*[#@]//')
 dist=${DIST:-dist}
 app=dist/HostTuner.app
 mkdir -p "$dist" dist
-# twc refuses binaries that other users can change.
+# htc refuses binaries that other users can change.
 chmod go-w "$dist"
 
 for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   arch=${target%%-*}
-  # Ready files of your own (DIST=...) are used as they are. Otherwise tw is built again every
+  # Ready files of your own (DIST=...) are used as they are. Otherwise ht is built again every
   # time: the version number does not change between builds, so an old file in dist/ would be
-  # taken for the new one and the servers would get a tw without the latest commands.
-  if [ -n "${DIST:-}" ] && ls "$dist"/HostTuner-*-server-linux-"$arch" >/dev/null 2>&1; then
+  # taken for the new one and the servers would get a ht without the latest commands.
+  if [ -n "${DIST:-}" ] && ls "$dist"/HostTuner-*-linux-TUI-"$arch" >/dev/null 2>&1; then
     continue
   fi
-  echo "Building tw for Linux $arch"
+  echo "Building ht for Linux $arch"
   rustup target add "$target"
-  RUSTFLAGS="${RUSTFLAGS:-} -C linker=rust-lld" cargo build --release --locked -p tw --target "$target"
-  rm -f "$dist"/HostTuner-*-server-linux-"$arch"
-  cp "${CARGO_TARGET_DIR:-target}/$target/release/tw" "$dist/HostTuner-$version-server-linux-$arch"
+  RUSTFLAGS="${RUSTFLAGS:-} -C linker=rust-lld" cargo build --release --locked -p ht --target "$target"
+  rm -f "$dist"/HostTuner-*-linux-TUI-"$arch"
+  cp "${CARGO_TARGET_DIR:-target}/$target/release/ht" "$dist/HostTuner-$version-linux-TUI-$arch"
 done
 
 # The window is its own Cargo workspace: GPUI needs a newer Rust than the server tools.
@@ -39,15 +39,15 @@ gui_target=${CARGO_TARGET_DIR:-crates/client-gui/target}
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$gui_target/release/twc" "$app/Contents/MacOS/twc"
+cp "$gui_target/release/htc" "$app/Contents/MacOS/htc"
 for arch in x86_64 aarch64; do
   # Exactly one file per architecture: the newest.
-  cp "$(ls -t "$dist"/HostTuner-*-server-linux-"$arch" | head -n 1)" "$app/Contents/Resources/"
+  cp "$(ls -t "$dist"/HostTuner-*-linux-TUI-"$arch" | head -n 1)" "$app/Contents/Resources/"
 done
 
 chmod -R go-w "$app"
 
-chmod +x "$app/Contents/MacOS/twc"
+chmod +x "$app/Contents/MacOS/htc"
 
 # The icon: one 1024 px picture, scaled to every size macOS asks for.
 icon=packaging/macos/icon/icon-1024.png
@@ -66,7 +66,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>HostTuner</string>
   <key>CFBundleIdentifier</key><string>io.github.tunewright.client</string>
-  <key>CFBundleExecutable</key><string>twc</string>
+  <key>CFBundleExecutable</key><string>htc</string>
   <key>CFBundleIconFile</key><string>HostTuner</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>

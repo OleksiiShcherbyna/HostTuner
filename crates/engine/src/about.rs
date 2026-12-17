@@ -1,5 +1,5 @@
 //! Texts that describe the purposes, plans and audit findings, in English and Russian. They
-//! live in `profiles/about.json`, which the terminal interface reads here and the `twc` client
+//! live in `profiles/about.json`, which the terminal interface reads here and the `htc` client
 //! includes as it is, so the two cannot say different things.
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::LazyLock};

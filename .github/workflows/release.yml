@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   linux:
-    # tw for the servers: static, x86-64 and aarch64.
+    # ht for the servers: static, x86-64 and aarch64.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -23,11 +23,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: dist/HostTuner-*-server-linux-*
+          path: dist/HostTuner-*-linux-TUI-*
           retention-days: 7
 
   linux-window:
-    # The window for a Linux desktop, with the two tw beside it.
+    # The window for a Linux desktop, with the two ht beside it.
     needs: linux
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -42,15 +42,15 @@ jobs:
         with:
           name: linux
           path: dist
-      - run: chmod +x dist/HostTuner-*-server-linux-* && TW_READY=1 bash packaging/linux/build.sh
+      - run: chmod +x dist/HostTuner-*-linux-TUI-* && TW_READY=1 bash packaging/linux/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: linux-window
-          path: dist/HostTuner-*-window-linux-x86_64.tar.gz
+          path: dist/HostTuner-*-linux-GUI-x86_64.tar.gz
           retention-days: 7
 
   windows-window:
-    # The window for Windows, with the two tw beside it.
+    # The window for Windows, with the two ht beside it.
     needs: linux
     runs-on: windows-2025
     timeout-minutes: 90
@@ -66,13 +66,13 @@ jobs:
       - shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/client-gui/Cargo.toml | head -n 1)
-          cp crates/client-gui/target/release/twc.exe app/
+          cp crates/client-gui/target/release/htc.exe app/
           cd app
-          7z a "../HostTuner-$version-window-windows-x86_64.zip" ./*
+          7z a "../HostTuner-$version-windows-GUI-x86_64.zip" ./*
       - uses: actions/upload-artifact@v4
         with:
           name: windows-window
-          path: HostTuner-*-window-windows-x86_64.zip
+          path: HostTuner-*-windows-GUI-x86_64.zip
           retention-days: 7
 
   publish-release:
@@ -90,7 +90,7 @@ jobs:
       - name: One checksum file for everything
         working-directory: files
         run: |
-          sha256sum HostTuner-*-server-linux-* HostTuner-*-window-linux-x86_64.tar.gz HostTuner-*-window-windows-x86_64.zip > SHA256SUMS
+          sha256sum HostTuner-*-linux-TUI-* HostTuner-*-linux-GUI-x86_64.tar.gz HostTuner-*-windows-GUI-x86_64.zip > SHA256SUMS
           sha256sum -c SHA256SUMS
           ls -l
       - name: Create the release
@@ -102,12 +102,12 @@ jobs:
 
           | I want | Download |
           |---|---|
-          | The window for my Linux desktop (Intel or AMD) | **HostTuner-*-window-linux-x86_64.tar.gz**: unpack and run `./twc` in the folder (Ubuntu 24.04, Debian 13 or newer) |
-          | The window for Windows 10 or 11 (Intel or AMD) | **HostTuner-*-window-windows-x86_64.zip**: unpack and run `twc.exe` in the folder. New and not signed: if SmartScreen warns, "More info" -> "Run anyway" |
-          | The terminal program (the full-screen TUI, `sudo tw`) on an Intel or AMD Linux server | **HostTuner-*-server-linux-x86_64** |
-          | The same on an ARM Linux server (also Multipass on an Apple Silicon Mac) | **HostTuner-*-server-linux-aarch64** |
+          | The window for my Linux desktop (Intel or AMD) | **HostTuner-*-linux-GUI-x86_64.tar.gz**: unpack and run `./htc` in the folder (Ubuntu 24.04, Debian 13 or newer) |
+          | The window for Windows 10 or 11 (Intel or AMD) | **HostTuner-*-windows-GUI-x86_64.zip**: unpack and run `htc.exe` in the folder. New and not signed: if SmartScreen warns, "More info" -> "Run anyway" |
+          | The terminal program (the full-screen TUI, `sudo ht`) on an Intel or AMD Linux server | **HostTuner-*-linux-TUI-x86_64** |
+          | The same on an ARM Linux server (also Multipass on an Apple Silicon Mac) | **HostTuner-*-linux-TUI-aarch64** |
 
-          Install on a server: `sudo install -m 0755 HostTuner-*-server-linux-$(uname -m) /usr/local/bin/tw`, then `sudo tw`.
+          Install on a server: `sudo install -m 0755 HostTuner-*-linux-TUI-$(uname -m) /usr/local/bin/ht`, then `sudo ht`.
           Check a download: `sha256sum -c --ignore-missing SHA256SUMS`. What changed: CHANGELOG.md.
           The window for a Mac is not in this release: build it with `packaging/macos/build-app.sh`.
           NOTES

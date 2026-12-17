@@ -9,9 +9,9 @@ use std::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum Kind {
-    /// Settings applied by a profile (`tw rollback ID`).
+    /// Settings applied by a profile (`ht rollback ID`).
     Settings,
-    /// A security fix (`tw fix rollback ID`).
+    /// A security fix (`ht fix rollback ID`).
     Fix,
 }
 
@@ -35,8 +35,8 @@ impl Change {
 
     pub fn command(&self) -> String {
         match self.kind {
-            Kind::Settings => format!("sudo tw rollback {}", self.id),
-            Kind::Fix => format!("sudo tw fix rollback {}", self.id),
+            Kind::Settings => format!("sudo ht rollback {}", self.id),
+            Kind::Fix => format!("sudo ht fix rollback {}", self.id),
         }
     }
 }
@@ -276,7 +276,7 @@ mod tests {
         .unwrap();
         let list = history(root.path());
         assert_eq!(list.len(), 2);
-        assert_eq!(list[0].command(), "sudo tw fix rollback 2000-7");
+        assert_eq!(list[0].command(), "sudo ht fix rollback 2000-7");
         assert!(list[0].can_undo() && !list[1].can_undo());
         assert_eq!(list[1].what, ["vm.swappiness"]);
     }

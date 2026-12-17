@@ -19,7 +19,7 @@ docker build -q -t tw-shot-server -f "$here/Dockerfile.server" "$here"
 docker build -q -t tw-shot-desktop -f "$here/Dockerfile.desktop" "$here"
 ssh-keygen -q -t ed25519 -N '' -f "$work/id"
 mkdir "$work/app" "$work/out" "$work/cfg"
-tar -xzf "dist/HostTuner-$version-window-linux-x86_64.tar.gz" -C "$work/app" --strip-components=1
+tar -xzf "dist/HostTuner-$version-linux-GUI-x86_64.tar.gz" -C "$work/app" --strip-components=1
 cp "$here/shots.sh" "$work/app/"
 cat >"$work/cfg/servers.json" <<JSON
 [{"name":"demo","host":"demo-server","port":22,"user":"demo","auth":"key","key_path":"/home/shot/.ssh/id","group":""}]

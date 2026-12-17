@@ -162,7 +162,7 @@ pub fn set(json: &str) -> Result<String> {
     rules.check()?;
     let binary = std::env::current_exe()?;
     // The window runs a copy of its own; the timer needs one that stays.
-    let installed = Path::new("/usr/local/bin/tw");
+    let installed = Path::new("/usr/local/bin/ht");
     if binary != installed {
         let next = installed.with_extension("new");
         let _ = fs::remove_file(&next);
@@ -172,7 +172,7 @@ pub fn set(json: &str) -> Result<String> {
     monitor::only_root_can_change(installed)?;
     write_secret(NOTIFY, &file)?;
     write_secret(RULES, &toml::to_string(&rules)?)?;
-    let (service, timer) = units("/usr/local/bin/tw", rules.minutes);
+    let (service, timer) = units("/usr/local/bin/ht", rules.minutes);
     fs::write(SERVICE, service)?;
     fs::write(TIMER, timer)?;
     systemctl(&["daemon-reload"])?;
