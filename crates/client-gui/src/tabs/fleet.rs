@@ -720,8 +720,8 @@ impl Twc {
                 .items_center()
                 .rounded_lg()
                 .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().sidebar)
+                .border_color(gpui::transparent_black())
+                .bg(cx.theme().foreground.opacity(0.03))
                 .cursor_pointer()
                 .hover(|d| d.border_color(cx.theme().primary))
                 .on_click(cx.listener(move |this, _, _, cx| {

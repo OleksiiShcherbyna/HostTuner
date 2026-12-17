@@ -2238,8 +2238,7 @@ impl Twc {
                 } else {
                     cx.theme().muted_foreground
                 };
-                column = column.child(
-                    div()
+                let item = div()
                         .w_full()
                         .h(px(44.))
                         .flex()
@@ -2256,8 +2255,19 @@ impl Twc {
                                     this.tab = index;
                                     cx.notify();
                                 })),
-                        ),
-                );
+                        );
+                // The block of the open tab lights up softly each time it moves.
+                column = column.child(if active {
+                    item.with_animation(
+                        ("nav-on", index),
+                        Animation::new(Duration::from_millis(220))
+                            .with_easing(gpui::ease_out_quint()),
+                        |d, t| d.opacity(0.35 + 0.65 * t),
+                    )
+                    .into_any_element()
+                } else {
+                    item.into_any_element()
+                });
             }
         }
         column.into_any_element()

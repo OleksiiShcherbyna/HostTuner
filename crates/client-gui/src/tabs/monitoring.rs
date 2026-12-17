@@ -18,9 +18,7 @@ impl Twc {
             .gap_3()
             .p_4()
             .rounded_lg()
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().sidebar)
+            .bg(cx.theme().foreground.opacity(0.03))
             .child(
                 h_flex()
                     .gap_3()

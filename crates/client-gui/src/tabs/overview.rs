@@ -96,8 +96,8 @@ impl Twc {
                 .p_4()
                 .rounded_lg()
                 .border_1()
-                .border_color(border)
-                .bg(cx.theme().sidebar)
+                .border_color(border.opacity(0.5))
+                .bg(cx.theme().foreground.opacity(0.03))
                 .child(div().absolute().inset_0().rounded_lg().bg(wash))
                 .child(
                     h_flex()
