@@ -26,6 +26,8 @@ pub struct Rules {
     pub services: bool,
     pub certificate_days: u16,
     pub ssh_logins: bool,
+    /// A new user, a new SSH key or a new listening port.
+    pub changes: bool,
     pub minutes: u16,
 }
 
@@ -37,6 +39,7 @@ impl Default for Rules {
             services: true,
             certificate_days: 14,
             ssh_logins: true,
+            changes: true,
             minutes: 5,
         }
     }
@@ -157,6 +160,7 @@ pub fn set(json: &str) -> Result<String> {
         services: request["services"].as_bool().unwrap_or(true),
         certificate_days: number("certificate_days", default.certificate_days)?,
         ssh_logins: request["ssh_logins"].as_bool().unwrap_or(true),
+        changes: request["changes"].as_bool().unwrap_or(true),
         minutes: number("minutes", default.minutes)?,
     };
     rules.check()?;
@@ -292,6 +296,98 @@ fn troubles(rules: &Rules) -> BTreeMap<String, String> {
 struct Seen {
     active: Vec<String>,
     since: u64,
+    /// Users, keys and ports as they were at the last round; empty before the first.
+    #[serde(default)]
+    known: Vec<String>,
+}
+
+/// Who may log in and what listens, one line each: `user root`, `key alice AAAA… comment`,
+/// `port 0.0.0.0:22`. Compared round to round, a new line is news.
+fn footprint(passwd: &str, keys: &[(String, String)], ss: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in passwd.lines() {
+        let f: Vec<&str> = line.split(':').collect();
+        let uid: u32 = f.get(2).and_then(|u| u.parse().ok()).unwrap_or(u32::MAX);
+        let shell = f.get(6).copied().unwrap_or("");
+        let login = !(shell.ends_with("nologin") || shell.ends_with("false"));
+        if let Some(name) = f.first()
+            && (uid == 0 || ((1000..65000).contains(&uid) && login))
+        {
+            out.push(format!("user {name}"));
+        }
+    }
+    for (user, text) in keys {
+        for line in text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            // The key itself is the second word of the line; options may stand before it.
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let at = words
+                .iter()
+                .position(|w| {
+                    w.starts_with("ssh-") || w.starts_with("ecdsa-") || w.starts_with("sk-")
+                })
+                .unwrap_or(0);
+            let blob = words.get(at + 1).copied().unwrap_or("");
+            let comment = words.get(at + 2..).map(|c| c.join(" ")).unwrap_or_default();
+            let short: String = blob
+                .chars()
+                .rev()
+                .take(16)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            out.push(
+                format!("key {user} …{short} {comment}")
+                    .trim_end()
+                    .to_owned(),
+            );
+        }
+    }
+    for line in ss.lines() {
+        // `LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*`: the fourth column is the local address.
+        if let Some(addr) = line.split_whitespace().nth(3)
+            && addr.contains(':')
+        {
+            out.push(format!("port {addr}"));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// What is new since the last round, in words. Nothing the first time: that is the baseline.
+fn changes(before: &[String], now: &[String]) -> Vec<String> {
+    if before.is_empty() {
+        return Vec::new();
+    }
+    now.iter()
+        .filter(|l| !before.contains(l))
+        .map(|l| match l.split_once(' ') {
+            Some(("user", name)) => format!("New user: {name}"),
+            Some(("key", rest)) => format!("New SSH key: {rest}"),
+            Some(("port", addr)) => format!("New listening port: {addr}"),
+            _ => l.clone(),
+        })
+        .collect()
+}
+
+fn read_footprint() -> Vec<String> {
+    let passwd = fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let mut keys = Vec::new();
+    for line in passwd.lines() {
+        let f: Vec<&str> = line.split(':').collect();
+        if let (Some(user), Some(home)) = (f.first(), f.get(5))
+            && let Ok(text) = fs::read_to_string(Path::new(home).join(".ssh/authorized_keys"))
+        {
+            keys.push(((*user).to_owned(), text));
+        }
+    }
+    footprint(&passwd, &keys, &output("ss", &["-tuln", "-H"]))
 }
 
 /// The lines to send: what is new, then what is over.
@@ -342,6 +438,12 @@ pub fn watch() -> Result<String> {
                 .map(|l| format!("SSH login: {l}")),
         );
     }
+    let known = if rules.changes {
+        read_footprint()
+    } else {
+        Vec::new()
+    };
+    lines.extend(changes(&seen.known, &known));
     if !lines.is_empty() {
         let to = monitor::load_notify()?;
         monitor::send(&to, &format!("HostTuner, {}\n{}", host(), lines.join("\n")))?;
@@ -349,6 +451,7 @@ pub fn watch() -> Result<String> {
     let state = Seen {
         active: now.keys().cloned().collect(),
         since: time,
+        known,
     };
     write_secret(STATE, &serde_json::to_string(&state)?)?;
     Ok(if lines.is_empty() {
@@ -374,6 +477,33 @@ mod tests {
             news(&["disk /".to_owned(), "memory".to_owned()], &now),
             ["Back to normal: disk /"]
         );
+    }
+
+    #[test]
+    fn new_users_keys_and_ports_are_news() {
+        let passwd = "root:x:0:0::/root:/bin/bash\ndaemon:x:1:1::/:/usr/sbin/nologin\nalice:x:1000:1000::/home/alice:/bin/bash\n";
+        let keys = vec![(
+            "alice".to_owned(),
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabcdefghijklmnop alice@laptop\n".to_owned(),
+        )];
+        let ss = "LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 128 [::]:22 [::]:*\n";
+        let before = footprint(passwd, &keys, ss);
+        assert!(before.contains(&"user alice".to_owned()));
+        assert!(!before.iter().any(|l| l.contains("daemon")));
+        assert!(before.contains(&"port 0.0.0.0:22".to_owned()));
+        // The first round is a baseline.
+        assert!(changes(&[], &before).is_empty());
+        let after = footprint(
+            &format!("{passwd}mallory:x:1001:1001::/home/m:/bin/bash\n"),
+            &keys,
+            &format!("{ss}LISTEN 0 1 0.0.0.0:4444 0.0.0.0:*\n"),
+        );
+        let news = changes(&before, &after);
+        assert_eq!(
+            news,
+            ["New listening port: 0.0.0.0:4444", "New user: mallory"]
+        );
+        assert!(changes(&after, &after).is_empty());
     }
 
     #[test]
