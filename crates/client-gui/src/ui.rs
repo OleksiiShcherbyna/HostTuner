@@ -1,8 +1,8 @@
 //! Small pieces the tabs are made of, in the colours of the current theme.
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, ParentElement, SharedString,
-    Stateful, Styled, div, px, relative,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, ParentElement, PathBuilder, SharedString,
+    Stateful, Styled, canvas, div, point, px, relative,
 };
 use gpui_component::{
     ActiveTheme, Sizable as _, StyledExt, button::Button, h_flex, scroll::ScrollableElement,
@@ -36,9 +36,28 @@ pub fn muted(cx: &App, value: impl Into<SharedString>) -> Div {
 pub fn heading(cx: &App, value: impl Into<SharedString>) -> Div {
     div()
         .text_base()
-        .font_semibold()
+        .font_weight(gpui::FontWeight::NORMAL)
         .text_color(cx.theme().foreground)
         .child(value.into())
+}
+
+/// The title of a page: large and light, the quiet line of facts under it.
+pub fn page_title(cx: &App, title: impl Into<SharedString>, note: impl Into<SharedString>) -> Div {
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_size(px(30.))
+                .font_weight(gpui::FontWeight::THIN)
+                .text_color(cx.theme().foreground)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(note.into()),
+        )
 }
 
 /// A small caps label above a group of things.
@@ -90,16 +109,15 @@ pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
         .overflow_x_hidden()
         .gap_3()
         .p_5()
-        .rounded_xl()
+        .rounded_lg()
         .border_1()
-        .border_color(cx.theme().border.opacity(0.7))
-        .bg(cx.theme().sidebar)
-        .shadow_sm();
+        .border_color(cx.theme().border.opacity(0.55))
+        .bg(cx.theme().sidebar);
     if let Some(title) = title {
         body = body.child(
             div()
                 .text_xs()
-                .font_semibold()
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(cx.theme().muted_foreground)
                 .child(title.to_uppercase()),
         );
@@ -295,7 +313,7 @@ pub fn tile(
         .child(
             div()
                 .text_2xl()
-                .font_semibold()
+                .font_weight(gpui::FontWeight::LIGHT)
                 .text_color(accent.unwrap_or(cx.theme().foreground))
                 .child(value.into()),
         )
@@ -511,7 +529,61 @@ pub fn section(cx: &App, value: impl Into<SharedString>) -> Div {
         .child(value.into().to_uppercase())
 }
 
-/// A figure for the top of a page: a small label, a large light number, a thin meter under it.
+/// A ring `share` (0 to 1) of the way round, the figure in its middle.
+pub fn ring(cx: &App, share: f32, value: impl Into<SharedString>, color: gpui::Hsla) -> Div {
+    let track = cx.theme().border;
+    let size = 92.;
+    let share = share.clamp(0.0, 1.0);
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let c = bounds.center();
+                    let r = f32::from(bounds.size.width) / 2. - 4.;
+                    let arc = |from: f32, to: f32, width: f32, color: gpui::Hsla, w: &mut gpui::Window| {
+                        let steps = (((to - from) * 90.) as usize).max(2);
+                        let mut p = PathBuilder::stroke(px(width));
+                        for i in 0..=steps {
+                            let a = (from + (to - from) * i as f32 / steps as f32) * std::f32::consts::TAU
+                                - std::f32::consts::FRAC_PI_2;
+                            let pt = point(c.x + px(r * a.cos()), c.y + px(r * a.sin()));
+                            if i == 0 {
+                                p.move_to(pt);
+                            } else {
+                                p.line_to(pt);
+                            }
+                        }
+                        if let Ok(path) = p.build() {
+                            w.paint_path(path, color);
+                        }
+                    };
+                    arc(0., 1., 1.5, track, window);
+                    if share > 0.003 {
+                        arc(0., share, 4., color, window);
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(22.))
+                .font_weight(gpui::FontWeight::LIGHT)
+                .text_color(cx.theme().foreground)
+                .child(value.into()),
+        )
+}
+
+/// A figure for the top of a page: a ring with the value, the name and a note beside it.
 pub fn gauge(
     cx: &App,
     label: impl Into<SharedString>,
@@ -521,47 +593,33 @@ pub fn gauge(
     color: gpui::Hsla,
 ) -> Div {
     let theme = cx.theme();
-    v_flex()
+    h_flex()
         .flex_1()
-        .min_w(px(170.))
-        .gap_1()
+        .min_w(px(210.))
+        .gap_4()
+        .items_center()
         .p_4()
-        .rounded_xl()
+        .rounded_lg()
         .border_1()
-        .border_color(theme.border.opacity(0.7))
+        .border_color(theme.border.opacity(0.55))
         .bg(theme.sidebar)
+        .child(ring(cx, share, value, color))
         .child(
-            div()
-                .text_xs()
-                .font_semibold()
-                .text_color(theme.muted_foreground)
-                .child(label.into().to_uppercase()),
-        )
-        .child(
-            div()
-                .text_size(px(30.))
-                .font_weight(gpui::FontWeight::LIGHT)
-                .text_color(theme.foreground)
-                .child(value.into()),
-        )
-        .child(
-            div()
-                .w_full()
-                .h(px(4.))
-                .rounded_full()
-                .bg(theme.border)
+            v_flex()
+                .min_w_0()
+                .gap_1()
                 .child(
                     div()
-                        .h_full()
-                        .rounded_full()
-                        .w(relative(share.clamp(0.02, 1.)))
-                        .bg(color),
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.foreground)
+                        .child(label.into().to_uppercase()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(note.into()),
                 ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(note.into()),
         )
 }

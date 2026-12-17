@@ -2070,7 +2070,7 @@ impl Twc {
                 )
                 .into_any_element();
         }
-        let mut body = v_flex().gap_3().p_3().w_full().min_w_0();
+        let mut body = v_flex().gap_4().px_6().py_5().w_full().min_w_0();
         for banner in self.pending_banners(cx) {
             body = body.child(banner);
         }
@@ -2103,12 +2103,11 @@ impl Twc {
             .gap_2()
             .items_center()
             .child(
-                v_flex()
-                    .child(ui::heading(
-                        cx,
-                        server["name"].as_str().unwrap_or_default().to_owned(),
-                    ))
-                    .child(ui::muted(cx, subtitle)),
+                ui::page_title(
+                    cx,
+                    server["name"].as_str().unwrap_or_default().to_owned(),
+                    subtitle,
+                ),
             )
             .child(div().flex_1())
             .child({
@@ -2196,23 +2195,23 @@ impl Twc {
     fn nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut column = v_flex()
             .id("nav")
-            .w(px(190.))
+            .w(px(204.))
             .flex_none()
             .h_full()
-            .p_2()
-            .gap_px()
+            .p_3()
+            .gap_0p5()
             .border_r_1()
             .border_color(cx.theme().border)
             .overflow_y_scrollbar();
         for (group, tabs) in GROUPS {
             column = column.child(
                 div()
-                    .px_2()
-                    .pt_3()
+                    .px_3()
+                    .pt_4()
                     .pb_1()
                     .text_xs()
-                    .font_semibold()
-                    .text_color(cx.theme().muted_foreground)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(cx.theme().muted_foreground.opacity(0.8))
                     .child(self.tr(group).to_uppercase()),
             );
             for tab in tabs {
@@ -2221,27 +2220,41 @@ impl Twc {
                 };
                 let (icon, color) = tabs::tab_look(tab);
                 let active = self.tab == index;
+                let on = cx.theme().primary_foreground;
                 column = column.child(
                     h_flex()
                         .id(gpui::SharedString::from(format!("nav-{tab}")))
-                        .gap_2()
-                        .px_2()
-                        .py_1()
+                        .gap_2p5()
+                        .px_3()
+                        .py_1p5()
                         .rounded_md()
                         .items_center()
                         .cursor_pointer()
-                        .when(active, |d| d.bg(cx.theme().list_active))
-                        .hover(|d| d.bg(cx.theme().list_hover))
+                        .when(active, |d| d.bg(cx.theme().primary))
+                        .when(!active, |d| d.hover(|d| d.bg(cx.theme().list_hover)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.tab = index;
                             cx.notify();
                         }))
-                        .child(ui::icon(icon, 15., gpui::rgb(color).into()))
+                        .child(ui::icon(
+                            icon,
+                            16.,
+                            if active { on } else { gpui::rgb(color).into() },
+                        ))
                         .child(
                             div()
                                 .text_sm()
                                 .truncate()
-                                .text_color(cx.theme().foreground)
+                                .font_weight(if active {
+                                    gpui::FontWeight::MEDIUM
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(if active {
+                                    on
+                                } else {
+                                    cx.theme().foreground.opacity(0.85)
+                                })
                                 .child(self.tr(&format!("t_{tab}"))),
                         ),
                 );

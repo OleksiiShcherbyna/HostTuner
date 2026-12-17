@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Redesign after the reference picture: page titles large and thin with a quiet line of facts under them, the active tab as a solid accent block with dark icon and text, lighter weights for headings and figures, cards with a hair border and no shadow, wider spacing; the four figures on Monitoring are now rings with the value in the middle.
+
 ## 0.3.11
 - **Swap** on the Disk tab: what there is, a swap file of a suggested size (or 1, 2, 4 GiB) that stays after a reboot, and removing that file. Only the file HostTuner made is ever touched. `ht swap status|create|remove`.
 - **fail2ban** on the Access tab: install and switch on the SSH jail (five failures in ten minutes, a ban of an hour), who is banned, let one address out, remove our settings. `ht fail2ban status|on|off|unban`.
