@@ -537,6 +537,65 @@ pub fn system_command(action: SystemAction) -> Result<()> {
 }
 
 #[derive(clap::Subcommand)]
+pub enum ScheduleAction {
+    /// systemd timers and cron jobs.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Start the service of a timer now (word RUN).
+    Run { unit: String },
+    /// Switch a timer off (word TIMER).
+    Off { unit: String },
+    /// Switch a timer on (word TIMER).
+    On { unit: String },
+    /// Read one line of JSON (name, schedule, user, command) and add it as a cron job (word JOB).
+    Add,
+    /// Remove a cron job made here (word JOB).
+    Remove { name: String },
+}
+
+pub fn schedule_command(action: ScheduleAction) -> Result<()> {
+    use tw_engine::schedule;
+    crate::require_root()?;
+    match action {
+        ScheduleAction::List { json } => {
+            let report = schedule::report();
+            if json {
+                print_json(&json!(report));
+            } else {
+                for t in &report.timers {
+                    println!("{} next: {} last: {}", t.unit, t.next, t.last);
+                }
+                for j in &report.jobs {
+                    println!("{} {} {}", j.schedule, j.user, j.command);
+                }
+            }
+            Ok(())
+        }
+        ScheduleAction::Run { unit } => confirmed("RUN", &format!("Run {unit} now?"), || {
+            schedule::run_now(&unit)
+        }),
+        ScheduleAction::Off { unit } => confirmed("TIMER", &format!("Switch {unit} off?"), || {
+            schedule::switch(&unit, false)
+        }),
+        ScheduleAction::On { unit } => confirmed("TIMER", &format!("Switch {unit} on?"), || {
+            schedule::switch(&unit, true)
+        }),
+        ScheduleAction::Add => {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            confirmed("JOB", "Add this job to cron?", || schedule::add(&line))
+        }
+        ScheduleAction::Remove { name } => {
+            confirmed("JOB", &format!("Remove the job {name}?"), || {
+                schedule::remove(&name)
+            })
+        }
+    }
+}
+
+#[derive(clap::Subcommand)]
 pub enum AlertsAction {
     /// What is watched and where messages go. The token is never shown.
     Status {

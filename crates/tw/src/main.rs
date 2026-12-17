@@ -32,6 +32,11 @@ enum Command {
         #[command(subcommand)]
         action: remote::AlertsAction,
     },
+    /// Timers and cron jobs: list, run now, switch off or on, add a job (needs sudo).
+    Timers {
+        #[command(subcommand)]
+        action: remote::ScheduleAction,
+    },
     /// What uses the processor and memory, and what listens on the network (needs sudo).
     System {
         #[command(subcommand)]
@@ -470,6 +475,7 @@ fn main() -> anyhow::Result<()> {
         Command::Logrotate { action } => remote::rotate_command(action)?,
         Command::Backup { action } => remote::backup_command(action)?,
         Command::Alerts { action } => remote::alerts_command(action)?,
+        Command::Timers { action } => remote::schedule_command(action)?,
         Command::System { action } => remote::system_command(action)?,
         Command::Compose { action } => remote::compose_command(action)?,
         Command::Reboot => remote::reboot_command()?,

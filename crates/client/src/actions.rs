@@ -289,6 +289,9 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "backup-setup" | "backup-off" => vec!["BACKUP"],
         "alerts-set" | "alerts-off" => vec!["ALERTS"],
         "proc-stop" => vec!["STOP"],
+        "timer-run" => vec!["RUN"],
+        "timer-on" | "timer-off" => vec!["TIMER"],
+        "job-add" | "job-remove" => vec!["JOB"],
         "reboot" => vec!["REBOOT"],
         "cert-renew" => vec!["RENEW"],
         "site-add" | "site-remove" => vec!["SITE"],
@@ -685,6 +688,30 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             let verb = action.trim_start_matches("compose-");
             list(&["compose", verb, &container(params)?])
         }
+        "schedule" => list(&["timers", "list", "--json"]),
+        "timer-run" | "timer-on" | "timer-off" => {
+            output = Output::Text;
+            let unit = word_of(params, "unit")?;
+            list(&["timers", action.trim_start_matches("timer-"), &unit])
+        }
+        "job-add" => {
+            output = Output::Text;
+            // One line on standard input: the command has spaces and quotes in it.
+            expect = Some(
+                serde_json::json!({
+                    "name": text(params, "name"),
+                    "schedule": text(params, "schedule"),
+                    "user": text(params, "user"),
+                    "command": text(params, "command"),
+                })
+                .to_string(),
+            );
+            list(&["timers", "add"])
+        }
+        "job-remove" => {
+            output = Output::Text;
+            list(&["timers", "remove", &word_of(params, "name")?])
+        }
         "proc-stop" => {
             output = Output::Text;
             let pid = params["pid"].as_u64().ok_or("which process")?;
@@ -1010,9 +1037,10 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
         | "account-group" | "account-lock" | "account-perms" | "repo-keys" | "file-put"
         | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner"
-        | "alerts-set" | "alerts-off" | "proc-stop" | "compose-save" | "compose-apply"
-        | "compose-update" | "compose-restart" | "compose-back" | "cert-renew" | "site-add"
-        | "site-remove" | "reboot" => words,
+        | "alerts-set" | "alerts-off" | "proc-stop" | "timer-run" | "timer-on" | "timer-off"
+        | "job-add" | "job-remove" | "compose-save" | "compose-apply" | "compose-update"
+        | "compose-restart" | "compose-back" | "cert-renew" | "site-add" | "site-remove"
+        | "reboot" => words,
         _ => Vec::new(),
     };
     Ok(Step {

@@ -10,6 +10,7 @@ mod menus;
 mod monitor;
 mod notify;
 mod procs_tab;
+mod schedule_tab;
 mod settings_window;
 #[cfg(feature = "shots")]
 mod shots;
@@ -80,6 +81,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
             "backup",
             "services",
             "processes",
+            "schedule",
             "containers",
             "web",
             "programs",
@@ -111,7 +113,7 @@ const PRELOAD: [(&str, &str); 15] = [
 /// Read in the background without holding the bar: these can take half a minute.
 const PRELOAD_LATER: [&str; 2] = ["disk", "docker-usage"];
 
-pub const TABS: [&str; 21] = [
+pub const TABS: [&str; 22] = [
     "overview",
     "diagnose",
     "updates",
@@ -133,6 +135,7 @@ pub const TABS: [&str; 21] = [
     "alerts",
     "processes",
     "web",
+    "schedule",
 ];
 
 /// A watched site that turned for the worse: what, which address, and a number (days left).
@@ -229,6 +232,7 @@ pub struct Twc {
     compose_edit: HashMap<u64, (String, Option<Entity<gpui_component::input::EditorState>>)>,
     /// Domain, target and e-mail of a new site.
     web_forms: HashMap<u64, [Entity<InputState>; 3]>,
+    job_forms: HashMap<u64, [Entity<InputState>; 3]>,
     backup_forms: HashMap<u64, (Entity<InputState>, Entity<InputState>, bool)>,
     /// The menu inside the window, where the system has no bar for it.
     menu_bar: Option<Entity<gpui_component::menu::AppMenuBar>>,
@@ -429,6 +433,7 @@ impl Twc {
             alert_forms: HashMap::new(),
             backup_forms: HashMap::new(),
             web_forms: HashMap::new(),
+            job_forms: HashMap::new(),
             compose_edit: HashMap::new(),
             menu_bar: None,
             resizing: false,
@@ -1998,6 +2003,7 @@ impl Twc {
             "kernel" => Some("kernel-check"),
             "alerts" => Some("alerts"),
             "processes" => Some("system"),
+            "schedule" => Some("schedule"),
             "web" => Some("web"),
             _ => None,
         };

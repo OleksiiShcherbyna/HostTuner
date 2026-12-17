@@ -39,6 +39,7 @@ pub mod repokeys;
 pub mod report;
 pub mod rollback;
 pub mod scan;
+pub mod schedule;
 pub mod services;
 pub mod software;
 pub mod tui;
