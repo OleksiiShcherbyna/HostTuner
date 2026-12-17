@@ -29,6 +29,16 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 - **One file.** `ht` is a static binary: no runtime, no libraries.
 - **For people who are not sysadmins too.** Every tab and screen says what it is for.
 
+## New in 0.3.12
+
+- **Redesign:** a rail of one-colour tab icons at the left, the open tab a solid accent block; thin large page titles; contour pill buttons; flat cards; ring gauges; a neutral graphite **HostTuner** theme with soft pastel colours (choose it in Settings → Appearance).
+- **History for days:** a timer on the server keeps a light reading a minute for eight days; the Monitoring tab draws 6 hours, a day or a week.
+- **Security:** automatic security updates in one button · vulnerability scan of container images (Trivy, run as a container) · alerts for a new user, SSH key or listening port.
+- **Several servers:** rolling update one by one that stops on the first failure · deeper comparison of two servers.
+- **Also:** follow mode for logs · PostgreSQL and MySQL/MariaDB card · Windows keeps remembered passwords in the Credential Manager.
+
+Details of every release: [CHANGELOG.md](CHANGELOG.md).
+
 ## What it does
 
 | | |
@@ -60,8 +70,6 @@ sha256sum -c --ignore-missing SHA256SUMS      # must print: OK
 sudo install -m 0755 HostTuner-*-linux-TUI-$(uname -m) /usr/local/bin/ht
 sudo ht
 ```
-
-> The Linux window in release 0.2.5 starts without showing a window. It is fixed in the code and comes with the next release.
 
 **On Linux desktop:** unpack the archive and run `./htc` from that folder (Ubuntu 24.04, Debian 13 or newer, Vulkan).
 
@@ -97,7 +105,7 @@ The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy
 3. **Overview** shows what to do first; click an item to go there.
 4. Every change shows what it will do and asks you to type a word.
 
-The look follows one system: a rail of one-colour tab icons at the left with a solid accent block on the open tab, thin large page titles, hair-thin borders, ring gauges, icon buttons with tooltips on the top bar (screenshots below predate the redesign). `⌘K` (`Ctrl+K`) opens a command palette. The interface is in English and Russian. Passwords are kept in memory; if you tick "Remember", also in the system keychain. More in [docs/client.md](docs/client.md) (in Russian).
+The look follows one system: a rail of one-colour tab icons at the left with a solid accent block on the open tab, thin large page titles, hair-thin borders, ring gauges, icon buttons with tooltips on the top bar (the screenshots below were taken before the redesign and will be replaced). `⌘K` (`Ctrl+K`) opens a command palette. The interface is in English and Russian. Passwords are kept in memory; if you tick "Remember", also in the system keychain. More in [docs/client.md](docs/client.md) (in Russian).
 
 ## The terminal: `sudo ht`
 
