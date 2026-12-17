@@ -162,9 +162,7 @@ impl Twc {
                     .gap_2()
                     .p_3()
                     .rounded_lg()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.background.opacity(0.35))
+                    .bg(theme.background.opacity(0.4))
                     .child(
                         h_flex()
                             .gap_2()

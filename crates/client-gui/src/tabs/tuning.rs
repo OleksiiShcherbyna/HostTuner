@@ -349,8 +349,7 @@ impl Twc {
                     .p_3()
                     .w(px(330.))
                     .rounded_lg()
-                    .border_1()
-                    .border_color(cx.theme().border)
+                    .bg(cx.theme().foreground.opacity(0.03))
                     .child(
                         ui::row()
                             .child(
