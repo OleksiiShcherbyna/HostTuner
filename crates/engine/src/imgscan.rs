@@ -139,6 +139,13 @@ mod tests {
     }
 
     #[test]
+    fn a_real_trivy_report_is_read() {
+        let r = parse("postgres:16-alpine", include_str!("imgscan_real.json")).unwrap();
+        assert!(r.critical + r.high > 0 && !r.top.is_empty());
+        assert!(r.top.iter().all(|f| f.id.starts_with("CVE-") && !f.package.is_empty()));
+    }
+
+    #[test]
     fn names_are_checked() {
         assert!(valid_image("ghcr.io/a/b:1.2@sha256:ab"));
         assert!(!valid_image("-v /:/x"));
