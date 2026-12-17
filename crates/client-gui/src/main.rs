@@ -1420,7 +1420,7 @@ impl Twc {
             "error" | "hostkey" => cx.theme().danger,
             _ => cx.theme().muted_foreground,
         };
-        let summary = summary_line(s, self.m.lang);
+        let chips = summary_chips(s, self.m.lang, cx);
         let address = format!(
             "{}@{}",
             s["user"].as_str().unwrap_or_default(),
@@ -1436,7 +1436,8 @@ impl Twc {
             .items_center()
             .cursor_pointer()
             .border_1()
-            .border_color(gpui::transparent_black())
+            .border_color(cx.theme().border.opacity(0.5))
+            .bg(cx.theme().background.opacity(0.25))
             .when(active, |d| {
                 d.bg(cx.theme().list_active)
                     .border_color(cx.theme().primary.opacity(0.4))
@@ -1467,18 +1468,21 @@ impl Twc {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .gap_0p5()
                     .child(
                         div()
                             .text_sm()
+                            .font_semibold()
                             .truncate()
                             .text_color(cx.theme().foreground)
                             .child(s["name"].as_str().unwrap_or_default().to_owned()),
                     )
-                    .child(
-                        ui::muted(cx, summary.unwrap_or(address))
-                            .text_xs()
-                            .truncate(),
-                    ),
+                    .child(ui::muted(cx, address).text_xs().truncate())
+                    .when(!chips.is_empty(), |d| {
+                        d.child(h_flex().gap_1().flex_wrap().children(
+                            chips.into_iter().map(|(color, text)| ui::chip(color, text)),
+                        ))
+                    }),
             )
             .child(div().flex_none().child(menu))
             .into_any_element()
@@ -1649,7 +1653,7 @@ impl Twc {
 
         v_flex()
             .id("sidebar")
-            .cursor_pointer()
+            .cursor_default()
             .w(px(match self.prefs.sidebar_width {
                 0 => SIDEBAR,
                 w => w as f32,
@@ -2160,7 +2164,37 @@ pub fn outcome(job: &Value) -> String {
 }
 
 /// `2 problems · 3 updates` for the list of servers.
-fn summary_line(server: &Value, lang: Lang) -> Option<String> {
+/// The few facts shown under a server's name, each as a small coloured label.
+fn summary_chips(server: &Value, lang: Lang, cx: &App) -> Vec<(gpui::Hsla, String)> {
+    let s = &server["summary"];
+    if s.is_null() {
+        return Vec::new();
+    }
+    let theme = cx.theme();
+    let mut out = Vec::new();
+    let (p, w) = (
+        s["problems"].as_u64().unwrap_or(0),
+        s["warnings"].as_u64().unwrap_or(0),
+    );
+    if p > 0 {
+        out.push((theme.danger, format!("! {p}")));
+    } else if w > 0 {
+        out.push((theme.warning, format!("▲ {w}")));
+    } else {
+        out.push((theme.success, "✓".to_owned()));
+    }
+    if let Some(n) = s["security"].as_u64().filter(|n| *n > 0) {
+        out.push((theme.danger, format!("{n} {}", t(lang, "security"))));
+    } else if let Some(n) = s["updates"].as_u64().filter(|n| *n > 0) {
+        out.push((theme.warning, format!("↑ {n}")));
+    }
+    if s["reboot"] == true {
+        out.push((theme.warning, format!("⟳ {}", t(lang, "reboot"))));
+    }
+    out
+}
+
+pub(crate) fn summary_line(server: &Value, lang: Lang) -> Option<String> {
     let s = &server["summary"];
     if s.is_null() {
         return None;

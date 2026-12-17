@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.5
+- The server list is a real list now: each server is a card with its name, address and coloured labels (problems, security updates, reboot), groups show their count, and the pointing hand is only over what can be pressed, not over the whole list.
+
 ## 0.3.4
 - **Look:** blocks no longer have the coloured stripe on the left; notices are rounded boxes with an icon. The server list groups with their count and room between them. The Overview "System" card shows the firewall as a status and a table of rules instead of raw `ufw` text, with sections for network and ports. The SSH settings are a list with plain names, a colour for safe or risky values and a line of what each means.
 - **Access:** users and SSH keys can be deleted. A user goes with or without their home folder (the folder is packed first); a key is found by its fingerprint. The last way in, your own account, system accounts and the only `sudo` user are protected, and what was removed is kept in `/var/backups/hosttuner/removed`. `ht account remove|remove-key`.
