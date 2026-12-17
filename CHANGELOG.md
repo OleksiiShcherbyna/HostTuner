@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Windows:** "Remember" now keeps a server password in the Windows Credential Manager (through PowerShell; the values travel in the environment of that one process, never on a command line), like the Keychain on a Mac. It compiles for Windows and the script is written to the API, but it has not been run on a real Windows yet.
 - **Databases** card on Services: PostgreSQL and MySQL/MariaDB found on the server, whether they run, the version, open connections of the allowed number, and the size of every database as bars. Reading only, through the local socket as root. `ht databases`.
 - **History for days:** a switch on Monitoring starts a timer on the server that takes a light reading a minute (processor, memory, fullest disk, load) into `/var/lib/hosttuner/trend.csv` and keeps eight days; the window draws 6 hours, a day or a week from it, also when it was closed meanwhile. `ht trend on|off|status|read`. Graph colours are softer.
 - **Compare servers, deeper:** with exactly two servers ticked, the comparison also lists the services and ports that run on one and not the other, failed services, the firewall and the kernel settings that differ.
