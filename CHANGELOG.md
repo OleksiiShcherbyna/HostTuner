@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Disk health** (Disk tab): SMART of every physical disk, the verdict, temperature, age, SSD wear, and the counters that rise before a failure (moved, pending and unreadable sectors, media errors), with plain-word warnings; `ht smart` on the server. Needs `smartmontools`.
 - **SSH tunnels** (Access tab): a port of this computer to a port beyond the server, a port of the server to this computer, or a SOCKS proxy. Kept per server, started and stopped with a button, stopped when the window closes. Each is an `ssh -N` with the login of its server; the listening side is always localhost.
 - **Side rail**: every tab is a rounded tile that lightens under the pointer, the open one is tinted with the accent (no more dark square). The chevron at the top opens the rail with the names and group titles, and closes it again; the choice is kept and the width glides.
 - **Server list**: each server is a block with its address and status labels under the name (the address is no longer cut by the label).

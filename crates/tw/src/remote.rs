@@ -2101,6 +2101,12 @@ pub fn trend_command(action: TrendAction) -> Result<()> {
     }
 }
 
+pub fn smart_command() -> Result<()> {
+    crate::require_root()?;
+    print_json(&json!(tw_engine::smart::report()));
+    Ok(())
+}
+
 pub fn hardware_command() -> Result<()> {
     crate::require_root()?;
     print_json(&json!(tw_engine::hardware::report()));

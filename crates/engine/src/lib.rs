@@ -48,6 +48,7 @@ pub mod rollback;
 pub mod scan;
 pub mod schedule;
 pub mod services;
+pub mod smart;
 pub mod software;
 pub mod swap;
 pub mod trend;

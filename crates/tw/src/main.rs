@@ -58,6 +58,8 @@ enum Command {
     Databases,
     /// Temperatures, fans, video cards and what each container takes (JSON).
     Hardware,
+    /// Health of each physical disk from SMART (JSON).
+    Smart,
     /// Swap: what there is, make a swap file, remove it (needs sudo).
     Swap {
         #[command(subcommand)]
@@ -546,6 +548,7 @@ fn main() -> anyhow::Result<()> {
         Command::Trend { action } => remote::trend_command(action)?,
         Command::Databases => remote::databases_command()?,
         Command::Hardware => remote::hardware_command()?,
+        Command::Smart => remote::smart_command()?,
         Command::Swap { action } => remote::swap_command(action)?,
         Command::System { action } => remote::system_command(action)?,
         Command::Compose { action } => remote::compose_command(action)?,

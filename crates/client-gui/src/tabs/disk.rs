@@ -229,6 +229,89 @@ impl Twc {
         ui::card(cx, Some(self.tr("dkClean")), body).into_any_element()
     }
 
+    /// SMART of each physical disk: the verdict, heat, age, wear, and the counters before a failure.
+    fn smart_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mut body = vec![
+            ui::muted(cx, self.tr("smNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "smart", &self.tr("f2bLoad"), json!({}), false))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["smart"]));
+        if let Some(r) = self.m.result(id, "smart").cloned() {
+            let disks = list(&r["disks"]);
+            if r["installed"] != true {
+                body.push(ui::callout(cx, theme.warning, self.tr("smMissing")).into_any_element());
+            } else if disks.is_empty() {
+                body.push(ui::muted(cx, self.tr("smNone")).into_any_element());
+            }
+            for d in disks {
+                let color = match d["passed"].as_bool() {
+                    Some(true) if list(&d["warnings"]).is_empty() => theme.success,
+                    Some(true) => theme.warning,
+                    Some(false) => theme.danger,
+                    None => theme.muted_foreground,
+                };
+                let mut chips = ui::row().gap_1().flex_wrap();
+                if let Some(t) = d["celsius"].as_f64() {
+                    chips = chips.child(ui::chip(
+                        if t >= 60.0 { theme.warning } else { theme.muted_foreground },
+                        format!("{t:.0} °C"),
+                    ));
+                }
+                if let Some(h) = d["power_on_hours"].as_u64() {
+                    chips = chips.child(ui::chip(
+                        theme.muted_foreground,
+                        self.trf("smAge", &[("d", (h / 24).to_string())]),
+                    ));
+                }
+                if let Some(w) = d["wear_percent"].as_u64() {
+                    chips = chips.child(ui::chip(
+                        if w >= 80 { theme.warning } else { theme.muted_foreground },
+                        self.trf("smWear", &[("w", w.to_string())]),
+                    ));
+                }
+                body.push(
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .items_center()
+                        .child(div().size(px(8.)).flex_none().rounded_full().bg(color))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .truncate()
+                                        .text_color(theme.foreground)
+                                        .child(s(&d, "model")),
+                                )
+                                .child(
+                                    ui::muted(
+                                        cx,
+                                        format!("{} · {}", s(&d, "device"), human(d["bytes"].as_u64().unwrap_or(0))),
+                                    )
+                                    .text_xs(),
+                                ),
+                        )
+                        .child(chips)
+                        .into_any_element(),
+                );
+                for w in list(&d["warnings"]) {
+                    body.push(
+                        ui::callout(cx, if d["passed"] == false { theme.danger } else { theme.warning }, w.as_str().unwrap_or_default().to_owned())
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        ui::card(cx, Some(self.tr("smTitle")), body).into_any_element()
+    }
+
     pub(crate) fn disk_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![
             ui::row()
@@ -244,6 +327,7 @@ impl Twc {
             return out;
         };
         out.push(self.swap_card(id, cx));
+        out.push(self.smart_card(id, cx));
         let theme = cx.theme().clone();
         // File systems.
         let fs: Vec<AnyElement> = list(&d["filesystems"])
