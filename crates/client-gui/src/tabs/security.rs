@@ -332,6 +332,7 @@ impl Twc {
             self.action_button(cx, id, "access", &self.tr("load"), json!({}), true)
                 .into_any_element(),
             self.tunnels_card(id, window, cx),
+            self.vpn_card(id, window, cx),
         ];
         out.extend(self.status_for(
             cx,

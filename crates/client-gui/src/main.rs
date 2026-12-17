@@ -223,6 +223,9 @@ pub struct Twc {
     pub tunnel_kind: tw_client::tunnels::Kind,
     pub tunnel_inputs: Option<[Entity<InputState>; 3]>,
     pub tunnel_error: Option<String>,
+    pub vpn_inputs: Option<[Entity<InputState>; 3]>,
+    pub vpn_full: bool,
+    pub vpn_show: bool,
     pub app_icon: std::sync::Arc<gpui::Image>,
     /// How many hours of the server's own history are shown, per server.
     pub trend_hours: HashMap<u64, u64>,
@@ -453,6 +456,9 @@ impl Twc {
             tunnel_kind: tw_client::tunnels::Kind::Local,
             tunnel_inputs: None,
             tunnel_error: None,
+            vpn_inputs: None,
+            vpn_full: false,
+            vpn_show: false,
             app_icon: std::sync::Arc::new(gpui::Image::from_bytes(
                 gpui::ImageFormat::Png,
                 include_bytes!("../assets/app-icon.png").to_vec(),

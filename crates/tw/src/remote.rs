@@ -2101,6 +2101,70 @@ pub fn trend_command(action: TrendAction) -> Result<()> {
     }
 }
 
+#[derive(clap::Subcommand)]
+pub enum WireguardAction {
+    /// Installed, running, the devices and when each last connected (JSON).
+    Status,
+    /// Install the tools, make the keys and start the VPN (word VPN).
+    Setup {
+        /// The address devices connect to: the server's IP or name.
+        #[arg(long)]
+        endpoint: String,
+        #[arg(long, default_value_t = tw_engine::wireguard::DEFAULT_PORT)]
+        port: u16,
+        #[arg(long, default_value = tw_engine::wireguard::DEFAULT_SUBNET)]
+        subnet: String,
+    },
+    /// Add a device; the last line is its configuration as JSON (word VPN).
+    Add {
+        name: String,
+        /// Send all of the device's traffic through this server.
+        #[arg(long)]
+        full_tunnel: bool,
+        #[arg(long)]
+        dns: Option<String>,
+    },
+    /// Remove a device (word VPN).
+    Remove { name: String },
+    /// Switch the VPN off and remove its settings and keys (word VPN).
+    Off,
+}
+
+pub fn wireguard_command(action: WireguardAction) -> Result<()> {
+    use tw_engine::wireguard as wg;
+    match action {
+        WireguardAction::Status => {
+            print_json(&json!(wg::status()));
+            Ok(())
+        }
+        WireguardAction::Setup {
+            endpoint,
+            port,
+            subnet,
+        } => confirmed(
+            "VPN",
+            &format!("Set up a VPN on {endpoint}:{port}, network {subnet}?"),
+            || wg::setup(&endpoint, port, &subnet),
+        ),
+        WireguardAction::Add {
+            name,
+            full_tunnel,
+            dns,
+        } => confirmed("VPN", &format!("Add the device {name} to the VPN?"), || {
+            let client = wg::add_peer(&name, full_tunnel, dns.as_deref())?;
+            Ok(serde_json::to_string(&client)?)
+        }),
+        WireguardAction::Remove { name } => confirmed(
+            "VPN",
+            &format!("Remove the device {name} from the VPN?"),
+            || wg::remove_peer(&name),
+        ),
+        WireguardAction::Off => {
+            confirmed("VPN", "Switch the VPN off and delete its keys?", wg::off)
+        }
+    }
+}
+
 pub fn smart_command() -> Result<()> {
     crate::require_root()?;
     print_json(&json!(tw_engine::smart::report()));

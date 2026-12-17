@@ -14,6 +14,7 @@ mod services;
 mod tuning;
 mod tunnels;
 mod updates;
+mod vpn;
 
 use crate::dialogs::Command;
 use crate::{

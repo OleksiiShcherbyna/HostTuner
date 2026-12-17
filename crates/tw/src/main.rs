@@ -58,6 +58,11 @@ enum Command {
     Databases,
     /// Temperatures, fans, video cards and what each container takes (JSON).
     Hardware,
+    /// A WireGuard VPN: status, set it up, add or remove a device, switch it off (needs sudo).
+    Wireguard {
+        #[command(subcommand)]
+        action: remote::WireguardAction,
+    },
     /// Health of each physical disk from SMART (JSON).
     Smart,
     /// Swap: what there is, make a swap file, remove it (needs sudo).
@@ -549,6 +554,7 @@ fn main() -> anyhow::Result<()> {
         Command::Databases => remote::databases_command()?,
         Command::Hardware => remote::hardware_command()?,
         Command::Smart => remote::smart_command()?,
+        Command::Wireguard { action } => remote::wireguard_command(action)?,
         Command::Swap { action } => remote::swap_command(action)?,
         Command::System { action } => remote::system_command(action)?,
         Command::Compose { action } => remote::compose_command(action)?,

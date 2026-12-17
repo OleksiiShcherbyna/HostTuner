@@ -348,6 +348,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "compose-back" => vec!["BACK"],
         "backup-restore" => vec!["RESTORE"],
         "swap-create" | "swap-remove" => vec!["SWAP"],
+        "wg-setup" | "wg-add" | "wg-remove" | "wg-off" => vec!["VPN"],
         "f2b-on" | "f2b-off" | "f2b-unban" => vec!["GUARD"],
         "autoupd-on" | "autoupd-off" => vec!["UPDATES"],
         "trend-on" | "trend-off" => vec!["TREND"],
@@ -978,6 +979,81 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         "dbs" => list(&["databases"]),
         "hardware" => list(&["hardware"]),
         "smart" => list(&["smart"]),
+        "wg" => list(&["wireguard", "status"]),
+        "wg-setup" => {
+            output = Output::Text;
+            minutes = 5;
+            let endpoint = params["endpoint"].as_str().unwrap_or("").trim().to_owned();
+            if endpoint.is_empty()
+                || endpoint.starts_with('-')
+                || !endpoint
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c))
+            {
+                return Err(
+                    "Write the address devices connect to: the server's IP or its name".into(),
+                );
+            }
+            let port = params["port"].as_u64().unwrap_or(51820);
+            if !(1024..=65535).contains(&port) {
+                return Err("The port is from 1024 to 65535".into());
+            }
+            vec![
+                "wireguard".into(),
+                "setup".into(),
+                "--endpoint".into(),
+                endpoint,
+                "--port".into(),
+                port.to_string(),
+            ]
+        }
+        "wg-add" => {
+            output = Output::Text;
+            let name = params["name"].as_str().unwrap_or("").trim().to_owned();
+            if name.is_empty()
+                || name.len() > 32
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                return Err("A name is letters, digits, - and _ (up to 32)".into());
+            }
+            let mut args = vec!["wireguard".to_owned(), "add".into(), name];
+            if params["full_tunnel"] == true {
+                args.push("--full-tunnel".into());
+            }
+            if let Some(dns) = params["dns"]
+                .as_str()
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+            {
+                if !dns
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() || ".:".contains(c))
+                {
+                    return Err("The DNS server must be an IP address".into());
+                }
+                args.push("--dns".into());
+                args.push(dns.to_owned());
+            }
+            args
+        }
+        "wg-remove" => {
+            output = Output::Text;
+            let name = params["name"].as_str().unwrap_or("").to_owned();
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                return Err("Which device?".into());
+            }
+            vec!["wireguard".into(), "remove".into(), name]
+        }
+        "wg-off" => {
+            output = Output::Text;
+            list(&["wireguard", "off"])
+        }
         "swap" => list(&["swap", "status", "--json"]),
         "swap-create" => {
             output = Output::Text;
@@ -1258,17 +1334,17 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" | "clean"
         | "firewall" | "delete" | "rotate-add" | "rotate-remove" | "cis-fix" | "cis-undo"
         | "backup-setup" | "backup-off" | "backup-restore" | "backup-delete" | "swap-create"
-        | "swap-remove" | "trend-on" | "trend-off" | "autoupd-on" | "autoupd-off"
-        | "kernel-build" | "kernel-install" | "kernel-trial" | "kernel-baseline"
-        | "kernel-measure" | "kernel-decide" | "kernel-revert" | "kernel-remove" | "svc-start"
-        | "svc-stop" | "svc-restart" | "svc-enable" | "svc-disable" | "account-add"
-        | "account-key" | "account-group" | "account-remove" | "account-key-remove"
-        | "account-lock" | "account-perms" | "repo-keys" | "file-put" | "file-mkdir"
-        | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner" | "alerts-set"
-        | "alerts-off" | "proc-stop" | "timer-run" | "exec" | "timer-on" | "timer-off"
-        | "job-add" | "job-remove" | "compose-save" | "compose-apply" | "compose-update"
-        | "compose-restart" | "compose-back" | "cert-renew" | "site-add" | "site-remove"
-        | "reboot" => words,
+        | "swap-remove" | "wg-setup" | "wg-add" | "wg-remove" | "wg-off" | "trend-on"
+        | "trend-off" | "autoupd-on" | "autoupd-off" | "kernel-build" | "kernel-install"
+        | "kernel-trial" | "kernel-baseline" | "kernel-measure" | "kernel-decide"
+        | "kernel-revert" | "kernel-remove" | "svc-start" | "svc-stop" | "svc-restart"
+        | "svc-enable" | "svc-disable" | "account-add" | "account-key" | "account-group"
+        | "account-remove" | "account-key-remove" | "account-lock" | "account-perms"
+        | "repo-keys" | "file-put" | "file-mkdir" | "file-move" | "file-copy" | "file-delete"
+        | "file-mode" | "file-owner" | "alerts-set" | "alerts-off" | "proc-stop" | "timer-run"
+        | "exec" | "timer-on" | "timer-off" | "job-add" | "job-remove" | "compose-save"
+        | "compose-apply" | "compose-update" | "compose-restart" | "compose-back"
+        | "cert-renew" | "site-add" | "site-remove" | "reboot" => words,
         _ => Vec::new(),
     };
     Ok(Step {

@@ -9,6 +9,7 @@ path = "src/lib.rs"
 
 # The client runs on macOS and Windows: no engine crate and no Linux-only code.
 [dependencies]
+qrcode = { version = "0.14", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 # Random access tokens need the operating system's generator on every platform.

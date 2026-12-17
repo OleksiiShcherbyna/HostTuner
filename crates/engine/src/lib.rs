@@ -63,6 +63,7 @@ pub mod tune;
 pub mod unattended;
 pub mod updates;
 pub mod web;
+pub mod wireguard;
 pub mod wizard;
 
 pub use profiles::{Profile, Rule};
