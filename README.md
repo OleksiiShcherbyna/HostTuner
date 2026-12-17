@@ -9,7 +9,7 @@
 **Check, secure, maintain and tune Ubuntu and Debian servers.**<br>
 One static binary with a terminal UI, and a desktop window that manages your servers over SSH.
 
-[![Release](https://img.shields.io/github/v/release/OleksiiShcherbyna/tunewright?label=release&color=4c8bf5)](https://github.com/OleksiiShcherbyna/tunewright/releases/latest)
+[![Release](https://img.shields.io/github/v/release/OleksiiShcherbyna/HostTuner?label=release&color=4c8bf5)](https://github.com/OleksiiShcherbyna/HostTuner/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
 ![Servers](https://img.shields.io/badge/servers-Ubuntu%2024.04%20%7C%20Debian%2013-E95420?logo=ubuntu&logoColor=white)
@@ -43,7 +43,7 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 
 ## Install
 
-Take a file from **[Releases](https://github.com/OleksiiShcherbyna/tunewright/releases/latest)**:
+Take a file from **[Releases](https://github.com/OleksiiShcherbyna/HostTuner/releases/latest)**:
 
 | You want | File |
 |---|---|
@@ -68,7 +68,7 @@ sudo tw
 **On a Mac:** open the disk image, or build it yourself (Rust from rustup, Xcode):
 
 ```sh
-git clone https://github.com/OleksiiShcherbyna/tunewright.git && cd tunewright
+git clone https://github.com/OleksiiShcherbyna/HostTuner.git && cd HostTuner
 packaging/macos/build-app.sh && open dist/HostTuner.app
 ```
 
@@ -187,4 +187,4 @@ features, testing on real servers and fixes.
 
 ## License
 
-[MIT](LICENSE). Found a problem or have an idea? [Open an issue](https://github.com/OleksiiShcherbyna/tunewright/issues).
+[MIT](LICENSE). Found a problem or have an idea? [Open an issue](https://github.com/OleksiiShcherbyna/HostTuner/issues).

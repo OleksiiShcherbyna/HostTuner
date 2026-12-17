@@ -23,7 +23,7 @@ gpui::actions!(
     ]
 );
 
-pub const PROJECT: &str = "https://github.com/OleksiiShcherbyna/tunewright";
+pub const PROJECT: &str = "https://github.com/OleksiiShcherbyna/HostTuner";
 pub const SUPPORT: &str = "https://patreon.com/Tunewright";
 
 /// (Re)builds the menus, in the language of the window.

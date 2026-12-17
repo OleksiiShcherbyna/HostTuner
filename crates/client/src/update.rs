@@ -10,7 +10,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-const REPO: &str = "OleksiiShcherbyna/tunewright";
+const REPO: &str = "OleksiiShcherbyna/HostTuner";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
