@@ -3,9 +3,10 @@ use super::*;
 impl Twc {
     pub(crate) fn bulk_view(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let command_card = self.exec_card(window, cx);
         let ids: Vec<u64> = self
             .m
             .servers()
@@ -156,6 +157,7 @@ impl Twc {
             ui::heading(cx, self.trf("selected", &[("n", ids.len().to_string())]))
                 .into_any_element(),
             toolbar.into_any_element(),
+            command_card,
         ];
         let bulk = self.bulk.clone();
         let mut cards = Vec::new();
@@ -197,6 +199,90 @@ impl Twc {
             out.extend(self.bulk_catalogue(cx, &ids));
         }
         out
+    }
+
+    /// A command of your own for every ticked server: typed here or taken from the kept ones
+    /// of the terminal, shown to the person with the servers before it runs.
+    fn exec_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let input = match &self.exec_input {
+            Some(input) => input.clone(),
+            None => {
+                let hint = self.tr("execHint");
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+                self.exec_input = Some(input.clone());
+                input
+            }
+        };
+        let mut kept = ui::row().gap_1().flex_wrap();
+        for (at, command) in self.prefs.snippets.clone().into_iter().enumerate() {
+            let typed = command.clone();
+            let field = input.clone();
+            kept = kept.child(
+                ui::button(SharedString::from(format!("exec-kept-{at}")))
+                    .small()
+                    .label(command)
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        field.update(cx, |f, cx| f.set_value(typed.clone(), window, cx));
+                    })),
+            );
+        }
+        let field = input.clone();
+        let run = ui::button("exec-run")
+            .primary()
+            .label(self.tr("execRun"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let command = field.read(cx).value().trim().to_owned();
+                let ids: Vec<u64> = this
+                    .m
+                    .servers()
+                    .iter()
+                    .filter_map(|s| s["id"].as_u64())
+                    .filter(|id| this.checked.contains(id))
+                    .collect();
+                if command.is_empty() || ids.is_empty() {
+                    return;
+                }
+                let blocks = vec![Block::Pre(command.clone())];
+                let shown = ids.clone();
+                let done: Done = Box::new(move |twc, words, window, cx| {
+                    twc.bulk = Some(("exec".into(), ids.clone()));
+                    twc.run(
+                        "exec",
+                        &ids,
+                        json!({"command": command}),
+                        &words,
+                        window,
+                        cx,
+                        None,
+                    );
+                });
+                this.consent(&["RUN"], blocks, &shown, true, done, window, cx);
+            }));
+        let field = input.clone();
+        let keep = ui::button("exec-keep")
+            .label(self.tr("execKeep"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let command = field.read(cx).value().trim().to_owned();
+                if !command.is_empty() && !this.prefs.snippets.contains(&command) {
+                    this.prefs.snippets.push(command);
+                    this.prefs.save(&tw_client::state::config_dir());
+                    cx.notify();
+                }
+            }));
+        ui::card(
+            cx,
+            Some(self.tr("execTitle")),
+            vec![
+                ui::muted(cx, self.tr("execNote")).into_any_element(),
+                div()
+                    .w_full()
+                    .child(Input::new(&input).small())
+                    .into_any_element(),
+                ui::row().child(run).child(keep).into_any_element(),
+                kept.into_any_element(),
+            ],
+        )
+        .into_any_element()
     }
 
     pub(crate) fn bulk_fix(

@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Your own command on every ticked server (and so on a whole category): type it or take one of the kept terminal commands, confirm with the list of servers, and read the output under each server. `ht exec` on the server.
+
 ## 0.3.1
 - The first build of 0.3.0 failed on the window's file name, so 0.3.0 was never published; this is the same content.
 

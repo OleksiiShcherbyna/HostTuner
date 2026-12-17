@@ -32,6 +32,8 @@ enum Command {
         #[command(subcommand)]
         action: remote::AlertsAction,
     },
+    /// Run one command given as a line of JSON on standard input, after the word RUN (needs sudo).
+    Exec,
     /// Timers and cron jobs: list, run now, switch off or on, add a job (needs sudo).
     Timers {
         #[command(subcommand)]
@@ -475,6 +477,7 @@ fn main() -> anyhow::Result<()> {
         Command::Logrotate { action } => remote::rotate_command(action)?,
         Command::Backup { action } => remote::backup_command(action)?,
         Command::Alerts { action } => remote::alerts_command(action)?,
+        Command::Exec => remote::exec_command()?,
         Command::Timers { action } => remote::schedule_command(action)?,
         Command::System { action } => remote::system_command(action)?,
         Command::Compose { action } => remote::compose_command(action)?,

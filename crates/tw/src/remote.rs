@@ -536,6 +536,15 @@ pub fn system_command(action: SystemAction) -> Result<()> {
     }
 }
 
+pub fn exec_command() -> Result<()> {
+    crate::require_root()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    confirmed("RUN", "Run this command as root?", || {
+        tw_engine::exec::run(&line)
+    })
+}
+
 #[derive(clap::Subcommand)]
 pub enum ScheduleAction {
     /// systemd timers and cron jobs.

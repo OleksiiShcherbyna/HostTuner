@@ -19,6 +19,7 @@ pub mod diagnose;
 pub mod diskspace;
 pub mod disktree;
 pub mod docker;
+pub mod exec;
 pub mod files;
 pub mod fixes;
 pub mod fullreport;

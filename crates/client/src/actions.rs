@@ -289,7 +289,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "backup-setup" | "backup-off" => vec!["BACKUP"],
         "alerts-set" | "alerts-off" => vec!["ALERTS"],
         "proc-stop" => vec!["STOP"],
-        "timer-run" => vec!["RUN"],
+        "timer-run" | "exec" => vec!["RUN"],
         "timer-on" | "timer-off" => vec!["TIMER"],
         "job-add" | "job-remove" => vec!["JOB"],
         "reboot" => vec!["REBOOT"],
@@ -689,6 +689,17 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             list(&["compose", verb, &container(params)?])
         }
         "schedule" => list(&["timers", "list", "--json"]),
+        "exec" => {
+            output = Output::Text;
+            minutes = 6;
+            let command = text(params, "command");
+            if command.trim().is_empty() || command.len() > 4000 {
+                return Err("Write a command, up to 4000 characters".into());
+            }
+            // One line of JSON on standard input: the command goes through no shell here.
+            expect = Some(serde_json::json!({ "command": command }).to_string());
+            list(&["exec"])
+        }
         "timer-run" | "timer-on" | "timer-off" => {
             output = Output::Text;
             let unit = word_of(params, "unit")?;
@@ -1037,10 +1048,10 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
         | "account-group" | "account-lock" | "account-perms" | "repo-keys" | "file-put"
         | "file-mkdir" | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner"
-        | "alerts-set" | "alerts-off" | "proc-stop" | "timer-run" | "timer-on" | "timer-off"
-        | "job-add" | "job-remove" | "compose-save" | "compose-apply" | "compose-update"
-        | "compose-restart" | "compose-back" | "cert-renew" | "site-add" | "site-remove"
-        | "reboot" => words,
+        | "alerts-set" | "alerts-off" | "proc-stop" | "timer-run" | "exec" | "timer-on"
+        | "timer-off" | "job-add" | "job-remove" | "compose-save" | "compose-apply"
+        | "compose-update" | "compose-restart" | "compose-back" | "cert-renew" | "site-add"
+        | "site-remove" | "reboot" => words,
         _ => Vec::new(),
     };
     Ok(Step {

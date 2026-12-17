@@ -221,6 +221,7 @@ pub struct Twc {
     /// The open shells, by server, and why one could not be opened.
     terminals: HashMap<u64, terminal_tab::Shells>,
     snippet_input: Option<Entity<InputState>>,
+    exec_input: Option<Entity<InputState>>,
     /// The terminal over the whole window.
     term_full: bool,
     /// Installed fonts with prompt icons, looked up once.
@@ -427,6 +428,7 @@ impl Twc {
             settings_window: None,
             terminals: HashMap::new(),
             snippet_input: None,
+            exec_input: None,
             term_full: false,
             icon_fonts: None,
             terminal_errors: HashMap::new(),
