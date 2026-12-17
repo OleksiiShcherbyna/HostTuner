@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.3.0
+## 0.3.1
+- The first build of 0.3.0 failed on the window's file name, so 0.3.0 was never published; this is the same content.
+
+## 0.3.0 (not published)
 - **New file names:** `HostTuner-<version>-<system>-<GUI|TUI>-<processor>`, for example `HostTuner-0.3.0-windows-GUI-x86_64.zip`, `HostTuner-0.3.0-linux-GUI-x86_64.tar.gz`, `HostTuner-0.3.0-macos-GUI-arm64.dmg` for the window and `HostTuner-0.3.0-linux-TUI-x86_64` / `-aarch64` for the terminal program on servers. Versions 0.2.8 and older look for the old names and will not offer this one: download it by hand once.
 - **New commands:** the terminal program is `ht` (was `tw`) and the window is `htc` (was `twc`). On a server, copy the new file to `/usr/local/bin/ht`. Timers made by older versions still run the old `/usr/local/bin/tw`; turn alerts or the daily check on again to move them to `ht`. Folders and markers on servers keep the old name, so undo data and saved settings stay valid.
 - The schedule tab lists all timers with one call to the system instead of one per timer.
