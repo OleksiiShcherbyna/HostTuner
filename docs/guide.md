@@ -233,8 +233,8 @@ Unit and mutation tests of apply and rollback run in CI on a disposable file fix
 
 ```sh
 cargo test --workspace --locked
-tests/quick-vm.sh ubuntu-24.04
-tests/quick-vm.sh debian-13
+cargo xtask vm ubuntu-24.04
+cargo xtask vm debian-13
 ```
 
 The VMs need QEMU x86-64, qemu-img, cloud-localds, genisoimage, Python 3, curl, flock and OpenSSH. Run the script as a normal user. It builds the current `ht`, verifies the image checksum on first run and saves a snapshot of the booted VM before `ht` is installed. A repeat run restores the snapshot and delivers a fresh binary. Without KVM, TCG software emulation is used (much slower).
@@ -246,8 +246,8 @@ The image, snapshot and test SSH key cache lives in `${XDG_CACHE_HOME:-$HOME/.ca
 ### Profile engine check in a VM
 
 ```sh
-tests/quick-vm.sh ubuntu-24.04 profiles
-tests/quick-vm.sh debian-13 profiles
+cargo xtask vm ubuntu-24.04 profiles
+cargo xtask vm debian-13 profiles
 ```
 
 This mode needs gcc on the machine that runs it. It reboots only the guest, compares boot IDs and checks confirmation, rollback, a sysctl conflict, detection of a test service named TuneD, and separate consent. To test a failure in the middle of a bundle, the library from `tests/fail-scheduler.c` makes a scheduler write fail inside the VM. The test expects a virtual disk with `mq-deadline` available.
@@ -255,8 +255,8 @@ This mode needs gcc on the machine that runs it. It reboots only the guest, comp
 ### Wizard and `ht run` check in a VM
 
 ```sh
-tests/quick-vm.sh ubuntu-24.04 run
-tests/quick-vm.sh debian-13 run
+cargo xtask vm ubuntu-24.04 run
+cargo xtask vm debian-13 run
 ```
 
 Runs `ht run` through refusal without root, refusal at measurement, refusal at consent, the full path with rollback, keep followed by manual rollback, diagnostics-only mode and the `file-server` alias. Then it drives the TUI through a pseudo-terminal (`tests/tui-flow.py`): apply is refused without a baseline, the baseline is saved, swappiness goes 60 → 10, `k` keeps the change and rollback restores 60. The TUI test checks system state (files, swappiness) rather than screen text, because the terminal library redraws only changed cells.
@@ -264,8 +264,8 @@ Runs `ht run` through refusal without root, refusal at measurement, refusal at c
 ### Benchmark check in a disposable VM
 
 ```sh
-tests/quick-vm.sh ubuntu-24.04 bench
-tests/quick-vm.sh debian-13 bench
+cargo xtask vm ubuntu-24.04 bench
+cargo xtask vm debian-13 bench
 ```
 
 The first run installs packages inside the guest, prepares a PostgreSQL test database and local HTTP and iperf3 servers, and saves a separate `bench` snapshot. Later runs load a fresh binary. The test checks refusal of the load, five probes of every tool before and after low-latency, both export formats and rollback. The scripts bench-setup.sh and bench-guest.sh are for the guest only.

@@ -1,7 +1,0 @@
-# A desktop without a screen: X in memory and Vulkan drawn by the processor.
-FROM ubuntu:24.04
-RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-    xvfb xauth xdotool imagemagick openssh-client mesa-vulkan-drivers libvulkan1 libxkbcommon0 \
-    libxkbcommon-x11-0 libwayland-client0 libx11-xcb1 libxcb1 libfontconfig1 fonts-inter fonts-dejavu-core ca-certificates >/dev/null
-RUN useradd -m shot
-USER shot

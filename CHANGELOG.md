@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Hardware and containers** (Monitoring): temperatures and fans from the kernel, NVIDIA video cards, and the processor and memory of every container; `ht hardware` on the server.
+- **Build, packaging and signing are now Rust**, not shell: `cargo xtask release | sign | verify | linux | mac | install-mac | screens`. The old scripts under `tests/` and `packaging/` (and the unused Python helpers) are gone; CI uses the same commands. Mac install is now `cargo xtask install-mac`.
+- `docs/competitors.md`: what similar tools have that HostTuner lacks, and the order to do it in.
 - **Side menu fits**: the icon rows shrink with the window so all tabs show without scrolling; when the window is too low even so, a fade and an arrow at the foot say there is more.
 - **No coloured vertical lines**: the open server in the list, the open terminal tab, the update banner and framed notices are plain tints now.
 - The page for several ticked servers is redone like the others (title with icon, flat groups, neutral tiles); long button labels shortened.

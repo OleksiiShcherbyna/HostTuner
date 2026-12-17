@@ -1007,7 +1007,7 @@ impl App {
         };
         let path = find_binary(self.bin_dir.as_deref(), &probe.arch)?.ok_or_else(|| {
             format!(
-                "There is no Linux binary of ht for {}. Build it with tests/release.sh and start htc with --bin-dir dist.",
+                "There is no Linux binary of ht for {}. Build it with cargo xtask release and start htc with --bin-dir dist.",
                 probe.arch
             )
         })?;
@@ -1245,7 +1245,7 @@ fn explain(stderr: &str) -> String {
     let text = last_lines(stderr);
     if text.contains("unrecognized subcommand") || text.contains("unexpected argument") {
         return format!(
-            "The ht binary is older than this client. Build it again with tests/release.sh.\n{text}"
+            "The ht binary is older than this client. Build it again with cargo xtask release.\n{text}"
         );
     }
     if text.is_empty() {

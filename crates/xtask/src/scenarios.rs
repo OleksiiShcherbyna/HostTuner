@@ -174,7 +174,7 @@ fn release(vm: &Vm, log: &mut Log) -> Result<()> {
     let file = PathBuf::from("dist").join(&name);
     ensure!(
         file.exists(),
-        "dist/{name} is missing; run tests/release.sh first"
+        "dist/{name} is missing; run cargo xtask release first"
     );
     log.step("copy the released file and its checksum into a clean guest without Rust");
     vm.push(&file, &format!("/home/twtest/rel/{name}"), "0755")?;

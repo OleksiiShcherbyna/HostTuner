@@ -12,7 +12,7 @@
 
 Архив `HostTuner-*-linux-GUI-x86_64.tar.gz`: распакуйте и запустите `./htc` из этой папки. Нужны графический рабочий стол с Vulkan,
 системный `ssh`, Ubuntu 24.04, Debian 13 или новее. Файлы `*-linux-TUI-*` рядом с `htc` не удаляйте: они копируются на серверы.
-Собрать самому: `packaging/linux/build.sh`; на Mac `packaging/macos/build-app.sh` делает и приложение, и образ `dist/HostTuner-<версия>-macos-GUI-<arm64|x86_64>.dmg`. Обновляют себя все версии: на Mac заменяется приложение, на Linux и Windows — программа и серверные файлы в папке, куда вы распаковали архив (если у вас есть право писать в неё). Сборка из исходников и установка пакетом не заменяются сами.
+Собрать самому: `cargo xtask linux`; на Mac `cargo xtask mac` делает и приложение, и образ `dist/HostTuner-<версия>-macos-GUI-<arm64|x86_64>.dmg`. Обновляют себя все версии: на Mac заменяется приложение, на Linux и Windows — программа и серверные файлы в папке, куда вы распаковали архив (если у вас есть право писать в неё). Сборка из исходников и установка пакетом не заменяются сами.
 
 ## Сборка на Mac
 
@@ -22,7 +22,7 @@
 3. В папке проекта выполните:
 
 ```sh
-packaging/macos/build-app.sh
+cargo xtask mac
 open dist/HostTuner.app
 ```
 
@@ -32,7 +32,7 @@ open dist/HostTuner.app
 Без упаковки (для проверки):
 
 ```sh
-tests/release.sh
+cargo xtask release
 cd crates/client-gui && cargo run --release -- --bin-dir ../../dist
 ```
 

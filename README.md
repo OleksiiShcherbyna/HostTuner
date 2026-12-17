@@ -15,7 +15,7 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 ![Servers](https://img.shields.io/badge/servers-Ubuntu%2024.04%20%7C%20Debian%2013-E95420?logo=ubuntu&logoColor=white)
 ![Window](https://img.shields.io/badge/window-macOS%20%7C%20Linux%20%7C%20Windows-555?logo=linux&logoColor=white)
 
-[Install](#install) · [The window](#the-window-htc) · [The terminal](#the-terminal-sudo-ht) · [Safety](#safety) · [Built with](#built-with) · [Reference](docs/guide.md)
+[Install](#install) · [The window](#the-window-htc) · [The terminal](#the-terminal-sudo-ht) · [Safety](#safety) · [Built with](#built-with) · [Reference](docs/guide.md) · [Compared with others](docs/competitors.md)
 
 <img src="docs/screenshots/demo.gif" width="860" alt="Check the server, read the problems found, fix one, see it in the history">
 
@@ -36,6 +36,7 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 - **Security:** automatic security updates in one button · vulnerability scan of container images (Trivy, run as a container) · alerts for a new user, SSH key or listening port.
 - **Several servers:** rolling update one by one that stops on the first failure · deeper comparison of two servers.
 - **Network diagram:** the internet, interfaces, server, Docker networks and containers as an animated block diagram with traffic on the lines; click a block for its graph.
+- **Hardware:** temperatures, fans, video cards and the load of every container, on the Monitoring tab.
 - **Also:** follow mode for logs · PostgreSQL and MySQL/MariaDB card · Windows keeps remembered passwords in the Credential Manager.
 
 Details of every release: [CHANGELOG.md](CHANGELOG.md).
@@ -78,10 +79,10 @@ sudo ht
 
 ```sh
 git clone https://github.com/OleksiiShcherbyna/HostTuner.git && cd HostTuner
-packaging/macos/build-app.sh && open dist/HostTuner.app
+cargo xtask mac && open dist/HostTuner.app
 ```
 
-To build, replace the installed app and start it in one go: `packaging/macos/install.sh` (it also removes an old `Tunewright.app`). The build script builds the app (`dist/HostTuner.app`) and the disk image `dist/HostTuner-<version>-macos-GUI-<arm64|x86_64>.dmg` in one go; the first run takes a while.
+To build, replace the installed app and start it in one go: `cargo xtask install-mac` (it also removes an old `Tunewright.app`). The build script builds the app (`dist/HostTuner.app`) and the disk image `dist/HostTuner-<version>-macos-GUI-<arm64|x86_64>.dmg` in one go; the first run takes a while.
 
 The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy: `xattr -dr com.apple.quarantine /Applications/HostTuner.app`.
 
@@ -177,7 +178,7 @@ crates/client-gui  the window itself
 
 ## Try it safely on a Mac
 
-HostTuner tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there is no macOS binary. On a Linux machine run `tests/release.sh` (it builds `x86_64` and `aarch64` static files and one `SHA256SUMS`). Copy `dist/` to the Mac and run `tests/multipass.sh` (read-only checks) or `tests/multipass.sh apply` (also measures, applies and rolls back inside the VM). The script deletes its VM when it ends and never touches the Mac.
+HostTuner tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there is no macOS binary. On a Linux machine run `cargo xtask release` (it builds `x86_64` and `aarch64` static files and one `SHA256SUMS`). Copy `dist/` to the Mac and run `tests/multipass.sh` (read-only checks) or `tests/multipass.sh apply` (also measures, applies and rolls back inside the VM). The script deletes its VM when it ends and never touches the Mac.
 
 ## Limits
 

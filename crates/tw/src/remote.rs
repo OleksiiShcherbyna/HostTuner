@@ -2101,6 +2101,12 @@ pub fn trend_command(action: TrendAction) -> Result<()> {
     }
 }
 
+pub fn hardware_command() -> Result<()> {
+    crate::require_root()?;
+    print_json(&json!(tw_engine::hardware::report()));
+    Ok(())
+}
+
 pub fn databases_command() -> Result<()> {
     crate::require_root()?;
     print_json(&json!({"servers": tw_engine::databases::status()}));

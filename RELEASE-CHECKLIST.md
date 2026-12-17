@@ -16,13 +16,13 @@ Stop and ask for help if a step does not give the result shown.
 ## B. Build the release file
 
 - [ ] `rustup target add x86_64-unknown-linux-musl` (once).
-- [ ] `tests/release.sh` ends with a line like `dist/HostTuner-X.Y.Z-linux-TUI-x86_64` and `OK` for the checksum.
+- [ ] `cargo xtask release` ends with a line like `dist/HostTuner-X.Y.Z-linux-TUI-x86_64` and `OK` for the checksum.
 - [ ] `dist/` now holds the binary and `SHA256SUMS`. Do not rebuild after the next step: you test THIS file.
 
 ## C. Test the same file in clean virtual machines
 
-- [ ] `tests/quick-vm.sh ubuntu-24.04 release` ends with `PASS release`.
-- [ ] `tests/quick-vm.sh debian-13 release` ends with `PASS release`.
+- [ ] `cargo xtask vm ubuntu-24.04 release` ends with `PASS release`.
+- [ ] `cargo xtask vm debian-13 release` ends with `PASS release`.
 - [ ] Both logs in `artifacts/release/` show `PASS checksum accepts the release and rejects a modified copy`.
 - [ ] Optional but recommended: `fix`, `kernel`, `run` and `profiles` modes also pass on both systems.
 
@@ -49,8 +49,8 @@ To try the build without a release: Actions, Release, Run workflow.
 
 Maintainer only; the private key never leaves the maintainer's machine.
 
-    tests/release.sh                                  # builds dist/ and SHA256SUMS
-    tests/sign.sh sign ~/.ssh/release_ed25519         # writes dist/SHA256SUMS.sig
-    tests/sign.sh verify ~/.ssh/release_ed25519.pub   # what a downloader does
+    cargo xtask release                                  # builds dist/ and SHA256SUMS
+    cargo xtask sign ~/.ssh/release_ed25519         # writes dist/SHA256SUMS.sig
+    cargo xtask verify ~/.ssh/release_ed25519.pub   # what a downloader does
 
 Publish `SHA256SUMS`, `SHA256SUMS.sig` and the public key (with its fingerprint on a second channel).

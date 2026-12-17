@@ -1,6 +1,8 @@
+//! Also: release, sign, verify, linux, mac, install-mac, screens (see dist.rs).
 //! `cargo xtask vm <distro> [mode]` - end-to-end tests in disposable QEMU guests.
 //! Modes: smoke (default), release, fix, kernel, run, profiles, node, tui, bench, show.
 mod art;
+mod dist;
 mod icon;
 mod pty;
 mod scenarios;
@@ -22,10 +24,19 @@ fn main() -> Result<()> {
             | "tui" | "bench" | "show" => scenarios::run(distro, mode),
             other => bail!("unknown mode `{other}`"),
         },
+        ["release"] => dist::release(),
+        ["sign", key] => dist::sign("sign", key),
+        ["verify", key] => dist::sign("verify", key),
+        ["linux"] => dist::linux(),
+        ["mac"] => dist::mac(),
+        ["install-mac"] => dist::install_mac(),
+        ["screens", tabs @ ..] => {
+            dist::screens(&tabs.iter().map(|t| t.to_string()).collect::<Vec<_>>())
+        }
         ["icon"] => icon::draw(),
         ["art"] => art::draw(),
         _ => bail!(
-            "usage: cargo xtask icon | cargo xtask art | cargo xtask vm <ubuntu-24.04|debian-13> [smoke|release|fix|kernel|run|profiles|bench|node|tui|show]"
+            "usage: cargo xtask release | sign KEY | verify PUBKEY | linux | mac | install-mac | screens [tab..] | icon | art | cargo xtask vm <ubuntu-24.04|debian-13> [smoke|release|fix|kernel|run|profiles|bench|node|tui|show]"
         ),
     }
 }

@@ -55,7 +55,7 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
       - name: Build both static binaries and the checksum file (publishes nothing)
-        run: bash tests/release.sh
+        run: cargo xtask release
       - name: Verify the x86-64 binary runs on this runner
         run: |
           set -e
@@ -91,7 +91,7 @@ jobs:
           TW_E2E_ARTIFACT_DIR: ${{ runner.temp }}/tunewright-e2e
           TW_E2E_IPERF_ONLY: ${{ inputs.iperf_diagnostics_only && '1' || '0' }}
           TW_E2E_ISOLATE_ALL_SETTINGS: ${{ inputs.isolate_all_settings && '1' || '0' }}
-        run: bash tests/e2e-qemu.sh "${{ matrix.distro }}"
+        run: cargo xtask vm "${{ matrix.distro }}" smoke
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -53,6 +53,135 @@ impl Twc {
     }
 
     /// The history kept on the server by its own timer: the last hours, a day or a week.
+    /// Heat, fans, video cards and what each container takes: the rest of what a machine feels.
+    fn hardware_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mut body = vec![
+            ui::muted(cx, self.tr("hwNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "hardware", &self.tr("f2bLoad"), json!({}), false))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["hardware"]));
+        if let Some(r) = self.m.result(id, "hardware").cloned() {
+            let (temps, fans, gpus, boxes) = (
+                list(&r["temperatures"]),
+                list(&r["fans"]),
+                list(&r["gpus"]),
+                list(&r["containers"]),
+            );
+            if temps.is_empty() && fans.is_empty() && gpus.is_empty() && boxes.is_empty() {
+                body.push(ui::muted(cx, self.tr("hwNone")).into_any_element());
+            }
+            let sub = |cx: &mut Context<Self>, key: &str| {
+                ui::muted(cx, self.tr(key)).text_xs().into_any_element()
+            };
+            if !temps.is_empty() {
+                body.push(sub(cx, "hwTemps"));
+                body.push(
+                    ui::bars(
+                        cx,
+                        temps
+                            .iter()
+                            .take(8)
+                            .map(|t| {
+                                let c = t["celsius"].as_f64().unwrap_or(0.0);
+                                let limit = t["limit"].as_f64().unwrap_or(100.0).max(1.0);
+                                let share = (c / limit).clamp(0.0, 1.0);
+                                let color = if share >= 0.9 {
+                                    theme.danger
+                                } else if share >= 0.75 {
+                                    theme.warning
+                                } else {
+                                    theme.success
+                                };
+                                (
+                                    format!("{} · {}", s(t, "chip"), s(t, "label")),
+                                    share as f32,
+                                    format!("{c:.0} °C"),
+                                    color,
+                                )
+                            })
+                            .collect(),
+                    )
+                    .into_any_element(),
+                );
+            }
+            if !fans.is_empty() {
+                body.push(sub(cx, "hwFans"));
+                body.push(
+                    ui::row()
+                        .flex_wrap()
+                        .children(fans.iter().map(|f| {
+                            ui::chip(
+                                theme.muted_foreground,
+                                format!("{} · {} rpm", s(f, "label"), f["rpm"].as_u64().unwrap_or(0)),
+                            )
+                        }))
+                        .into_any_element(),
+                );
+            }
+            if !gpus.is_empty() {
+                body.push(sub(cx, "hwGpus"));
+                body.push(
+                    ui::bars(
+                        cx,
+                        gpus.iter()
+                            .map(|g| {
+                                let load = g["load"].as_f64().unwrap_or(0.0);
+                                let used = g["memory_used_mib"].as_u64().unwrap_or(0);
+                                let total = g["memory_total_mib"].as_u64().unwrap_or(0);
+                                (
+                                    s(g, "name"),
+                                    (load / 100.0) as f32,
+                                    format!(
+                                        "{load:.0}% · {used}/{total} MiB · {:.0} °C",
+                                        g["celsius"].as_f64().unwrap_or(0.0)
+                                    ),
+                                    theme.primary,
+                                )
+                            })
+                            .collect(),
+                    )
+                    .into_any_element(),
+                );
+            }
+            if !boxes.is_empty() {
+                body.push(sub(cx, "hwContainers"));
+                let top = boxes
+                    .iter()
+                    .filter_map(|b| b["cpu"].as_f64())
+                    .fold(1.0_f64, f64::max);
+                body.push(
+                    ui::bars(
+                        cx,
+                        boxes
+                            .iter()
+                            .take(12)
+                            .map(|b| {
+                                let cpu = b["cpu"].as_f64().unwrap_or(0.0);
+                                (
+                                    s(b, "name"),
+                                    (cpu / top) as f32,
+                                    format!(
+                                        "{cpu:.1}% · {}",
+                                        human(b["memory_bytes"].as_u64().unwrap_or(0))
+                                    ),
+                                    theme.primary,
+                                )
+                            })
+                            .collect(),
+                    )
+                    .into_any_element(),
+                );
+            }
+            if !s(&r, "note").is_empty() {
+                body.push(ui::banner(cx, s(&r, "note"), false).into_any_element());
+            }
+        }
+        ui::card(cx, Some(self.tr("hwTitle")), body).into_any_element()
+    }
+
     fn trend_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let hours = self.trend_hours.get(&id).copied().unwrap_or(24);
@@ -469,6 +598,7 @@ impl Twc {
         }
         out.push(ui::muted(cx, self.tr("monitorNote")).into_any_element());
         out.push(self.trend_card(id, cx));
+        out.push(self.hardware_card(id, cx));
         out
     }
 

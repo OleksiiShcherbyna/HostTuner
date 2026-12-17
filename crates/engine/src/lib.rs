@@ -26,6 +26,7 @@ pub mod fail2ban;
 pub mod files;
 pub mod fixes;
 pub mod fullreport;
+pub mod hardware;
 pub mod health;
 pub mod imgscan;
 pub mod journal;

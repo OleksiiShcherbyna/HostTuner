@@ -5,22 +5,22 @@
 
 **VM (x86-64, программная эмуляция), первый прогон:** прошли `node` и `show` на обоих дистрибутивах. Упали `run`, `profiles`, `tui`, `bench` на обоих и `fix-extra` на Ubuntu. Причины исправлены в тестах и в пределе времени замеров, кроме `profiles` на Debian (неизвестна; добавлен вывод для диагностики). **Повторного прогона не было**, функции, добавленные после него, на VM не проверялись.
 
-**ARM64 (MacBook M4, Multipass, Ubuntu 24.04.5):** `cargo test` с `TW_ALLOW_MUTATION_TESTS=1` — 159 + 2; `tests/arm-vm-check.sh` — 22 из 22. Внутри гостя прошли `run`, `node`, `tui`, `bench`, `fix` (через `TW_VM_ATTACH=22 cargo xtask vm`) и `profiles` (`tests/profiles-local.sh`, с перезагрузкой; шаги 2–5 после правки теста повторены без новой перезагрузки). `rollback --only` на трёх настройках оставляет остальные. `diagnose` под нагрузкой видит CPU, память, OOM и диск. Найдены и исправлены: ARM64-гость считался физическим сервером; `diagnose` не замечал длинную очередь диска. Debian на ARM64 не проверялся, x86 после этих правок не перезапускался.
+**ARM64 (MacBook M4, Multipass, Ubuntu 24.04.5):** `cargo test` с `TW_ALLOW_MUTATION_TESTS=1` — 159 + 2; `cargo xtask vm` — 22 из 22. Внутри гостя прошли `run`, `node`, `tui`, `bench`, `fix` (через `TW_VM_ATTACH=22 cargo xtask vm`) и `profiles` (`tests/profiles-local.sh`, с перезагрузкой; шаги 2–5 после правки теста повторены без новой перезагрузки). `rollback --only` на трёх настройках оставляет остальные. `diagnose` под нагрузкой видит CPU, память, OOM и диск. Найдены и исправлены: ARM64-гость считался физическим сервером; `diagnose` не замечал длинную очередь диска. Debian на ARM64 не проверялся, x86 после этих правок не перезапускался.
 
-**Клиент для Mac (`htc`):** вместо веб-страницы теперь окно на GPUI (`crates/client-gui`, отдельное рабочее пространство, Rust ≥ 1.96 и Xcode). Типы, fmt и clippy проверены на Linux (`cargo +beta clippy`); логика (`tw-client`) покрыта тестами. **Окно не запускалось ни разу**: на этом сервере нет экрана, а GPUI рисует через Metal. Первый запуск на M4 (`packaging/macos/build-app.sh`) — проверка, что окно открывается, поля ввода работают, диалоги подтверждения появляются, значок виден в Dock.
+**Клиент для Mac (`htc`):** вместо веб-страницы теперь окно на GPUI (`crates/client-gui`, отдельное рабочее пространство, Rust ≥ 1.96 и Xcode). Типы, fmt и clippy проверены на Linux (`cargo +beta clippy`); логика (`tw-client`) покрыта тестами. **Окно не запускалось ни разу**: на этом сервере нет экрана, а GPUI рисует через Metal. Первый запуск на M4 (`cargo xtask mac`) — проверка, что окно открывается, поля ввода работают, диалоги подтверждения появляются, значок виден в Dock.
 
 ## 1. Первоначальный список
 
 | Пункт | Статус | Где в коде / чего не хватает |
 |---|---|---|
 | `run`, `profiles`, `bench`, `node`, `show` на Rust | 🟡 | `crates/xtask/src/scenarios.rs`; в VM ещё не подтверждены |
-| PTY-тесты TUI на Rust | 🟡 | `crates/xtask/src/pty.rs`; старые `tests/tui-flow.py`, `tui-record.py` не удалены |
+| PTY-тесты TUI на Rust | 🟡 | `crates/xtask/src/pty.rs`; старые скрипты удалены |
 | Firewall (ufw) | ✅ | `crates/engine/src/fixes.rs:70` |
 | Автообновления | ✅ | `crates/engine/src/fixes.rs:59` |
 | Отчёт Markdown и HTML | ✅ | `crates/engine/src/fullreport.rs` |
 | Неинтерактивный режим | 🟡 | `apply` (`--consent`, `-c`); `run` принимает слова согласия из stdin; `fix` требует подтверждения из новой сессии намеренно |
 | CI | 🟡 | `.github/workflows/ci.yml`; последние коммиты не отправлены |
-| Подпись релиза | 🟡 | `tests/sign.sh`, запускается вручную |
+| Подпись релиза | 🟡 | `cargo xtask sign`, запускается вручную |
 | `ht profile check` | ✅ | `crates/tw/src/main.rs`, `ProfileAction::Check` |
 | TCP, IRQ, `noatime`, `nofile` | 🟡 | Только подсказки в `ht latency` (`lowlat.rs`), не применяются |
 | Реальное железо, сборка ядра | ❌ | Не проверялось |
@@ -72,7 +72,7 @@ CPU и пропускная способность памяти (`sysbench`) ✅
 
 | Пункт | Статус |
 |---|---|
-| Сборка x86_64 и AArch64 (`tests/release.sh`) | ✅ сборка, 🟡 запуск на AArch64 (Ubuntu) |
+| Сборка x86_64 и AArch64 (`cargo xtask release`) | ✅ сборка, 🟡 запуск на AArch64 (Ubuntu) |
 | Версии профилей | ✅ |
 | Пропуск отсутствующих утилит | ✅ |
 | JSON | ✅ `report`, `scan`, `audit`, `diagnose` |

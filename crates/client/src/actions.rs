@@ -976,6 +976,7 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             ]
         }
         "dbs" => list(&["databases"]),
+        "hardware" => list(&["hardware"]),
         "swap" => list(&["swap", "status", "--json"]),
         "swap-create" => {
             output = Output::Text;

@@ -19,7 +19,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
-      - run: bash tests/release.sh
+      - run: cargo xtask release
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -42,7 +42,7 @@ jobs:
         with:
           name: linux
           path: dist
-      - run: chmod +x dist/HostTuner-*-linux-TUI-* && TW_READY=1 bash packaging/linux/build.sh
+      - run: chmod +x dist/HostTuner-*-linux-TUI-* && TW_READY=1 cargo xtask linux
       - uses: actions/upload-artifact@v4
         with:
           name: linux-window
@@ -109,7 +109,7 @@ jobs:
 
           Install on a server: `sudo install -m 0755 HostTuner-*-linux-TUI-$(uname -m) /usr/local/bin/ht`, then `sudo ht`.
           Check a download: `sha256sum -c --ignore-missing SHA256SUMS`. What changed: CHANGELOG.md.
-          The window for a Mac is not in this release: build it with `packaging/macos/build-app.sh`.
+          The window for a Mac is not in this release: build it with `cargo xtask mac`.
           NOTES
           sed -i 's/^          //' notes.md
           gh release create "$GITHUB_REF_NAME" files/* \
