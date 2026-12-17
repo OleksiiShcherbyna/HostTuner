@@ -105,7 +105,7 @@ const PRELOAD: [(&str, &str); 15] = [
     ("backup", "t_backup"),
     ("history", "t_history"),
     ("logs", "t_logs"),
-    ("kernel-check", "t_kernel"),
+    ("kernel-state", "t_kernel"),
     ("disk", "t_disk"),
     ("docker-usage", "t_containers"),
 ];
@@ -235,6 +235,8 @@ pub struct Twc {
     web_forms: HashMap<u64, [Entity<InputState>; 3]>,
     job_forms: HashMap<u64, [Entity<InputState>; 3]>,
     backup_forms: HashMap<u64, (Entity<InputState>, Entity<InputState>, bool)>,
+    /// The kernel version and the own name typed in the Kernel tab.
+    kernel_forms: HashMap<u64, (Entity<InputState>, Entity<InputState>)>,
     /// The menu inside the window, where the system has no bar for it.
     menu_bar: Option<Entity<gpui_component::menu::AppMenuBar>>,
     /// The edge of the server list is being dragged.
@@ -434,6 +436,7 @@ impl Twc {
             terminal_errors: HashMap::new(),
             alert_forms: HashMap::new(),
             backup_forms: HashMap::new(),
+            kernel_forms: HashMap::new(),
             web_forms: HashMap::new(),
             job_forms: HashMap::new(),
             compose_edit: HashMap::new(),
@@ -2024,7 +2027,7 @@ impl Twc {
             "disk" => Some("disk"),
             "backup" => Some("backup"),
             "files" => Some("files"),
-            "kernel" => Some("kernel-check"),
+            "kernel" => Some("kernel-state"),
             "alerts" => Some("alerts"),
             "processes" => Some("system"),
             "schedule" => Some("schedule"),

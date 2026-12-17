@@ -1,7 +1,9 @@
-//! Custom kernel workflow. HostTuner never compiles a kernel and never reboots the server.
-//! Build on a SEPARATE machine, then: check -> install side by side -> one trial boot ->
-//! measure -> promote (only with proof and typed consent). The old kernel stays the default
-//! until promote, so a kernel that fails to start falls back to it on the next boot.
+//! Custom kernel workflow. HostTuner never reboots the server. The kernel is built either on a
+//! SEPARATE machine (a script is written) or here, in the background at the lowest priority.
+//! Then: baseline on the old kernel -> install side by side -> one trial boot -> measure ->
+//! decide: promote when the measurement proves it is better, otherwise leave the old kernel the
+//! default. The old kernel stays the default until promote, so a kernel that fails to start falls
+//! back to it on the next boot.
 use crate::apply::OperationLock;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -151,17 +153,70 @@ pub struct Template {
     pub source: &'static str,
 }
 
-pub const TEMPLATES: [Template; 1] = [Template {
-    profile: "low-latency",
-    options: &[
-        ("CONFIG_PREEMPT", "y"),
-        ("CONFIG_HZ_1000", "y"),
-        ("CONFIG_HZ", "1000"),
-    ],
-    why: "Full preemption and a 1000 Hz timer shorten the time a runnable task waits for the CPU.",
-    risk: "Slightly lower raw throughput and more timer interrupts. Gains depend on the workload; measure before you promote.",
-    source: "https://docs.kernel.org/admin-guide/kernel-parameters.html and Kconfig help for PREEMPT and HZ",
-}];
+pub const TEMPLATES: [Template; 5] = [
+    Template {
+        profile: "low-latency",
+        options: &[
+            ("CONFIG_PREEMPT", "y"),
+            ("CONFIG_HZ_1000", "y"),
+            ("CONFIG_HZ", "1000"),
+        ],
+        why: "Full preemption and a 1000 Hz timer shorten the time a runnable task waits for the CPU.",
+        risk: "Slightly lower raw throughput and more timer interrupts. Gains depend on the workload; measure before you promote.",
+        source: "https://docs.kernel.org/admin-guide/kernel-parameters.html and Kconfig help for PREEMPT and HZ",
+    },
+    Template {
+        profile: "web",
+        options: &[
+            ("CONFIG_TCP_CONG_BBR", "y"),
+            ("CONFIG_NET_SCH_FQ", "y"),
+            ("CONFIG_DEFAULT_TCP_CONG", "\"bbr\""),
+            ("CONFIG_HZ_250", "y"),
+            ("CONFIG_HZ", "250"),
+        ],
+        why: "BBR with the fq scheduler keeps throughput steadier on lossy or long links; a 250 Hz timer is the usual server balance.",
+        risk: "BBR shares a link differently from CUBIC; it can be worse on some paths. Measure before you promote.",
+        source: "https://docs.kernel.org/networking/ip-sysctl.html (tcp_congestion_control) and the Kconfig help of TCP_CONG_BBR",
+    },
+    Template {
+        profile: "database",
+        options: &[
+            ("CONFIG_PREEMPT_VOLUNTARY", "y"),
+            ("CONFIG_HZ_250", "y"),
+            ("CONFIG_HZ", "250"),
+            ("CONFIG_TRANSPARENT_HUGEPAGE_MADVISE", "y"),
+        ],
+        why: "Voluntary preemption favours throughput over latency, which suits long queries; huge pages only for programs that ask for them, as most databases advise.",
+        risk: "Latency of other programs on the same host can grow slightly. Measure before you promote.",
+        source: "https://www.postgresql.org/docs/current/kernel-resources.html and https://docs.kernel.org/admin-guide/mm/transhuge.html",
+    },
+    Template {
+        profile: "files",
+        options: &[
+            ("CONFIG_PREEMPT_VOLUNTARY", "y"),
+            ("CONFIG_HZ_250", "y"),
+            ("CONFIG_HZ", "250"),
+            ("CONFIG_TCP_CONG_BBR", "y"),
+            ("CONFIG_NET_SCH_FQ", "y"),
+        ],
+        why: "Throughput-first scheduling and BBR for many clients reading at once over different links.",
+        risk: "BBR is not always better on a fast local network. Measure before you promote.",
+        source: "https://docs.kernel.org/networking/ip-sysctl.html and the Kconfig help of PREEMPT_VOLUNTARY",
+    },
+    Template {
+        profile: "blockchain",
+        options: &[
+            ("CONFIG_PREEMPT_VOLUNTARY", "y"),
+            ("CONFIG_HZ_250", "y"),
+            ("CONFIG_HZ", "250"),
+            ("CONFIG_TCP_CONG_BBR", "y"),
+            ("CONFIG_NET_SCH_FQ", "y"),
+        ],
+        why: "A node syncs a lot of data from many peers: throughput-first scheduling and BBR for peers on long links.",
+        risk: "The effect depends on the client and the peers. Measure before you promote.",
+        source: "https://docs.kernel.org/networking/ip-sysctl.html and the Kconfig help of PREEMPT_VOLUNTARY",
+    },
+];
 
 pub fn template(profile: &str) -> Option<&'static Template> {
     TEMPLATES.iter().find(|t| t.profile == profile)
@@ -178,7 +233,10 @@ pub fn render_template(profile: &str) -> String {
                 "\nWhy: {}\nRisk: {}\nSource: {}\n",
                 t.why, t.risk, t.source
             ));
-            s.push_str(&format!("Kernel release will end in -tw-{}\n", t.profile));
+            s.push_str(&format!(
+                "Kernel release will end in -ht-{} (or your own name)\n",
+                t.profile
+            ));
             s
         }
         None => format!(
@@ -195,14 +253,43 @@ fn valid_version(v: &str) -> bool {
             .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// A bash script for a SEPARATE build machine. HostTuner only writes it; it never runs it.
-pub fn build_script(profile: &str, version: &str) -> anyhow::Result<String> {
+/// The name in the release: a name the person chose, or the template's.
+pub fn valid_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 24
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Where a kernel built here, and what it needs, are kept.
+pub const WORK: &str = "var/lib/hosttuner/kernel";
+/// Free space the build needs: the sources, the objects and the packages.
+const BUILD_MIN_GIB: u64 = 25;
+const BUILD_MIN_RAM_MIB: u64 = 1800;
+const UNIT: &str = "hosttuner-kernel-build";
+
+/// A bash script that builds the kernel. `local` is the one that runs on this server: it first
+/// installs what a build needs and puts the packages where `install` finds them.
+pub fn build_script(
+    profile: &str,
+    version: &str,
+    name: Option<&str>,
+    local: bool,
+) -> anyhow::Result<String> {
     let t = template(profile).ok_or_else(|| {
         anyhow::anyhow!("No kernel template for `{profile}`; a stock kernel is enough")
     })?;
     anyhow::ensure!(
         valid_version(version),
         "Kernel version must look like 6.12 or 6.12.3"
+    );
+    let label = name.unwrap_or(profile);
+    anyhow::ensure!(
+        valid_label(label),
+        "The name is small letters, digits and dashes, at most 24"
     );
     let major = version.split('.').next().unwrap();
     let fragment: String = t
@@ -219,17 +306,32 @@ pub fn build_script(profile: &str, version: &str) -> anyhow::Result<String> {
             )
         })
         .collect();
+    let (who, prepare, finish) = if local {
+        (
+            "# Generated by HostTuner. It runs on this server, in the background, at the lowest priority.",
+            "export DEBIAN_FRONTEND=noninteractive\napt-get install -y --no-install-recommends build-essential bc bison flex libssl-dev libelf-dev libncurses-dev dwarves rsync kmod cpio gnupg xz-utils curl ca-certificates debhelper fakeroot\n",
+            format!(
+                "mkdir -p /{WORK}/out && rm -f /{WORK}/out/*.deb && cp linux-image-*-ht-\"$LABEL\"_*.deb linux-headers-*-ht-\"$LABEL\"_*.deb /{WORK}/out/\n"
+            ),
+        )
+    } else {
+        (
+            "# Generated by HostTuner. RUN THIS ON A SEPARATE BUILD MACHINE, never on the production server.",
+            "",
+            String::new(),
+        )
+    };
     Ok(format!(
         r#"#!/usr/bin/env bash
-# Generated by HostTuner. RUN THIS ON A SEPARATE BUILD MACHINE, never on the production server.
+{who}
 # Usage: ./build-kernel.sh /path/to/config-of-the-target-kernel
 set -euo pipefail
 [[ $# == 1 && -f $1 ]] || {{ echo "give the config copied from the target server (ht kernel export-config)"; exit 2; }}
-BASE_CONFIG=$(realpath "$1")
+{prepare}BASE_CONFIG=$(realpath "$1")
 VER={version}
-PROFILE={profile}
+LABEL={label}
 BASE=https://cdn.kernel.org/pub/linux/kernel/v{major}.x
-mkdir -p tw-kernel-build && cd tw-kernel-build
+mkdir -p ht-kernel-build && cd ht-kernel-build
 curl -fLO "$BASE/linux-$VER.tar.xz"
 curl -fLO "$BASE/linux-$VER.tar.sign"
 unxz -k "linux-$VER.tar.xz"
@@ -239,19 +341,204 @@ gpg --verify "linux-$VER.tar.sign" "linux-$VER.tar" || {{ echo "SIGNATURE CHECK 
 tar xf "linux-$VER.tar"
 cd "linux-$VER"
 cp "$BASE_CONFIG" .config
-cat > tw-fragment.config <<'FRAGMENT'
+cat > ht-fragment.config <<'FRAGMENT'
 {fragment}FRAGMENT
-scripts/kconfig/merge_config.sh -m .config tw-fragment.config
+scripts/kconfig/merge_config.sh -m .config ht-fragment.config
 # Distribution configs name key files that do not exist on a build machine.
 scripts/config --disable SYSTEM_TRUSTED_KEYS --disable SYSTEM_REVOCATION_KEYS
 make olddefconfig
-{checks}make -j"$(nproc)" bindeb-pkg LOCALVERSION="-tw-$PROFILE"
+{checks}make -j"$(nproc)" bindeb-pkg LOCALVERSION="-ht-$LABEL"
 cd ..
-sha256sum linux-image-*-tw-"$PROFILE"_*.deb linux-headers-*-tw-"$PROFILE"_*.deb > SHA256SUMS
-echo "Done. Copy the .deb files and SHA256SUMS to the server and run: sha256sum -c SHA256SUMS"
+sha256sum linux-image-*-ht-"$LABEL"_*.deb linux-headers-*-ht-"$LABEL"_*.deb > SHA256SUMS
+{finish}echo "Done. Copy the .deb files and SHA256SUMS to the server and run: sha256sum -c SHA256SUMS"
 echo "If the server uses Secure Boot, sign the kernel and enroll your key before installing."
 "#
     ))
+}
+
+fn root_path(root: &Path, rel: &str) -> PathBuf {
+    root.join(rel)
+}
+
+/// What the background build is doing.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Build {
+    /// `none`, `running`, `done` or `failed`.
+    pub state: String,
+    pub label: String,
+    pub version: String,
+    /// The last lines of what the build printed.
+    pub log: Vec<String>,
+    /// Packages that are ready to install.
+    pub debs: Vec<String>,
+}
+
+fn build_meta(root: &Path) -> (String, String) {
+    let text =
+        fs::read_to_string(root_path(root, &format!("{WORK}/build.meta"))).unwrap_or_default();
+    let mut it = text.split_whitespace();
+    (
+        it.next().unwrap_or_default().to_owned(),
+        it.next().unwrap_or_default().to_owned(),
+    )
+}
+
+pub fn build_status(root: &Path, unit_active: bool) -> Build {
+    let (label, version) = build_meta(root);
+    let log = fs::read_to_string(root_path(root, &format!("{WORK}/build.log"))).unwrap_or_default();
+    let log: Vec<String> = log
+        .lines()
+        .rev()
+        .take(14)
+        .map(|l| l.chars().take(200).collect())
+        .collect::<Vec<String>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let mut debs: Vec<String> = fs::read_dir(root_path(root, &format!("{WORK}/out")))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        .filter(|n| n.ends_with(".deb"))
+        .collect();
+    debs.sort();
+    let exit = fs::read_to_string(root_path(root, &format!("{WORK}/build.exit")))
+        .ok()
+        .and_then(|t| t.trim().parse::<i32>().ok());
+    let state = match (unit_active, exit) {
+        (true, _) => "running",
+        (false, Some(0)) if debs.iter().any(|d| d.starts_with("linux-image-")) => "done",
+        (false, Some(_)) => "failed",
+        (false, None) if label.is_empty() => "none",
+        // Started, but neither running nor finished: it was stopped, or the server restarted.
+        (false, None) => "failed",
+    };
+    Build {
+        state: state.into(),
+        label,
+        version,
+        log,
+        debs: if state == "done" { debs } else { Vec::new() },
+    }
+}
+
+fn memory_mib() -> Option<u64> {
+    fs::read_to_string("/proc/meminfo")
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))?
+        .split_whitespace()
+        .next()?
+        .parse::<u64>()
+        .ok()
+        .map(|k| k / 1024)
+}
+
+/// What stops a build here. Empty means it may start.
+pub fn build_blockers(
+    root: &Path,
+    running: &str,
+    free_gib: Option<u64>,
+    ram_mib: Option<u64>,
+) -> Vec<String> {
+    let mut b = Vec::new();
+    if !root.join("usr/bin/apt-get").exists() || !root.join("usr/bin/dpkg-deb").exists() {
+        b.push("Building packages here needs a Debian or Ubuntu server (apt and dpkg).".into());
+    }
+    if !root.join(format!("boot/config-{running}")).exists() {
+        b.push(format!("/boot/config-{running} is missing: the build starts from the config of the kernel that runs now."));
+    }
+    match free_gib {
+        Some(g) if g < BUILD_MIN_GIB => b.push(format!("{g} GiB are free; the build needs {BUILD_MIN_GIB} GiB. Free some space or build on another machine.")),
+        None => b.push("Could not read the free space.".into()),
+        _ => {}
+    }
+    match ram_mib {
+        Some(m) if m < BUILD_MIN_RAM_MIB => b.push(format!("{m} MiB of memory; a build needs about {BUILD_MIN_RAM_MIB} MiB. Build on another machine.")),
+        _ => {}
+    }
+    b
+}
+
+/// Starts the build in the background: its own unit, lowest CPU and disk priority, and one
+/// core left free. Returns at once; `build_status` tells how it goes.
+pub fn build_start(
+    root: &Path,
+    profile: &str,
+    version: &str,
+    name: Option<&str>,
+) -> anyhow::Result<String> {
+    let label = name.unwrap_or(profile).to_owned();
+    let script = build_script(profile, version, name, true)?;
+    let running = crate::scan::fixed_command("/usr/bin/uname", &["-r"]).unwrap_or_default();
+    anyhow::ensure!(
+        !unit_active(),
+        "A kernel build is already running. Watch it with: ht kernel build-status"
+    );
+    let free = free_mib(&root.join("var/lib")).map(|m| m / 1024);
+    let b = build_blockers(root, &running, free, memory_mib());
+    anyhow::ensure!(b.is_empty(), "Refused:\n  - {}", b.join("\n  - "));
+    let dir = root_path(root, WORK);
+    fs::create_dir_all(dir.join("work"))?;
+    fs::create_dir_all(dir.join("out"))?;
+    for old in ["build.log", "build.exit"] {
+        let _ = fs::remove_file(dir.join(old));
+    }
+    let script_path = dir.join(format!("build-{label}.sh"));
+    fs::write(&script_path, script)?;
+    let config = dir.join("work/target.config");
+    fs::copy(root.join(format!("boot/config-{running}")), &config)
+        .context("could not copy the config of the running kernel")?;
+    fs::write(dir.join("build.meta"), format!("{label} {version}\n"))?;
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let quota = format!("CPUQuota={}%", cores.saturating_sub(1).max(1) * 100);
+    let log = format!("StandardOutput=append:{}", dir.join("build.log").display());
+    let err = format!("StandardError=append:{}", dir.join("build.log").display());
+    let wrapper = format!(
+        "bash '{}' '{}'; echo $? > '{}'",
+        script_path.display(),
+        config.display(),
+        dir.join("build.exit").display()
+    );
+    let work = dir.join("work");
+    run(
+        "/usr/bin/systemd-run",
+        &[
+            &format!("--unit={UNIT}"),
+            "--description=HostTuner kernel build",
+            "--property=Nice=19",
+            "--property=IOSchedulingClass=idle",
+            &format!("--property={quota}"),
+            &format!("--property={log}"),
+            &format!("--property={err}"),
+            &format!("--working-directory={}", work.display()),
+            "/bin/bash",
+            "-c",
+            &wrapper,
+        ],
+    )?;
+    Ok(format!(
+        "The build of {label} ({version}) runs in the background; it takes from half an hour to several hours. The server stays usable."
+    ))
+}
+
+fn unit_active() -> bool {
+    Command::new("/usr/bin/systemctl")
+        .args(["is-active", "--quiet", UNIT])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+pub fn build_status_now(root: &Path) -> Build {
+    build_status(root, unit_active())
+}
+
+/// Stops a running build.
+pub fn build_stop() -> anyhow::Result<String> {
+    anyhow::ensure!(unit_active(), "No build is running");
+    run("/usr/bin/systemctl", &["stop", UNIT])?;
+    Ok("The build was stopped.".into())
 }
 
 // ----- state, install, trial, promote -----
@@ -336,11 +623,13 @@ impl KernelSystem for RealKernelSystem {
     }
 }
 
-/// `linux-image-6.12.3-tw-low-latency_6.12.3-1_amd64.deb` -> `6.12.3-tw-low-latency`
+/// `linux-image-6.12.3-ht-low-latency_6.12.3-1_amd64.deb` -> `6.12.3-ht-low-latency`
 pub fn release_from_deb_name(name: &str) -> Option<String> {
     let rest = name.strip_prefix("linux-image-")?;
     let release = rest.split('_').next()?;
-    let (_, profile) = release.split_once("-tw-")?;
+    let (_, profile) = release
+        .split_once("-ht-")
+        .or_else(|| release.split_once("-tw-"))?;
     let ok = release
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"-.+~".contains(&b))
@@ -363,7 +652,7 @@ pub fn install(
     let name = deb.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let release = release_from_deb_name(name).ok_or_else(|| {
         anyhow::anyhow!(
-            "Refused: only packages named linux-image-<version>-tw-<profile>_*.deb are accepted"
+            "Refused: only packages named linux-image-<version>-ht-<name>_*.deb are accepted"
         )
     })?;
     anyhow::ensure!(
@@ -551,6 +840,113 @@ pub fn revert(root: &Path, sys: &dyn KernelSystem) -> anyhow::Result<String> {
     Ok(prev)
 }
 
+/// After the trial and the measurement: the candidate becomes the default when the numbers
+/// prove it better; otherwise nothing changes, the old kernel stays the default, and the candidate
+/// is marked rejected. Returns whether it was promoted, and the words to show.
+pub fn decide(
+    root: &Path,
+    running: &str,
+    sys: &dyn KernelSystem,
+) -> anyhow::Result<(bool, String)> {
+    let blockers = promote_blockers(root, running);
+    let st =
+        load_state(root).ok_or_else(|| anyhow::anyhow!("No candidate kernel is installed."))?;
+    if blockers.is_empty() {
+        let entry = promote(root, running, sys)?;
+        return Ok((
+            true,
+            format!(
+                "{} is better and is now the default ({entry}). Undo with: ht kernel revert",
+                st.candidate
+            ),
+        ));
+    }
+    // Not proven better: the old kernel stays the default, the next boot goes back to it.
+    let _lock = OperationLock::acquire(root)?;
+    sys.clear_next_entry()?;
+    let mut st = st;
+    st.state = "rejected".into();
+    save_state(root, &st)?;
+    Ok((
+        false,
+        format!(
+            "{} was not made the default:\n  - {}\nThe old kernel stays the default. Reboot to go back to it; remove the candidate with: ht kernel remove {}",
+            st.candidate,
+            blockers.join("\n  - "),
+            st.candidate
+        ),
+    ))
+}
+
+/// Removes the candidate's packages. Not the kernel that runs, not the default.
+pub fn remove_candidate(root: &Path, release: &str, running: &str) -> anyhow::Result<String> {
+    let _lock = OperationLock::acquire(root)?;
+    let st =
+        load_state(root).ok_or_else(|| anyhow::anyhow!("No candidate kernel is installed."))?;
+    anyhow::ensure!(
+        st.candidate == release && (release.contains("-ht-") || release.contains("-tw-")),
+        "`{release}` is not a kernel HostTuner installed"
+    );
+    anyhow::ensure!(
+        release != running,
+        "That kernel is running now; reboot into the old one first"
+    );
+    anyhow::ensure!(
+        st.state != "promoted",
+        "That kernel is the default; run `ht kernel revert` first"
+    );
+    anyhow::ensure!(
+        release
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-.+~".contains(&b)),
+        "Unexpected release name"
+    );
+    run(
+        "/usr/bin/apt-get",
+        &[
+            "purge",
+            "-y",
+            &format!("linux-image-{release}"),
+            &format!("linux-headers-{release}"),
+        ],
+    )?;
+    let mut st = st;
+    st.state = "removed".into();
+    save_state(root, &st)?;
+    Ok(format!("{release} was removed."))
+}
+
+/// Everything the window needs to draw the steps.
+pub fn overview(root: &Path) -> serde_json::Value {
+    let pre = gather(root);
+    let st = load_state(root);
+    let baseline = crate::bench::load_baseline(root).ok();
+    let pair = crate::bench::load_pair(root).ok();
+    let blockers = match (&st, &pair) {
+        (Some(_), Some(_)) => promote_blockers(root, &pre.running),
+        _ => Vec::new(),
+    };
+    let free = free_mib(&root.join("var/lib")).map(|m| m / 1024);
+    serde_json::json!({
+        "running": pre.running,
+        "installed": pre.installed,
+        "candidate": st.as_ref().map(|s| s.candidate.clone()).unwrap_or_default(),
+        "state": st.as_ref().map(|s| s.state.clone()).unwrap_or_default(),
+        "baseline": baseline.is_some(),
+        "measured": pair.is_some(),
+        "blockers": blockers,
+        "secure_boot": pre.secure_boot,
+        "trial_ready": pre.has_grub_reboot && pre.grub_default_saved == Some(true),
+        "can_build": build_blockers(root, &pre.running, free, memory_mib()),
+        "virtualized": pre.virtualized,
+        "build": build_status_now(root),
+        "templates": TEMPLATES.iter().map(|t| serde_json::json!({
+            "profile": t.profile, "why": t.why, "risk": t.risk, "options": t.options.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "findings": findings(&pre),
+    })
+}
+
 pub fn render_status(root: &Path, running: &str) -> String {
     match load_state(root) {
         None => {
@@ -724,20 +1120,37 @@ mod tests {
     #[test]
     fn template_and_script_cover_only_profiles_that_have_a_reason() {
         assert!(render_template("low-latency").contains("CONFIG_PREEMPT=y"));
-        assert!(render_template("web").contains("stock distribution kernel is enough"));
-        let s = build_script("low-latency", "6.12.3").unwrap();
+        assert!(render_template("unknown").contains("stock distribution kernel is enough"));
+        let s = build_script("low-latency", "6.12.3", None, false).unwrap();
         assert!(
             s.contains("SEPARATE BUILD MACHINE")
                 && s.contains("gpg --verify")
-                && s.contains("LOCALVERSION=\"-tw-$PROFILE\"")
+                && s.contains("LOCALVERSION=\"-ht-$LABEL\"")
         );
         assert!(s.contains("kernel/v6.x"));
         assert!(
             !s.contains("sudo") && !s.contains("dpkg -i") && !s.contains("grub"),
             "the script never installs or touches the boot loader"
         );
-        assert!(build_script("low-latency", "6.12.3; rm -rf /").is_err());
-        assert!(build_script("web", "6.12.3").is_err());
+        assert!(build_script("low-latency", "6.12.3; rm -rf /", None, false).is_err());
+        assert!(build_script("common", "6.12.3", None, false).is_err());
+        assert!(build_script("web", "6.12.3", Some("My Name"), false).is_err());
+        let local = build_script("web", "6.12.3", Some("mine"), true).unwrap();
+        assert!(
+            local.contains("apt-get install")
+                && local.contains("LABEL=mine")
+                && !local.contains("grub")
+        );
+        let path = tempfile::tempdir().unwrap().keep().join("l.sh");
+        fs::write(&path, &local).unwrap();
+        assert!(
+            Command::new("bash")
+                .arg("-n")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("b.sh");
         fs::write(&path, &s).unwrap();
@@ -911,5 +1324,60 @@ mod tests {
                 || LIMITS.contains("breaks SSH")
         );
         assert!(LIMITS.contains("Secure Boot") && LIMITS.contains("initramfs"));
+    }
+
+    #[test]
+    fn a_build_is_read_from_its_files() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(build_status(d.path(), false).state, "none");
+        let w = d.path().join(WORK);
+        fs::create_dir_all(w.join("out")).unwrap();
+        fs::write(w.join("build.meta"), "mine 6.12.3\n").unwrap();
+        assert_eq!(build_status(d.path(), true).state, "running");
+        assert_eq!(build_status(d.path(), false).state, "failed");
+        fs::write(w.join("build.exit"), "0\n").unwrap();
+        assert_eq!(
+            build_status(d.path(), false).state,
+            "failed",
+            "no package, no success"
+        );
+        fs::write(w.join("out/linux-image-6.12.3-ht-mine_1_amd64.deb"), "").unwrap();
+        let b = build_status(d.path(), false);
+        assert_eq!((b.state.as_str(), b.label.as_str()), ("done", "mine"));
+        assert_eq!(b.debs.len(), 1);
+    }
+
+    #[test]
+    fn names_are_plain_and_both_suffixes_are_known() {
+        assert!(
+            valid_label("my-kernel-2")
+                && !valid_label("-a")
+                && !valid_label("A")
+                && !valid_label("a b")
+        );
+        assert_eq!(
+            release_from_deb_name("linux-image-6.12.3-ht-mine_1_amd64.deb").as_deref(),
+            Some("6.12.3-ht-mine")
+        );
+        assert!(build_blockers(Path::new("/nonexistent"), "6.8.0", Some(10), Some(900)).len() >= 3);
+    }
+
+    #[test]
+    fn a_kernel_that_is_not_proven_better_is_rejected_and_the_old_one_stays() {
+        let d = tempfile::tempdir().unwrap();
+        let sys = Fake::default();
+        save_state(
+            d.path(),
+            &State {
+                candidate: "6.12.3-ht-a".into(),
+                state: "trial_requested".into(),
+                ..State::default()
+            },
+        )
+        .unwrap();
+        let (promoted, text) = decide(d.path(), "6.12.3-ht-a", &sys).unwrap();
+        assert!(!promoted && text.contains("old kernel stays"));
+        assert_eq!(load_state(d.path()).unwrap().state, "rejected");
+        assert!(sys.calls.borrow().iter().all(|c| !c.starts_with("default")));
     }
 }

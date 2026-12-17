@@ -4,6 +4,7 @@ mod containers;
 mod diagnose;
 mod disk;
 mod fleet;
+mod kernel;
 mod monitoring;
 mod overview;
 mod programs;
@@ -203,7 +204,7 @@ impl Twc {
             "processes" => self.processes_tab(id, cx),
             "web" => self.web_tab(id, window, cx),
             "schedule" => self.schedule_tab(id, window, cx),
-            "kernel" => self.kernel_tab(id, cx),
+            "kernel" => self.kernel_tab(id, window, cx),
             "tune" => self.tune_tab(id, cx),
             "services" => self.services_tab(id, cx),
             "containers" => self.containers_tab(id, window, cx),

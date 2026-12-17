@@ -318,7 +318,11 @@ mod tests {
             for r in &p.rules {
                 assert!(!r.reboot_required, "{id}/{}", r.id);
                 assert!(r.source.starts_with("https://"), "{id}/{}", r.id);
-                assert!(!r.risk.is_empty() && !r.avoid_when.is_empty(), "{id}/{}", r.id);
+                assert!(
+                    !r.risk.is_empty() && !r.avoid_when.is_empty(),
+                    "{id}/{}",
+                    r.id
+                );
             }
             for c in &p.checks {
                 assert!(!c.risk.is_empty(), "{id}/{}", c.id);

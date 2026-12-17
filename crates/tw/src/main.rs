@@ -372,14 +372,43 @@ enum KernelAction {
     Check,
     /// Show the kernel configuration template for a profile.
     Template { profile: String },
-    /// Write a build script for a SEPARATE machine. HostTuner never builds a kernel itself.
+    /// Write a build script for a SEPARATE machine.
     BuildScript {
         profile: String,
         #[arg(long)]
         kernel: String,
+        /// Your own name for the kernel instead of the template's (small letters, digits, dashes).
+        #[arg(long)]
+        name: Option<String>,
         #[arg(long, default_value = "build-kernel.sh")]
         out: std::path::PathBuf,
     },
+    /// Build the kernel here, in the background at the lowest priority (word BUILD KERNEL).
+    Build {
+        profile: String,
+        #[arg(long)]
+        kernel: String,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// How the background build goes.
+    BuildStatus {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop the background build.
+    BuildStop,
+    /// Everything about the kernel for the window, as JSON.
+    State,
+    /// Measure on the OLD kernel, before the candidate runs.
+    Baseline {
+        #[arg(long)]
+        cpu_only: bool,
+    },
+    /// After the measurement: make the candidate the default if it is better, otherwise keep the old one.
+    Decide,
+    /// Remove the candidate's packages (word REMOVE KERNEL).
+    Remove { release: String },
     /// Copy this server's kernel config to a file for the build machine.
     ExportConfig {
         #[arg(long, default_value = "target-kernel.config")]
@@ -387,7 +416,8 @@ enum KernelAction {
     },
     /// Install a built package next to the current kernel. The default boot entry is not changed.
     Install {
-        deb: std::path::PathBuf,
+        /// The package; without it the one the background build made.
+        deb: Option<std::path::PathBuf>,
         /// You signed the kernel and enrolled your key for Secure Boot.
         #[arg(long)]
         secure_boot_signed: bool,
@@ -1052,12 +1082,71 @@ fn main() -> anyhow::Result<()> {
                 KernelAction::Template { profile } => {
                     print!("{}", kernel::render_template(&profile))
                 }
+                KernelAction::Build {
+                    profile,
+                    kernel: version,
+                    name,
+                } => {
+                    require_root()?;
+                    ask(
+                        "This downloads the kernel sources and builds them here in the background. It takes up to several hours and several GiB of disk, at the lowest priority. Type BUILD KERNEL:",
+                        "BUILD KERNEL",
+                    )?;
+                    println!(
+                        "{}",
+                        kernel::build_start(root, &profile, &version, name.as_deref())?
+                    );
+                }
+                KernelAction::BuildStatus { json } => {
+                    let b = kernel::build_status_now(root);
+                    if json {
+                        println!("{}", serde_json::to_string(&b)?);
+                    } else {
+                        println!("{}: {} {}", b.state, b.label, b.version);
+                        for l in &b.log {
+                            println!("  {l}");
+                        }
+                    }
+                }
+                KernelAction::BuildStop => {
+                    require_root()?;
+                    ask("Type STOP to stop the build:", "STOP")?;
+                    println!("{}", kernel::build_stop()?);
+                }
+                KernelAction::State => println!("{}", kernel::overview(root)),
+                KernelAction::Baseline { cpu_only } => {
+                    require_root()?;
+                    let options = tw_engine::bench::Options {
+                        cpu_only,
+                        ..Default::default()
+                    };
+                    eprintln!("{}", options.warning()?);
+                    ask("To start, type MEASURE:", "MEASURE")?;
+                    print!("{}", tw_engine::bench::baseline_for_kernel(root, &options)?);
+                }
+                KernelAction::Decide => {
+                    require_root()?;
+                    let running = kernel::gather(root).running;
+                    ask(
+                        "If the measurement proves the candidate better, it becomes the DEFAULT kernel; otherwise nothing changes. Type MAKE DEFAULT:",
+                        "MAKE DEFAULT",
+                    )?;
+                    let (_, text) = kernel::decide(root, &running, &kernel::RealKernelSystem)?;
+                    println!("{text}");
+                }
+                KernelAction::Remove { release } => {
+                    require_root()?;
+                    ask("Type REMOVE KERNEL:", "REMOVE KERNEL")?;
+                    let running = kernel::gather(root).running;
+                    println!("{}", kernel::remove_candidate(root, &release, &running)?);
+                }
                 KernelAction::BuildScript {
                     profile,
                     kernel: version,
+                    name,
                     out,
                 } => {
-                    let script = kernel::build_script(&profile, &version)?;
+                    let script = kernel::build_script(&profile, &version, name.as_deref(), false)?;
                     anyhow::ensure!(
                         !out.exists(),
                         "{} already exists; choose another --out",
@@ -1090,6 +1179,18 @@ fn main() -> anyhow::Result<()> {
                     for line in kernel::findings(&pre) {
                         println!("  {line}");
                     }
+                    let deb = match deb {
+                        Some(d) => d,
+                        None => {
+                            let b = kernel::build_status_now(root);
+                            let image = b
+                                .debs
+                                .iter()
+                                .find(|d| d.starts_with("linux-image-"))
+                                .context("There is no finished build; give the package path")?;
+                            root.join(kernel::WORK).join("out").join(image)
+                        }
+                    };
                     ask(
                         "This installs a kernel NEXT TO the current one. The default boot entry stays unchanged. Type INSTALL KERNEL:",
                         "INSTALL KERNEL",

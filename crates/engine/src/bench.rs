@@ -240,6 +240,11 @@ pub fn run_approved(root: &Path, options: &Options, after: bool) -> anyhow::Resu
     run_with(root, options, after, false)
 }
 
+/// The "before" run for a kernel trial, taken on the old kernel.
+pub fn baseline_for_kernel(root: &Path, options: &Options) -> anyhow::Result<String> {
+    run_with(root, options, false, true)
+}
+
 /// The "after" run for a kernel trial: the kernel differs from the baseline on purpose.
 pub fn run_for_kernel(root: &Path, options: &Options) -> anyhow::Result<String> {
     run_with(root, options, true, true)

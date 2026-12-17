@@ -184,6 +184,52 @@ fn unit(params: &Value) -> Result<String, String> {
 }
 
 /// A user or group name.
+/// A kernel version as kernel.org names it: 6.12 or 6.12.3.
+fn version(params: &Value, key: &str) -> Result<String, String> {
+    let v = text(params, key);
+    let parts: Vec<&str> = v.split('.').collect();
+    if (parts.len() == 2 || parts.len() == 3)
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        Ok(v.to_owned())
+    } else {
+        Err("The kernel version looks like 6.12 or 6.12.3".into())
+    }
+}
+
+/// Your own name in a kernel's release: small letters, digits and dashes.
+fn label(name: &str) -> Result<String, String> {
+    if !name.is_empty()
+        && name.len() <= 24
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        Ok(name.to_owned())
+    } else {
+        Err("The name is small letters, digits and dashes, at most 24".into())
+    }
+}
+
+/// A kernel release such as 6.12.3-ht-low-latency.
+fn release(params: &Value) -> Result<String, String> {
+    let r = text(params, "release");
+    if r.len() < 60
+        && r.starts_with(|c: char| c.is_ascii_digit())
+        && (r.contains("-ht-") || r.contains("-tw-"))
+        && r.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-.+~".contains(&b))
+    {
+        Ok(r.to_owned())
+    } else {
+        Err("Unexpected kernel release".into())
+    }
+}
+
 fn person(params: &Value, key: &str) -> Result<String, String> {
     let name = text(params, key);
     let plain = !name.starts_with('-')
@@ -301,6 +347,14 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "compose-restart" => vec!["RESTART"],
         "compose-back" => vec!["BACK"],
         "backup-restore" => vec!["RESTORE"],
+        "kernel-build" => vec!["BUILD KERNEL"],
+        "kernel-build-stop" => vec!["STOP"],
+        "kernel-install" => vec!["INSTALL KERNEL"],
+        "kernel-trial" => vec!["TRIAL BOOT"],
+        "kernel-baseline" | "kernel-measure" => vec!["MEASURE"],
+        "kernel-decide" => vec!["MAKE DEFAULT"],
+        "kernel-revert" => vec!["REVERT KERNEL"],
+        "kernel-remove" => vec!["REMOVE KERNEL"],
         "backup-delete" => vec!["DELETE"],
         "repo-keys" => vec!["KEY"],
         "file-put" => vec!["UPLOAD"],
@@ -866,6 +920,47 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             output = Output::Text;
             vec!["kernel".into(), action.trim_start_matches("kernel-").into()]
         }
+        "kernel-state" => list(&["kernel", "state"]),
+        "kernel-build-status" => list(&["kernel", "build-status", "--json"]),
+        "kernel-build-stop" => {
+            output = Output::Text;
+            list(&["kernel", "build-stop"])
+        }
+        "kernel-build" => {
+            output = Output::Text;
+            let mut args = list(&["kernel", "build"]);
+            args.push(choice(params, "profile", &PROFILES)?.into());
+            args.extend(["--kernel".into(), version(params, "version")?]);
+            let name = text(params, "name");
+            if !name.is_empty() {
+                args.extend(["--name".into(), label(name)?]);
+            }
+            args
+        }
+        "kernel-install" => {
+            output = Output::Text;
+            minutes = 15;
+            list(&["kernel", "install"])
+        }
+        "kernel-trial" | "kernel-remove" => {
+            output = Output::Text;
+            minutes = 20;
+            let verb = action.trim_start_matches("kernel-");
+            vec!["kernel".into(), verb.into(), release(params)?]
+        }
+        "kernel-baseline" | "kernel-measure" => {
+            output = Output::Text;
+            minutes = 40;
+            let mut args = list(&["kernel", action.trim_start_matches("kernel-")]);
+            if params["cpu_only"] == true {
+                args.push("--cpu-only".into());
+            }
+            args
+        }
+        "kernel-decide" | "kernel-revert" => {
+            output = Output::Text;
+            vec!["kernel".into(), action.trim_start_matches("kernel-").into()]
+        }
         "kernel-template" => {
             output = Output::Text;
             let profile = choice(params, "profile", &PROFILES)?;
@@ -1085,13 +1180,15 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         "upgrade" | "install" | "remove" | "restart" | "fix-apply" | "fix-confirm" | "measure"
         | "docker-start" | "docker-stop" | "docker-restart" | "docker-remove" | "clean"
         | "firewall" | "delete" | "rotate-add" | "rotate-remove" | "cis-fix" | "cis-undo"
-        | "backup-setup" | "backup-off" | "backup-restore" | "backup-delete" | "svc-start"
-        | "svc-stop" | "svc-restart" | "svc-enable" | "svc-disable" | "account-add"
-        | "account-key" | "account-group" | "account-remove" | "account-key-remove"
-        | "account-lock" | "account-perms" | "repo-keys" | "file-put" | "file-mkdir"
-        | "file-move" | "file-copy" | "file-delete" | "file-mode" | "file-owner" | "alerts-set"
-        | "alerts-off" | "proc-stop" | "timer-run" | "exec" | "timer-on" | "timer-off"
-        | "job-add" | "job-remove" | "compose-save" | "compose-apply" | "compose-update"
+        | "backup-setup" | "backup-off" | "backup-restore" | "backup-delete" | "kernel-build"
+        | "kernel-install" | "kernel-trial" | "kernel-baseline" | "kernel-measure"
+        | "kernel-decide" | "kernel-revert" | "kernel-remove" | "svc-start" | "svc-stop"
+        | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
+        | "account-group" | "account-remove" | "account-key-remove" | "account-lock"
+        | "account-perms" | "repo-keys" | "file-put" | "file-mkdir" | "file-move" | "file-copy"
+        | "file-delete" | "file-mode" | "file-owner" | "alerts-set" | "alerts-off"
+        | "proc-stop" | "timer-run" | "exec" | "timer-on" | "timer-off" | "job-add"
+        | "job-remove" | "compose-save" | "compose-apply" | "compose-update"
         | "compose-restart" | "compose-back" | "cert-renew" | "site-add" | "site-remove"
         | "reboot" => words,
         _ => Vec::new(),
