@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.4
+- **Look:** blocks no longer have the coloured stripe on the left; notices are rounded boxes with an icon. The server list groups with their count and room between them. The Overview "System" card shows the firewall as a status and a table of rules instead of raw `ufw` text, with sections for network and ports. The SSH settings are a list with plain names, a colour for safe or risky values and a line of what each means.
+- **Access:** users and SSH keys can be deleted. A user goes with or without their home folder (the folder is packed first); a key is found by its fingerprint. The last way in, your own account, system accounts and the only `sudo` user are protected, and what was removed is kept in `/var/backups/hosttuner/removed`. `ht account remove|remove-key`.
+- **Backups:** the tab says where the archives are kept (`/var/backups/hosttuner`), shows name, date and size in aligned columns with the total, and can delete an archive or an unpacked folder (`ht backup delete`). The next run shows without the English weekday.
+- **Kernel:** the tab is now seven steps with a status on each: check, choose a template and your own name, build here in the background (lowest priority, one core left free, sources checked by signature), measure the old kernel, install beside it, one trial boot, measure the new one, decide. The decision makes the new kernel the default only when the measurements prove it better; otherwise the old one stays the default and the candidate can be removed (`ht kernel build|build-status|build-stop|baseline|decide|remove|state`). Templates now exist for website, database, file server, blockchain node and low latency; kernels are named `-ht-<name>` (older `-tw-` ones are still recognised).
+- **Templates:** the website template also looks at the network and interrupts (read only); a test keeps every template runtime-only, with source, risk and a reason written out.
+- **Terminal** fills the window down to the bottom.
+
 ## 0.3.3
 - The window updates itself on Linux and Windows too, as it did on a Mac: it downloads the archive of the new version, checks it against `SHA256SUMS`, replaces the program and the server files in the folder it runs from, and starts again. It needs the folder of an unpacked release that you may write to; a build from the sources or a package manager install only shows the strip and opens the releases page. On Windows the old program file is removed at the next start.
 
