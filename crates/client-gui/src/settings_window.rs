@@ -525,7 +525,7 @@ impl Render for SettingsView {
                     })),
             );
 
-        let notify = SettingPage::new(text("notifyTitle"))
+        let notify = SettingPage::new(text("stNotifyPage"))
             .icon(ui::icon("bell", 16., cx.theme().foreground))
             .group(
                 SettingGroup::new()
@@ -582,7 +582,7 @@ impl Render for SettingsView {
         let folder = state::config_dir().display().to_string();
         let folder_title = t(lang, "stFolder");
         let (folder_note, open_label) = (t(lang, "stFolderNote"), t(lang, "stOpenFolder"));
-        let programs = SettingPage::new(text("binaries"))
+        let programs = SettingPage::new(text("stServerProgram"))
             .icon(ui::icon("server", 16., cx.theme().foreground))
             .group(SettingGroup::new().item(block(move |cx| {
                 v_flex()
