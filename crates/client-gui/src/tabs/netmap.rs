@@ -546,8 +546,7 @@ impl Twc {
                 }
             }
             let project = |i: usize| {
-                series
-                    .links
+                links
                     .iter()
                     .find(|l| l.name == nodes[i].key)
                     .map(|l| l.project.clone())
@@ -767,9 +766,8 @@ impl Twc {
                     Some((nodes[other].key.clone(), nodes[other].label.clone()))
                 })
                 .collect();
-            let facts = series.links.iter().find(|l| l.name == n.key);
-            let totals = series
-                .links
+            let facts = links.iter().find(|l| l.name == n.key);
+            let totals = links
                 .iter()
                 .find(|l| l.name == n.key)
                 .map(|l| (l.rx_total, l.tx_total));
