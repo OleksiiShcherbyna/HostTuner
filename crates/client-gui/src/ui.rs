@@ -1,12 +1,17 @@
 //! Small pieces the tabs are made of, in the colours of the current theme.
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, StatefulInteractiveElement as _, ParentElement, PathBuilder, SharedString,
-    Stateful, Styled, canvas, div, point, px, relative,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, ParentElement, PathBuilder,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, canvas, div, point, px,
+    relative,
 };
 use gpui_component::{
-    ActiveTheme, Sizable as _, button::{Button, ButtonVariants as _}, h_flex, scroll::ScrollableElement,
-    tag::Tag, v_flex,
+    ActiveTheme, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    scroll::ScrollableElement,
+    tag::Tag,
+    v_flex,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use tw_client::digest::{Kind, classify};
@@ -38,7 +43,15 @@ pub fn icon_button(
         .h(px(ICON_BUTTON))
         .rounded(px(ICON_BUTTON / 2.))
         .when(on, |b| b.bg(theme.primary.opacity(0.18)))
-        .icon(icon(name, 15., if on { theme.primary } else { theme.muted_foreground }))
+        .icon(icon(
+            name,
+            15.,
+            if on {
+                theme.primary
+            } else {
+                theme.muted_foreground
+            },
+        ))
         .tooltip(tip)
 }
 
@@ -84,7 +97,9 @@ pub fn chip_button(
         .text_color(color)
         .cursor_pointer()
         .hover(|d| d.bg(color.opacity(0.2)).border_color(color.opacity(0.6)))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
         .child(text.into())
 }
 
@@ -339,7 +354,9 @@ pub fn pre(
                     Some(_) => color_of(cx, kind),
                     None => cx.theme().foreground.opacity(0.78),
                 })
-                .when_some(kind.filter(|k| *k != Kind::Note), |d, _| d.font_weight(gpui::FontWeight::MEDIUM))
+                .when_some(kind.filter(|k| *k != Kind::Note), |d, _| {
+                    d.font_weight(gpui::FontWeight::MEDIUM)
+                })
                 .child(line.to_owned())
         }))
         .when(lines > 2000, |d| {
@@ -393,30 +410,32 @@ pub fn tile(
 
 /// Rows of a name, a thin bar and a figure, as the list under the graph of the reference.
 pub fn bars(cx: &App, rows: Vec<(String, f32, String, gpui::Hsla)>) -> Div {
-    v_flex().gap_2().children(rows.into_iter().map(|(name, share, value, color)| {
-        h_flex()
-            .gap_4()
-            .items_center()
-            .child(
-                div()
-                    .w(px(150.))
-                    .flex_none()
-                    .truncate()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(name),
-            )
-            .child(div().flex_1().child(meter(cx, share, color)))
-            .child(
-                div()
-                    .w(px(80.))
-                    .flex_none()
-                    .text_right()
-                    .text_sm()
-                    .text_color(cx.theme().foreground)
-                    .child(value),
-            )
-    }))
+    v_flex()
+        .gap_2()
+        .children(rows.into_iter().map(|(name, share, value, color)| {
+            h_flex()
+                .gap_4()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(150.))
+                        .flex_none()
+                        .truncate()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(name),
+                )
+                .child(div().flex_1().child(meter(cx, share, color)))
+                .child(
+                    div()
+                        .w(px(80.))
+                        .flex_none()
+                        .text_right()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(value),
+                )
+        }))
 }
 
 /// A row of a finding: a coloured mark for its level, the text and a second line.
@@ -449,7 +468,14 @@ pub fn finding(
         .py_2()
         .rounded_lg()
         .hover(|d| d.bg(cx.theme().list_hover))
-        .child(div().mt(px(6.)).size(px(7.)).flex_none().rounded_full().bg(color))
+        .child(
+            div()
+                .mt(px(6.))
+                .size(px(7.))
+                .flex_none()
+                .rounded_full()
+                .bg(color),
+        )
         .child(text);
     if let Some(action) = action {
         row = row.child(div().flex_none().child(action));
@@ -643,11 +669,16 @@ pub fn ring(cx: &App, share: f32, value: impl Into<SharedString>, color: gpui::H
                 move |bounds, _, window, _| {
                     let c = bounds.center();
                     let r = f32::from(bounds.size.width) / 2. - 4.;
-                    let arc = |from: f32, to: f32, width: f32, color: gpui::Hsla, w: &mut gpui::Window| {
+                    let arc = |from: f32,
+                               to: f32,
+                               width: f32,
+                               color: gpui::Hsla,
+                               w: &mut gpui::Window| {
                         let steps = (((to - from) * 90.) as usize).max(2);
                         let mut p = PathBuilder::stroke(px(width));
                         for i in 0..=steps {
-                            let a = (from + (to - from) * i as f32 / steps as f32) * std::f32::consts::TAU
+                            let a = (from + (to - from) * i as f32 / steps as f32)
+                                * std::f32::consts::TAU
                                 - std::f32::consts::FRAC_PI_2;
                             let pt = point(c.x + px(r * a.cos()), c.y + px(r * a.sin()));
                             if i == 0 {

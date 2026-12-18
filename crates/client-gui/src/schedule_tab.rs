@@ -5,8 +5,7 @@ use gpui::{
     Styled as _, Window, div,
 };
 use gpui_component::{
-    Sizable as _,
-    h_flex,
+    Sizable as _, h_flex,
     input::{Input, InputState},
 };
 use serde_json::{Value, json};

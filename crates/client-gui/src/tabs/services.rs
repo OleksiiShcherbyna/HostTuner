@@ -18,26 +18,49 @@ impl Twc {
             }
             for srv in servers {
                 let running = srv["running"] == true;
-                let name = if s(&srv, "kind") == "postgresql" { "PostgreSQL" } else { "MySQL / MariaDB" };
+                let name = if s(&srv, "kind") == "postgresql" {
+                    "PostgreSQL"
+                } else {
+                    "MySQL / MariaDB"
+                };
                 let mut head = ui::row()
                     .child(div().font_weight(gpui::FontWeight::MEDIUM).child(name))
                     .child(ui::chip(
-                        if running { theme.success } else { theme.warning },
+                        if running {
+                            theme.success
+                        } else {
+                            theme.warning
+                        },
                         self.tr(if running { "f2bRunning" } else { "f2bStopped" }),
                     ));
-                if let (Some(c), Some(m)) = (srv["connections"].as_u64(), srv["max_connections"].as_u64()) {
+                if let (Some(c), Some(m)) =
+                    (srv["connections"].as_u64(), srv["max_connections"].as_u64())
+                {
                     head = head.child(ui::chip(
-                        if c * 10 >= m * 8 { theme.warning } else { theme.muted_foreground },
+                        if c * 10 >= m * 8 {
+                            theme.warning
+                        } else {
+                            theme.muted_foreground
+                        },
                         self.trf("dbConns", &[("c", c.to_string()), ("m", m.to_string())]),
                     ));
                 }
                 body.push(head.into_any_element());
-                body.push(ui::muted(cx, s(&srv, "version")).text_xs().into_any_element());
+                body.push(
+                    ui::muted(cx, s(&srv, "version"))
+                        .text_xs()
+                        .into_any_element(),
+                );
                 if !s(&srv, "note").is_empty() {
                     body.push(ui::banner(cx, s(&srv, "note"), false).into_any_element());
                 }
                 let dbs = list(&srv["databases"]);
-                let top = dbs.iter().filter_map(|d| d["bytes"].as_u64()).max().unwrap_or(1).max(1);
+                let top = dbs
+                    .iter()
+                    .filter_map(|d| d["bytes"].as_u64())
+                    .max()
+                    .unwrap_or(1)
+                    .max(1);
                 if !dbs.is_empty() {
                     body.push(
                         ui::bars(
@@ -45,7 +68,12 @@ impl Twc {
                             dbs.iter()
                                 .map(|d| {
                                     let bytes = d["bytes"].as_u64().unwrap_or(0);
-                                    (s(d, "name"), bytes as f32 / top as f32, human(bytes), theme.primary)
+                                    (
+                                        s(d, "name"),
+                                        bytes as f32 / top as f32,
+                                        human(bytes),
+                                        theme.primary,
+                                    )
                                 })
                                 .collect(),
                         )
@@ -441,7 +469,12 @@ impl Twc {
                 let mine = strings(&u["groups"]);
                 let locked = u["locked"] == true;
                 let mut row = ui::row()
-                    .child(div().min_w(px(110.)).font_weight(gpui::FontWeight::MEDIUM).child(name.clone()))
+                    .child(
+                        div()
+                            .min_w(px(110.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(name.clone()),
+                    )
                     .child(ui::muted(
                         cx,
                         self.trf(

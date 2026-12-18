@@ -20,8 +20,15 @@ const VIEW_H: f32 = 460.;
 
 /// What the pointer is doing with the picture.
 enum Drag {
-    Pan { last: (f32, f32), moved: f32 },
-    Node { key: String, last: (f32, f32), moved: f32 },
+    Pan {
+        last: (f32, f32),
+        moved: f32,
+    },
+    Node {
+        key: String,
+        last: (f32, f32),
+        moved: f32,
+    },
 }
 
 /// How one server's picture is seen: the zoom, the shift, the blocks that were moved by hand
@@ -74,14 +81,20 @@ impl NetView {
     fn size(&self) -> (f32, f32) {
         let b = self.bounds.get();
         let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-        (if w > 100. { w } else { 900. }, if h > 100. { h } else { VIEW_H })
+        (
+            if w > 100. { w } else { 900. },
+            if h > 100. { h } else { VIEW_H },
+        )
     }
 
     /// Zoom by `factor` about the point `at` of the picture window.
     fn zoom_at(&mut self, at: (f32, f32), factor: f32) {
         self.freeze();
         let z = (self.zoom * factor).clamp(0.12, 3.0);
-        let world = ((at.0 - self.pan.0) / self.zoom, (at.1 - self.pan.1) / self.zoom);
+        let world = (
+            (at.0 - self.pan.0) / self.zoom,
+            (at.1 - self.pan.1) / self.zoom,
+        );
         self.pan = (at.0 - world.0 * z, at.1 - world.1 * z);
         self.zoom = z;
     }
@@ -118,17 +131,12 @@ fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
         .filter(|l| l.kind == "physical" || l.kind == "virtual")
         .collect();
     let containers: Vec<&LinkRate> = links.iter().filter(|l| l.kind == "container").collect();
-    let sum = |v: &[&LinkRate]| {
-        v.iter()
-            .fold((0.0, 0.0), |a, l| (a.0 + l.rx, a.1 + l.tx))
-    };
-    let (irx, itx) = sum(
-        &physical
-            .iter()
-            .copied()
-            .filter(|l| l.kind == "physical")
-            .collect::<Vec<_>>(),
-    );
+    let sum = |v: &[&LinkRate]| v.iter().fold((0.0, 0.0), |a, l| (a.0 + l.rx, a.1 + l.tx));
+    let (irx, itx) = sum(&physical
+        .iter()
+        .copied()
+        .filter(|l| l.kind == "physical")
+        .collect::<Vec<_>>());
     nodes.push(Node {
         key: "internet".into(),
         label: "Internet".into(),
@@ -167,9 +175,19 @@ fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
         let at = nodes.len() - 1;
         // Only a real interface reaches the internet; a tunnel or the like hangs on the server.
         if l.kind == "physical" {
-            edges.push(Edge { from: 0, to: at, fwd: l.rx, back: l.tx });
+            edges.push(Edge {
+                from: 0,
+                to: at,
+                fwd: l.rx,
+                back: l.tx,
+            });
         }
-        edges.push(Edge { from: at, to: server, fwd: l.rx, back: l.tx });
+        edges.push(Edge {
+            from: at,
+            to: server,
+            fwd: l.rx,
+            back: l.tx,
+        });
     }
     // The networks of Docker, each with the containers on it. The default one is "bridge"
     // whichever way it is named, so that it is one block.
@@ -181,16 +199,19 @@ fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
     };
     let mut networks: Vec<String> = containers
         .iter()
-        .flat_map(|c| {
-            std::iter::once(primary(c)).chain(c.networks.iter().map(|(n, _)| n.clone()))
-        })
+        .flat_map(|c| std::iter::once(primary(c)).chain(c.networks.iter().map(|(n, _)| n.clone())))
         .collect();
     networks.sort_unstable();
     networks.dedup();
     let mut ctr_row = 0;
     for (net_row, network) in networks.iter().enumerate() {
-        let members: Vec<&&LinkRate> = containers.iter().filter(|c| primary(c) == *network).collect();
-        let (nrx, ntx) = members.iter().fold((0.0, 0.0), |a, c| (a.0 + c.rx, a.1 + c.tx));
+        let members: Vec<&&LinkRate> = containers
+            .iter()
+            .filter(|c| primary(c) == *network)
+            .collect();
+        let (nrx, ntx) = members
+            .iter()
+            .fold((0.0, 0.0), |a, c| (a.0 + c.rx, a.1 + c.tx));
         let hub = if network == "host" {
             // On the host network a container shares the server's own interfaces.
             server
@@ -206,7 +227,12 @@ fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
                 up: true,
             });
             let at = nodes.len() - 1;
-            edges.push(Edge { from: server, to: at, fwd: nrx, back: ntx });
+            edges.push(Edge {
+                from: server,
+                to: at,
+                fwd: nrx,
+                back: ntx,
+            });
             at
         };
         for c in members {
@@ -222,7 +248,12 @@ fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
             });
             ctr_row += 1;
             let at = nodes.len() - 1;
-            edges.push(Edge { from: hub, to: at, fwd: c.rx, back: c.tx });
+            edges.push(Edge {
+                from: hub,
+                to: at,
+                fwd: c.rx,
+                back: c.tx,
+            });
         }
     }
     // A container that is on several networks is joined to each of them.
@@ -234,7 +265,12 @@ fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
             if *other != primary(c)
                 && let Some(h) = nodes.iter().position(|n| n.key == format!("net:{other}"))
             {
-                edges.push(Edge { from: h, to: at, fwd: 0., back: 0. });
+                edges.push(Edge {
+                    from: h,
+                    to: at,
+                    fwd: 0.,
+                    back: 0.,
+                });
             }
         }
     }
@@ -294,7 +330,13 @@ fn circle(c: gpui::Point<gpui::Pixels>, r: f32, color: gpui::Hsla, window: &mut 
     }
 }
 
-fn stroke(a: gpui::Point<gpui::Pixels>, b: gpui::Point<gpui::Pixels>, width: f32, color: gpui::Hsla, window: &mut gpui::Window) {
+fn stroke(
+    a: gpui::Point<gpui::Pixels>,
+    b: gpui::Point<gpui::Pixels>,
+    width: f32,
+    color: gpui::Hsla,
+    window: &mut gpui::Window,
+) {
     let mut p = PathBuilder::stroke(px(width));
     p.move_to(a);
     p.line_to(b);
@@ -398,7 +440,11 @@ impl Twc {
                 .zip(&home)
                 .map(|(n, h)| (n.key.clone(), *h))
                 .collect();
-            if view.popup.as_ref().is_some_and(|k| !nodes.iter().any(|n| &n.key == k)) {
+            if view
+                .popup
+                .as_ref()
+                .is_some_and(|k| !nodes.iter().any(|n| &n.key == k))
+            {
                 view.popup = None;
             }
             let centres: Vec<(f32, f32)> = nodes
@@ -408,7 +454,11 @@ impl Twc {
                 .collect();
             let (vw, vh) = view.size();
             // With a window open the picture is fitted into what it leaves free.
-            let vw = if view.popup.is_some() { (vw - 360.).max(300.) } else { vw };
+            let vw = if view.popup.is_some() {
+                (vw - 360.).max(300.)
+            } else {
+                vw
+            };
             let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
             for c in &centres {
                 x0 = x0.min(c.0 - NODE_W / 2.);
@@ -419,12 +469,13 @@ impl Twc {
             let fz = ((vw - 48.) / (x1 - x0))
                 .min((vh - 48.) / (y1 - y0))
                 .clamp(0.12, 1.2);
-            let fp = (
-                vw / 2. - fz * (x0 + x1) / 2.,
-                vh / 2. - fz * (y0 + y1) / 2.,
-            );
+            let fp = (vw / 2. - fz * (x0 + x1) / 2., vh / 2. - fz * (y0 + y1) / 2.);
             view.fitted = (fz, fp);
-            let (zoom, pan) = if view.fit { (fz, fp) } else { (view.zoom, view.pan) };
+            let (zoom, pan) = if view.fit {
+                (fz, fp)
+            } else {
+                (view.zoom, view.pan)
+            };
             (
                 zoom,
                 pan,
@@ -483,7 +534,10 @@ impl Twc {
                     Some(Drag::Pan { last, moved }) => {
                         let d = (now.0 - last.0, now.1 - last.1);
                         v.pan = (v.pan.0 + d.0, v.pan.1 + d.1);
-                        v.drag = Some(Drag::Pan { last: now, moved: moved + d.0.abs() + d.1.abs() });
+                        v.drag = Some(Drag::Pan {
+                            last: now,
+                            moved: moved + d.0.abs() + d.1.abs(),
+                        });
                     }
                     Some(Drag::Node { key, last, moved }) => {
                         let d = (now.0 - last.0, now.1 - last.1);
@@ -512,7 +566,10 @@ impl Twc {
                 cx.stop_propagation();
                 let v = this.net_view.entry(id).or_default();
                 let origin = v.bounds.get().origin;
-                let at = (f32::from(e.position.x - origin.x), f32::from(e.position.y - origin.y));
+                let at = (
+                    f32::from(e.position.x - origin.x),
+                    f32::from(e.position.y - origin.y),
+                );
                 let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
                 v.zoom_at(at, (dy * 0.0025).exp());
                 cx.notify();
@@ -581,27 +638,49 @@ impl Twc {
                                 .as_ref()
                                 .is_none_or(|r| r.contains(&e.from) && r.contains(&e.to));
                             let fade = if lit { 1. } else { 0.18 };
-                            stroke(a, b, if touches { 1.6 } else { 1. }, if touches { track.opacity(1.) } else { track.opacity(0.7 * fade) }, window);
+                            stroke(
+                                a,
+                                b,
+                                if touches { 1.6 } else { 1. },
+                                if touches {
+                                    track.opacity(1.)
+                                } else {
+                                    track.opacity(0.7 * fade)
+                                },
+                                window,
+                            );
                             let (dx, dy) = (f32::from(b.x - a.x), f32::from(b.y - a.y));
                             let len = (dx * dx + dy * dy).sqrt().max(1.);
                             let (nx, ny) = (-dy / len, dx / len);
-                            for (flow, lane, color, forward) in
-                                [(e.fwd, -3.0_f32, inbound, true), (e.back, 3.0, outbound, false)]
-                            {
+                            for (flow, lane, color, forward) in [
+                                (e.fwd, -3.0_f32, inbound, true),
+                                (e.back, 3.0, outbound, false),
+                            ] {
                                 let n = dots(flow);
                                 if n == 0 {
                                     continue;
                                 }
                                 let off = point(px(nx * lane * zoom), px(ny * lane * zoom));
                                 let (a, b) = (a + off, b + off);
-                                stroke(a, b, width_for(flow) * zoom.clamp(0.6, 1.4), color.opacity(if touches { 0.55 } else { 0.32 * fade }), window);
+                                stroke(
+                                    a,
+                                    b,
+                                    width_for(flow) * zoom.clamp(0.6, 1.4),
+                                    color.opacity(if touches { 0.55 } else { 0.32 * fade }),
+                                    window,
+                                );
                                 for k in 0..n {
                                     let mut u = (t + k as f32 / n as f32).fract();
                                     if !forward {
                                         u = 1. - u;
                                     }
                                     let c = point(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u);
-                                    circle(c, 2.6 * zoom.clamp(0.6, 1.4), color.opacity(fade.max(0.25)), window);
+                                    circle(
+                                        c,
+                                        2.6 * zoom.clamp(0.6, 1.4),
+                                        color.opacity(fade.max(0.25)),
+                                        window,
+                                    );
                                 }
                             }
                         }
@@ -688,14 +767,22 @@ impl Twc {
                                         .size(px((6.0_f32 * zoom).max(4.)))
                                         .flex_none()
                                         .rounded_full()
-                                        .bg(if n.up { theme.success } else { theme.muted_foreground }),
+                                        .bg(if n.up {
+                                            theme.success
+                                        } else {
+                                            theme.muted_foreground
+                                        }),
                                 )
                                 .child(
                                     div()
                                         .min_w_0()
                                         .truncate()
                                         .text_size(px(title))
-                                        .text_color(if n.up { theme.foreground } else { theme.muted_foreground })
+                                        .text_color(if n.up {
+                                            theme.foreground
+                                        } else {
+                                            theme.muted_foreground
+                                        })
                                         .child(n.label.clone()),
                                 ),
                         )
@@ -714,7 +801,11 @@ impl Twc {
                             div()
                                 .size(px((10.0_f32 * zoom).max(5.)))
                                 .rounded_full()
-                                .bg(if n.up { theme.success } else { theme.muted_foreground }),
+                                .bg(if n.up {
+                                    theme.success
+                                } else {
+                                    theme.muted_foreground
+                                }),
                         )
                     }),
             );
@@ -732,19 +823,29 @@ impl Twc {
             .border_color(theme.border.opacity(0.6))
             .bg(theme.sidebar)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(self.net_button(id, "in", "plus", self.tr("nmZoomIn"), cx, |v| {
-                let (w, h) = v.size();
-                v.zoom_at((w / 2., h / 2.), 1.3);
-            }))
-            .child(self.net_button(id, "out", "minus", self.tr("nmZoomOut"), cx, |v| {
-                let (w, h) = v.size();
-                v.zoom_at((w / 2., h / 2.), 1. / 1.3);
-            }))
-            .child(self.net_button(id, "fit", "maximize", self.tr("nmFit"), cx, |v| v.fit = true))
-            .child(self.net_button(id, "reset", "rotate-ccw", self.tr("nmReset"), cx, |v| {
-                v.pos.clear();
-                v.fit = true;
-            }));
+            .child(
+                self.net_button(id, "in", "plus", self.tr("nmZoomIn"), cx, |v| {
+                    let (w, h) = v.size();
+                    v.zoom_at((w / 2., h / 2.), 1.3);
+                }),
+            )
+            .child(
+                self.net_button(id, "out", "minus", self.tr("nmZoomOut"), cx, |v| {
+                    let (w, h) = v.size();
+                    v.zoom_at((w / 2., h / 2.), 1. / 1.3);
+                }),
+            )
+            .child(
+                self.net_button(id, "fit", "maximize", self.tr("nmFit"), cx, |v| {
+                    v.fit = true
+                }),
+            )
+            .child(
+                self.net_button(id, "reset", "rotate-ccw", self.tr("nmReset"), cx, |v| {
+                    v.pos.clear();
+                    v.fit = true;
+                }),
+            );
         stage = stage.child(controls);
 
         // The window of a block: its numbers, who it is joined to and its graph.
@@ -776,7 +877,11 @@ impl Twc {
                 .enumerate()
                 .map(|(i, (r, t))| (i, *r, *t))
                 .collect();
-            let kind = if n.note.is_empty() { self.tr("nmKindServer") } else { n.note.clone() };
+            let kind = if n.note.is_empty() {
+                self.tr("nmKindServer")
+            } else {
+                n.note.clone()
+            };
             let mut card = v_flex()
                 .id("nm-popup")
                 .max_h(px(VIEW_H - 24.))
@@ -798,13 +903,11 @@ impl Twc {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(
-                            div()
-                                .size(px(8.))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(if n.up { theme.success } else { theme.muted_foreground }),
-                        )
+                        .child(div().size(px(8.)).flex_none().rounded_full().bg(if n.up {
+                            theme.success
+                        } else {
+                            theme.muted_foreground
+                        }))
                         .child(
                             div()
                                 .flex_1()
@@ -861,29 +964,39 @@ impl Twc {
                         v_flex()
                             .gap_1p5()
                             .child(ui::label(cx, self.tr("nmAddresses")))
-                            .child(h_flex().gap_1p5().flex_wrap().children(
-                                l.networks.iter().filter(|(_, ip)| !ip.is_empty()).enumerate().map(
-                                    |(k, (net, ip))| {
-                                        let copy = ip.clone();
-                                        ui::chip_button(
-                                            cx,
-                                            SharedString::from(format!("nm-ip-{id}-{k}")),
-                                            format!("{net} · {ip}"),
-                                            self.tr("nmCopy"),
-                                            theme.primary,
-                                        )
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
-                                            this.toast(
-                                                NotificationType::Success,
-                                                format!("{} {copy}", this.tr("nmCopied")),
-                                                window,
+                            .child(
+                                h_flex().gap_1p5().flex_wrap().children(
+                                    l.networks
+                                        .iter()
+                                        .filter(|(_, ip)| !ip.is_empty())
+                                        .enumerate()
+                                        .map(|(k, (net, ip))| {
+                                            let copy = ip.clone();
+                                            ui::chip_button(
                                                 cx,
-                                            );
-                                        }))
-                                    },
+                                                SharedString::from(format!("nm-ip-{id}-{k}")),
+                                                format!("{net} · {ip}"),
+                                                self.tr("nmCopy"),
+                                                theme.primary,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |this, _, window, cx| {
+                                                    cx.write_to_clipboard(
+                                                        gpui::ClipboardItem::new_string(
+                                                            copy.clone(),
+                                                        ),
+                                                    );
+                                                    this.toast(
+                                                        NotificationType::Success,
+                                                        format!("{} {copy}", this.tr("nmCopied")),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }),
+                                            )
+                                        }),
                                 ),
-                            )),
+                            ),
                     );
                 }
             }
@@ -908,11 +1021,13 @@ impl Twc {
                                             self.tr("nmOpen"),
                                             theme.foreground,
                                         )
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.net_view.entry(id).or_default().popup =
-                                                Some(key.clone());
-                                            cx.notify();
-                                        }))
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.net_view.entry(id).or_default().popup =
+                                                    Some(key.clone());
+                                                cx.notify();
+                                            }),
+                                        )
                                     },
                                 ))
                                 .when(more > 0, |d| {
@@ -947,7 +1062,6 @@ impl Twc {
         Some(ui::card(cx, Some(self.tr("nmTitle")), body).into_any_element())
     }
 }
-
 
 fn legend(color: gpui::Hsla, text: String) -> gpui::Div {
     h_flex()
@@ -999,7 +1113,17 @@ mod tests {
         ];
         let (nodes, edges) = layout(&links, "srv");
         let keys: Vec<&str> = nodes.iter().map(|n| n.key.as_str()).collect();
-        for k in ["internet", "server", "eth0", "wg0", "net:bridge", "net:appnet", "web", "db", "proxy"] {
+        for k in [
+            "internet",
+            "server",
+            "eth0",
+            "wg0",
+            "net:bridge",
+            "net:appnet",
+            "web",
+            "db",
+            "proxy",
+        ] {
             assert!(keys.contains(&k), "{k}");
         }
         // No block of a host-network "net:host".
@@ -1009,7 +1133,11 @@ mod tests {
         assert!(edges.iter().any(|e| e.from == 0 && e.to == idx("eth0")));
         assert!(!edges.iter().any(|e| e.from == 0 && e.to == idx("wg0")));
         // A container on the host network hangs on the server itself.
-        assert!(edges.iter().any(|e| e.from == idx("server") && e.to == idx("proxy")));
+        assert!(
+            edges
+                .iter()
+                .any(|e| e.from == idx("server") && e.to == idx("proxy"))
+        );
         assert_eq!(homes(&nodes).len(), nodes.len());
     }
 

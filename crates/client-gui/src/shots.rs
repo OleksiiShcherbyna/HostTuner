@@ -54,30 +54,95 @@ pub fn map_only(tw: &mut Twc, id: u64, cx: &mut Context<Twc>) -> Option<gpui::An
 pub fn demo_links(real: &[crate::monitor::LinkRate]) -> Vec<crate::monitor::LinkRate> {
     use crate::monitor::LinkRate;
     let mut out = real.to_vec();
-    let mut add = |name: &str, image: &str, nets: &[(&str, &str)], ports: &str, rx: f64, tx: f64| {
-        out.push(LinkRate {
-            name: name.into(),
-            kind: "container".into(),
-            network: nets[0].0.into(),
-            up: true,
-            rx,
-            tx,
-            rx_total: (rx * 86_400.) as u64,
-            tx_total: (tx * 86_400.) as u64,
-            image: image.into(),
-            started: "2026-12-10T08:14:09Z".into(),
-            networks: nets.iter().map(|(n, ip)| ((*n).into(), (*ip).into())).collect(),
-            ports: ports.into(),
-            project: if nets[0].0 == "monitoring" { "observability" } else { "shop" }.into(),
-        })
-    };
-    add("proxy", "caddy:2-alpine", &[("host", "")], "", 52_000., 310_000.);
-    add("web", "shop/web:4.2", &[("frontend", "172.20.0.3"), ("backend", "172.21.0.4")], "443/tcp->443", 180_000., 940_000.);
-    add("api", "shop/api:4.2", &[("frontend", "172.20.0.4"), ("backend", "172.21.0.5")], "8080/tcp->8080", 96_000., 120_000.);
-    add("api-worker", "shop/api:4.2", &[("backend", "172.21.0.6")], "", 12_000., 9_000.);
-    add("postgres", "postgres:16", &[("backend", "172.21.0.2")], "", 41_000., 88_000.);
-    add("redis", "redis:7-alpine", &[("backend", "172.21.0.3")], "", 6_200., 5_100.);
-    add("grafana", "grafana/grafana:11", &[("monitoring", "172.22.0.2")], "3000/tcp->3000", 800., 2_400.);
-    add("prometheus", "prom/prometheus:v3", &[("monitoring", "172.22.0.3")], "", 9_000., 1_200.);
+    let mut add =
+        |name: &str, image: &str, nets: &[(&str, &str)], ports: &str, rx: f64, tx: f64| {
+            out.push(LinkRate {
+                name: name.into(),
+                kind: "container".into(),
+                network: nets[0].0.into(),
+                up: true,
+                rx,
+                tx,
+                rx_total: (rx * 86_400.) as u64,
+                tx_total: (tx * 86_400.) as u64,
+                image: image.into(),
+                started: "2026-12-10T08:14:09Z".into(),
+                networks: nets
+                    .iter()
+                    .map(|(n, ip)| ((*n).into(), (*ip).into()))
+                    .collect(),
+                ports: ports.into(),
+                project: if nets[0].0 == "monitoring" {
+                    "observability"
+                } else {
+                    "shop"
+                }
+                .into(),
+            })
+        };
+    add(
+        "proxy",
+        "caddy:2-alpine",
+        &[("host", "")],
+        "",
+        52_000.,
+        310_000.,
+    );
+    add(
+        "web",
+        "shop/web:4.2",
+        &[("frontend", "172.20.0.3"), ("backend", "172.21.0.4")],
+        "443/tcp->443",
+        180_000.,
+        940_000.,
+    );
+    add(
+        "api",
+        "shop/api:4.2",
+        &[("frontend", "172.20.0.4"), ("backend", "172.21.0.5")],
+        "8080/tcp->8080",
+        96_000.,
+        120_000.,
+    );
+    add(
+        "api-worker",
+        "shop/api:4.2",
+        &[("backend", "172.21.0.6")],
+        "",
+        12_000.,
+        9_000.,
+    );
+    add(
+        "postgres",
+        "postgres:16",
+        &[("backend", "172.21.0.2")],
+        "",
+        41_000.,
+        88_000.,
+    );
+    add(
+        "redis",
+        "redis:7-alpine",
+        &[("backend", "172.21.0.3")],
+        "",
+        6_200.,
+        5_100.,
+    );
+    add(
+        "grafana",
+        "grafana/grafana:11",
+        &[("monitoring", "172.22.0.2")],
+        "3000/tcp->3000",
+        800.,
+        2_400.,
+    );
+    add(
+        "prometheus",
+        "prom/prometheus:v3",
+        &[("monitoring", "172.22.0.3")],
+        "",
+        9_000.,
+        1_200.,
+    );
     out
 }

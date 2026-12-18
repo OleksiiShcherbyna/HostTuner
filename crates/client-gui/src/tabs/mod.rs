@@ -552,8 +552,14 @@ fn duo_chart(
     crate::chart::area(
         cx,
         vec![
-            crate::chart::Line { values: a, color: colors.0 },
-            crate::chart::Line { values: b, color: colors.1 },
+            crate::chart::Line {
+                values: a,
+                color: colors.0,
+            },
+            crate::chart::Line {
+                values: b,
+                color: colors.1,
+            },
         ],
         None,
         1024.,

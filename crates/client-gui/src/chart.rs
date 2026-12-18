@@ -21,7 +21,10 @@ pub fn nice(v: f64) -> f64 {
     }
     let e = 10f64.powf(v.log10().floor());
     let m = v / e;
-    let step = [1., 2., 5., 10.].into_iter().find(|s| m <= *s).unwrap_or(10.);
+    let step = [1., 2., 5., 10.]
+        .into_iter()
+        .find(|s| m <= *s)
+        .unwrap_or(10.);
     step * e
 }
 

@@ -155,9 +155,9 @@ impl Twc {
                 Box::new(move |twc, done, window, cx| {
                     twc.act(server, "updates", json!({}), window, cx);
                     twc.act(server, "overview", json!({}), window, cx);
-                    let good = done
-                        .iter()
-                        .all(|j| j["state"] == "done" && j["error"].is_null() && j["kind"] != "stale-plan");
+                    let good = done.iter().all(|j| {
+                        j["state"] == "done" && j["error"].is_null() && j["kind"] != "stale-plan"
+                    });
                     if good {
                         twc.roll_upgrade(queue, words, window, cx);
                     } else {

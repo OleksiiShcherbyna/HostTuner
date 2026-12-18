@@ -516,7 +516,14 @@ impl Twc {
                         .w_full()
                         .gap_3()
                         .items_center()
-                        .child(div().flex_1().min_w_0().truncate().text_sm().child(image.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .child(image.clone()),
+                        )
                         .child(self.action_button(
                             cx,
                             id,
@@ -534,7 +541,10 @@ impl Twc {
             body.push(
                 ui::row()
                     .child(ui::text(cx, s(&r, "image")))
-                    .child(ui::chip(theme.danger, format!("{} critical", r["critical"])))
+                    .child(ui::chip(
+                        theme.danger,
+                        format!("{} critical", r["critical"]),
+                    ))
                     .child(ui::chip(theme.warning, format!("{} high", r["high"])))
                     .child(ui::chip(
                         theme.success,
@@ -548,10 +558,18 @@ impl Twc {
                     "{} {} → {}  {}",
                     s(&f, "package"),
                     s(&f, "installed"),
-                    if fixed.is_empty() { "—".to_owned() } else { fixed },
+                    if fixed.is_empty() {
+                        "—".to_owned()
+                    } else {
+                        fixed
+                    },
                     s(&f, "title")
                 );
-                let level = if s(&f, "severity") == "CRITICAL" { "problem" } else { "warn" };
+                let level = if s(&f, "severity") == "CRITICAL" {
+                    "problem"
+                } else {
+                    "warn"
+                };
                 body.push(
                     ui::finding(cx, level, &s(&f, "id"), Some(detail), None).into_any_element(),
                 );

@@ -650,8 +650,7 @@ impl Twc {
             tab = if active {
                 tab.bg(ground).text_color(bright)
             } else {
-                tab.text_color(quiet)
-                    .hover(|d| d.bg(hover))
+                tab.text_color(quiet).hover(|d| d.bg(hover))
             };
             strip = strip.child(tab);
         }

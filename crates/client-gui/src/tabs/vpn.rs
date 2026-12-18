@@ -11,11 +11,20 @@ fn ago(seconds: u64) -> String {
 }
 
 impl Twc {
-    fn vpn_fields(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) -> [Entity<InputState>; 3] {
+    fn vpn_fields(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Entity<InputState>; 3] {
         if let Some(fields) = &self.vpn_inputs {
             return fields.clone();
         }
-        let host = self.m.server(id).map(|s| s["host"].as_str().unwrap_or_default().to_owned()).unwrap_or_default();
+        let host = self
+            .m
+            .server(id)
+            .map(|s| s["host"].as_str().unwrap_or_default().to_owned())
+            .unwrap_or_default();
         let (a, b) = (self.tr("vpnEndpoint"), self.tr("vpnName"));
         let fields = [
             cx.new(|cx| {
@@ -136,7 +145,11 @@ impl Twc {
                     ))
                     .child(ui::chip(
                         theme.muted_foreground,
-                        format!("{}:{}", s(&st, "endpoint"), st["port"].as_u64().unwrap_or(0)),
+                        format!(
+                            "{}:{}",
+                            s(&st, "endpoint"),
+                            st["port"].as_u64().unwrap_or(0)
+                        ),
                     ))
                     .child(ui::chip(theme.muted_foreground, s(&st, "address")))
                     .into_any_element(),
@@ -154,13 +167,11 @@ impl Twc {
                         .w_full()
                         .gap_3()
                         .items_center()
-                        .child(
-                            div()
-                                .size(px(8.))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(if online { theme.success } else { theme.muted_foreground.opacity(0.5) }),
-                        )
+                        .child(div().size(px(8.)).flex_none().rounded_full().bg(if online {
+                            theme.success
+                        } else {
+                            theme.muted_foreground.opacity(0.5)
+                        }))
                         .child(
                             v_flex()
                                 .flex_1()
@@ -277,7 +288,9 @@ impl Twc {
                     .text_color(theme.foreground)
                     .child(self.trf("vpnReady", &[("name", s(&made, "name"))]))
                     .into_any_element(),
-                ui::muted(cx, self.tr("vpnReadyNote")).text_xs().into_any_element(),
+                ui::muted(cx, self.tr("vpnReadyNote"))
+                    .text_xs()
+                    .into_any_element(),
             ];
             let mut row = h_flex().w_full().gap_4().items_start();
             if let Some(code) = self.qr(&config, cx) {
@@ -298,17 +311,24 @@ impl Twc {
             shown.push(row.into_any_element());
             shown.push(
                 ui::row()
-                    .child(ui::button("vpn-copy").label(self.tr("vpnCopy")).on_click(
-                        cx.listener(move |_, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
-                        }),
-                    ))
-                    .child(ui::button("vpn-hide").ghost().label(self.tr("vpnHide")).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.vpn_show = false;
-                            cx.notify();
-                        }),
-                    ))
+                    .child(
+                        ui::button("vpn-copy")
+                            .label(self.tr("vpnCopy"))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    copy.clone(),
+                                ));
+                            })),
+                    )
+                    .child(
+                        ui::button("vpn-hide")
+                            .ghost()
+                            .label(self.tr("vpnHide"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.vpn_show = false;
+                                cx.notify();
+                            })),
+                    )
                     .into_any_element(),
             );
             body.push(

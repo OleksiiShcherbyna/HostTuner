@@ -2,7 +2,11 @@ use super::*;
 use tw_client::tunnels::{self, Kind, Saved};
 
 impl Twc {
-    fn tunnel_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [Entity<InputState>; 3] {
+    fn tunnel_fields(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Entity<InputState>; 3] {
         if let Some(fields) = &self.tunnel_inputs {
             return fields.clone();
         }
@@ -75,13 +79,11 @@ impl Twc {
                     .w_full()
                     .gap_3()
                     .items_center()
-                    .child(
-                        div()
-                            .size(px(8.))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(if up { theme.success } else { theme.muted_foreground.opacity(0.5) }),
-                    )
+                    .child(div().size(px(8.)).flex_none().rounded_full().bg(if up {
+                        theme.success
+                    } else {
+                        theme.muted_foreground.opacity(0.5)
+                    }))
                     .child(ui::chip(theme.muted_foreground, kind))
                     .child(
                         div()

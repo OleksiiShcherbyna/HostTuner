@@ -614,7 +614,11 @@ impl Twc {
             body.push(
                 ui::row()
                     .child(ui::chip(
-                        if running { theme.success } else { theme.warning },
+                        if running {
+                            theme.success
+                        } else {
+                            theme.warning
+                        },
                         self.tr(if running {
                             "f2bRunning"
                         } else if installed {

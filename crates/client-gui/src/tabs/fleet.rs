@@ -613,10 +613,7 @@ impl Twc {
                         out.push(
                             ui::muted(
                                 cx,
-                                self.trf(
-                                    "logCut",
-                                    &[("n", (lines.len() - shown).to_string())],
-                                ),
+                                self.trf("logCut", &[("n", (lines.len() - shown).to_string())]),
                             )
                             .text_xs()
                             .into_any_element(),
@@ -654,11 +651,7 @@ impl Twc {
                 .w_full()
                 .gap_3()
                 .items_center()
-                .child(ui::icon_tile(
-                    "layout-dashboard",
-                    cx.theme().primary,
-                    40.,
-                ))
+                .child(ui::icon_tile("layout-dashboard", cx.theme().primary, 40.))
                 .child(
                     v_flex()
                         .flex_1()

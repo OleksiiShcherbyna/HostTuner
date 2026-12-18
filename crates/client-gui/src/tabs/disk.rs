@@ -256,7 +256,11 @@ impl Twc {
                 let mut chips = ui::row().gap_1().flex_wrap();
                 if let Some(t) = d["celsius"].as_f64() {
                     chips = chips.child(ui::chip(
-                        if t >= 60.0 { theme.warning } else { theme.muted_foreground },
+                        if t >= 60.0 {
+                            theme.warning
+                        } else {
+                            theme.muted_foreground
+                        },
                         format!("{t:.0} °C"),
                     ));
                 }
@@ -268,7 +272,11 @@ impl Twc {
                 }
                 if let Some(w) = d["wear_percent"].as_u64() {
                     chips = chips.child(ui::chip(
-                        if w >= 80 { theme.warning } else { theme.muted_foreground },
+                        if w >= 80 {
+                            theme.warning
+                        } else {
+                            theme.muted_foreground
+                        },
                         self.trf("smWear", &[("w", w.to_string())]),
                     ));
                 }
@@ -293,7 +301,11 @@ impl Twc {
                                 .child(
                                     ui::muted(
                                         cx,
-                                        format!("{} · {}", s(&d, "device"), human(d["bytes"].as_u64().unwrap_or(0))),
+                                        format!(
+                                            "{} · {}",
+                                            s(&d, "device"),
+                                            human(d["bytes"].as_u64().unwrap_or(0))
+                                        ),
                                     )
                                     .text_xs(),
                                 ),
@@ -303,8 +315,16 @@ impl Twc {
                 );
                 for w in list(&d["warnings"]) {
                     body.push(
-                        ui::callout(cx, if d["passed"] == false { theme.danger } else { theme.warning }, w.as_str().unwrap_or_default().to_owned())
-                            .into_any_element(),
+                        ui::callout(
+                            cx,
+                            if d["passed"] == false {
+                                theme.danger
+                            } else {
+                                theme.warning
+                            },
+                            w.as_str().unwrap_or_default().to_owned(),
+                        )
+                        .into_any_element(),
                     );
                 }
             }
@@ -550,7 +570,12 @@ impl Twc {
                                     14.,
                                     cx.theme().danger,
                                 ))
-                                .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(name.clone()))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child(name.clone()),
+                                )
                                 .child(ui::muted(cx, s(&b, "state")))
                                 .child(div().flex_1())
                                 .child(button),
@@ -601,7 +626,11 @@ impl Twc {
                 .map(|p| p.display().to_string())
                 .filter(|p| p != "/");
             let mut head = ui::row()
-                .child(div().font_weight(gpui::FontWeight::MEDIUM).child(here.clone()))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(here.clone()),
+                )
                 .child(ui::muted(cx, human(tree["bytes"].as_u64().unwrap_or(0))));
             if let Some(up) = up {
                 head = head.child(go(format!("tree-up-{id}"), self.tr("trUp"), up, cx));
@@ -781,9 +810,7 @@ impl Twc {
             let suggested = st["suggested_mib"].as_u64().unwrap_or(1024);
             let free = st["free_mib"].as_u64().unwrap_or(0);
             if areas.is_empty() {
-                body.push(
-                    ui::callout(cx, theme.warning, self.tr("swapNone")).into_any_element(),
-                );
+                body.push(ui::callout(cx, theme.warning, self.tr("swapNone")).into_any_element());
             }
             for a in &areas {
                 let size = a["size_mib"].as_u64().unwrap_or(0);
@@ -807,7 +834,9 @@ impl Twc {
                         (self.tr("swapFree"), format!("{free} MiB")),
                         (
                             "swappiness".to_owned(),
-                            st["swappiness"].as_u64().map_or("—".into(), |n| n.to_string()),
+                            st["swappiness"]
+                                .as_u64()
+                                .map_or("—".into(), |n| n.to_string()),
                         ),
                     ],
                 )

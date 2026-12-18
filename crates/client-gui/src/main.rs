@@ -1649,7 +1649,9 @@ impl Twc {
                     .when(!chips.is_empty(), |d| {
                         d.child(
                             h_flex().gap_1().pt_1p5().children(
-                                chips.iter().map(|(name, color, text)| ui::stat(name, *color, text.clone())),
+                                chips.iter().map(|(name, color, text)| {
+                                    ui::stat(name, *color, text.clone())
+                                }),
                             ),
                         )
                     }),
@@ -1701,7 +1703,11 @@ impl Twc {
                     cx.notify();
                 }))
                 .child(ui::icon(
-                    if folded { "chevron-right" } else { "chevron-down" },
+                    if folded {
+                        "chevron-right"
+                    } else {
+                        "chevron-down"
+                    },
                     14.,
                     cx.theme().muted_foreground,
                 ))
@@ -1745,19 +1751,35 @@ impl Twc {
                         .opacity(0.)
                         .group_hover("group-head", |d| d.opacity(1.))
                         .child(
-                            ui::icon_button(cx, gpui::SharedString::from(format!("gedit-{g}")), "pencil", self.tr("catRename"), false)
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                            ui::icon_button(
+                                cx,
+                                gpui::SharedString::from(format!("gedit-{g}")),
+                                "pencil",
+                                self.tr("catRename"),
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.ask_category(Some(renamed.clone()), window, cx);
-                                })),
+                                },
+                            )),
                         )
                         .child(
-                            ui::icon_button(cx, gpui::SharedString::from(format!("gdel-{g}")), "trash-2", self.tr("catDelete"), false)
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                            ui::icon_button(
+                                cx,
+                                gpui::SharedString::from(format!("gdel-{g}")),
+                                "trash-2",
+                                self.tr("catDelete"),
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     let done = this.m.app.change_category(&removed, None);
                                     this.category_done(done, window, cx);
-                                })),
+                                },
+                            )),
                         ),
                 )
                 .when(select_on, |d| {
@@ -1861,18 +1883,24 @@ impl Twc {
                     )
                     .child(div().flex_1())
                     .child(
-                        ui::icon_button(cx, "select-mode", "list-checks", self.tr("selectServers"), self.select_mode)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select_mode = !this.select_mode;
-                                if !this.select_mode {
-                                    this.checked.clear();
-                                } else {
-                                    for id in &all_ids {
-                                        this.checked.remove(id);
-                                    }
+                        ui::icon_button(
+                            cx,
+                            "select-mode",
+                            "list-checks",
+                            self.tr("selectServers"),
+                            self.select_mode,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_mode = !this.select_mode;
+                            if !this.select_mode {
+                                this.checked.clear();
+                            } else {
+                                for id in &all_ids {
+                                    this.checked.remove(id);
                                 }
-                                cx.notify();
-                            })),
+                            }
+                            cx.notify();
+                        })),
                     )
                     .child(
                         ui::icon_button(cx, "import-ssh", "download", self.tr("importSsh"), false)
@@ -1881,10 +1909,16 @@ impl Twc {
                             })),
                     )
                     .child(
-                        ui::icon_button(cx, "add-category", "folder-plus", self.tr("catNew"), false)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.ask_category(None, window, cx)
-                            })),
+                        ui::icon_button(
+                            cx,
+                            "add-category",
+                            "folder-plus",
+                            self.tr("catNew"),
+                            false,
+                        )
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.ask_category(None, window, cx)),
+                        ),
                     )
                     .child(
                         ui::icon_button(cx, "add-server", "plus", self.tr("addServer"), false)
@@ -2185,13 +2219,11 @@ impl Twc {
         let head = h_flex()
             .gap_2()
             .items_center()
-            .child(
-                ui::page_title(
-                    cx,
-                    server["name"].as_str().unwrap_or_default().to_owned(),
-                    subtitle,
-                ),
-            )
+            .child(ui::page_title(
+                cx,
+                server["name"].as_str().unwrap_or_default().to_owned(),
+                subtitle,
+            ))
             .child(div().flex_1())
             .child({
                 let s = server.clone();
@@ -2313,7 +2345,11 @@ impl Twc {
                         .ghost()
                         .small()
                         .icon(ui::icon(
-                            if open { "panel-left-close" } else { "panel-left-open" },
+                            if open {
+                                "panel-left-close"
+                            } else {
+                                "panel-left-open"
+                            },
                             17.,
                             theme.muted_foreground,
                         ))
@@ -2351,7 +2387,11 @@ impl Twc {
                 let active = self.tab == index;
                 let label = self.tr(&format!("t_{tab}"));
                 let tip = label.clone();
-                let tint = if active { theme.primary } else { theme.muted_foreground };
+                let tint = if active {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                };
                 let item = h_flex()
                     .id(("nav-item", index))
                     .w_full()
@@ -2364,7 +2404,9 @@ impl Twc {
                     .rounded_xl()
                     .cursor_pointer()
                     .when(active, |d| d.bg(theme.primary.opacity(0.16)))
-                    .when(!active, |d| d.hover(|d| d.bg(theme.foreground.opacity(0.07))))
+                    .when(!active, |d| {
+                        d.hover(|d| d.bg(theme.foreground.opacity(0.07)))
+                    })
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     })
@@ -2385,7 +2427,11 @@ impl Twc {
                                 } else {
                                     gpui::FontWeight::NORMAL
                                 })
-                                .text_color(if active { theme.foreground } else { theme.muted_foreground })
+                                .text_color(if active {
+                                    theme.foreground
+                                } else {
+                                    theme.muted_foreground
+                                })
                                 .child(label),
                         )
                     });
@@ -2431,7 +2477,11 @@ impl Twc {
             .children(hint);
         // The width glides to the new one when the rail is opened or closed.
         if self.nav_moved {
-            let (from, to) = if open { (closed_w, open_w) } else { (open_w, closed_w) };
+            let (from, to) = if open {
+                (closed_w, open_w)
+            } else {
+                (open_w, closed_w)
+            };
             frame
                 .with_animation(
                     ("nav-width", u64::from(open)),
@@ -2440,7 +2490,9 @@ impl Twc {
                 )
                 .into_any_element()
         } else {
-            frame.w(px(if open { open_w } else { closed_w })).into_any_element()
+            frame
+                .w(px(if open { open_w } else { closed_w }))
+                .into_any_element()
         }
     }
 

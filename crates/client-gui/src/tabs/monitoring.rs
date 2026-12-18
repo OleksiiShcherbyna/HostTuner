@@ -60,7 +60,14 @@ impl Twc {
         let mut body = vec![
             ui::muted(cx, self.tr("hwNote")).into_any_element(),
             ui::row()
-                .child(self.action_button(cx, id, "hardware", &self.tr("f2bLoad"), json!({}), false))
+                .child(self.action_button(
+                    cx,
+                    id,
+                    "hardware",
+                    &self.tr("f2bLoad"),
+                    json!({}),
+                    false,
+                ))
                 .into_any_element(),
         ];
         body.extend(self.status_for(cx, id, &["hardware"]));
@@ -116,7 +123,11 @@ impl Twc {
                         .children(fans.iter().map(|f| {
                             ui::chip(
                                 theme.muted_foreground,
-                                format!("{} · {} rpm", s(f, "label"), f["rpm"].as_u64().unwrap_or(0)),
+                                format!(
+                                    "{} · {} rpm",
+                                    s(f, "label"),
+                                    f["rpm"].as_u64().unwrap_or(0)
+                                ),
                             )
                         }))
                         .into_any_element(),
@@ -303,14 +314,19 @@ impl Twc {
                     ("disk", "g-t-disk", "mDisk", theme.warning),
                 ];
                 for (key, chart_id, label, color) in colors {
-                    body.push(
-                        ui::section(cx, self.tr(label)).into_any_element(),
-                    );
+                    body.push(ui::section(cx, self.tr(label)).into_any_element());
                     body.push(
                         div()
                             .w_full()
                             .h(px(120.))
-                            .child(percent_chart(&theme, series(key), chart_id, color, "%", Some(100.)))
+                            .child(percent_chart(
+                                &theme,
+                                series(key),
+                                chart_id,
+                                color,
+                                "%",
+                                Some(100.),
+                            ))
                             .into_any_element(),
                     );
                 }
@@ -424,7 +440,15 @@ impl Twc {
             .fold(0., f64::max);
         let load1 = load[0].as_f64().unwrap_or(0.);
         let (good, warn, bad) = (cx.theme().success, cx.theme().warning, cx.theme().danger);
-        let tone = |v: f64| if v >= 90. { bad } else if v >= 70. { warn } else { good };
+        let tone = |v: f64| {
+            if v >= 90. {
+                bad
+            } else if v >= 70. {
+                warn
+            } else {
+                good
+            }
+        };
         out.push(
             h_flex()
                 .w_full()
