@@ -535,8 +535,8 @@ fn percent_chart(
     let values = data.into_iter().map(|(_, v)| v).collect();
     let line = crate::chart::Line { values, color };
     match top {
-        Some(_) => crate::chart::area(cx, vec![line], top, |v| format!("{v:.0}%"), 140.),
-        None => crate::chart::area(cx, vec![line], None, |v| format!("{}", v.round()), 140.),
+        Some(_) => crate::chart::area(cx, vec![line], top, 1., |v| format!("{v:.0}%"), 140.),
+        None => crate::chart::area(cx, vec![line], None, 4., |v| format!("{}", v.round()), 140.),
     }
 }
 
@@ -556,6 +556,7 @@ fn duo_chart(
             crate::chart::Line { values: b, color: colors.1 },
         ],
         None,
+        1024.,
         crate::monitor::rate,
         140.,
     )

@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 impl Twc {
     #[allow(clippy::too_many_arguments)]
@@ -146,6 +147,18 @@ impl Twc {
                     .into_any_element(),
                 );
             }
+            // The names Docker gives a container nobody named say nothing; the image does.
+            let images: HashMap<String, String> = self
+                .series
+                .get(&id)
+                .map(|x| {
+                    x.links
+                        .iter()
+                        .filter(|l| !l.image.is_empty())
+                        .map(|l| (l.name.clone(), l.image.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
             if !boxes.is_empty() {
                 body.push(sub(cx, "hwContainers"));
                 let top = boxes
@@ -160,8 +173,16 @@ impl Twc {
                             .take(12)
                             .map(|b| {
                                 let cpu = b["cpu"].as_f64().unwrap_or(0.0);
+                                let name = s(b, "name");
+                                let label = match images.get(&name) {
+                                    Some(image) => {
+                                        let short: String = image.chars().take(26).collect();
+                                        format!("{name} · {short}")
+                                    }
+                                    None => name,
+                                };
                                 (
-                                    s(b, "name"),
+                                    label,
                                     (cpu / top) as f32,
                                     format!(
                                         "{cpu:.1}% · {}",

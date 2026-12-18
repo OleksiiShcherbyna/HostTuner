@@ -42,6 +42,13 @@ pub struct LinkRate {
     pub tx: f64,
     pub rx_total: u64,
     pub tx_total: u64,
+    /// Of a container: its image, start time, every network with the address on it, the
+    /// published ports and the Compose project. Empty for an interface.
+    pub image: String,
+    pub started: String,
+    pub networks: Vec<(String, String)>,
+    pub ports: String,
+    pub project: String,
 }
 
 #[derive(Default)]
@@ -134,6 +141,18 @@ impl Series {
                         tx: dtx,
                         rx_total: rx,
                         tx_total: tx,
+                        image: l["image"].as_str().unwrap_or_default().to_owned(),
+                        started: l["started"].as_str().unwrap_or_default().to_owned(),
+                        networks: l["networks"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|p| {
+                                Some((p[0].as_str()?.to_owned(), p[1].as_str()?.to_owned()))
+                            })
+                            .collect(),
+                        ports: l["ports"].as_str().unwrap_or_default().to_owned(),
+                        project: l["project"].as_str().unwrap_or_default().to_owned(),
                     });
                 }
                 self.link_history.retain(|k, _| seen.contains_key(k));

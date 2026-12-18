@@ -171,21 +171,33 @@ fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
         }
         edges.push(Edge { from: at, to: server, fwd: l.rx, back: l.tx });
     }
-    // The networks of Docker, each with the containers on it.
-    let mut networks: Vec<&str> = containers.iter().map(|c| c.network.as_str()).collect();
+    // The networks of Docker, each with the containers on it. The default one is "bridge"
+    // whichever way it is named, so that it is one block.
+    let primary = |c: &LinkRate| -> String {
+        match c.network.as_str() {
+            "" | "default" => "bridge".to_owned(),
+            other => other.to_owned(),
+        }
+    };
+    let mut networks: Vec<String> = containers
+        .iter()
+        .flat_map(|c| {
+            std::iter::once(primary(c)).chain(c.networks.iter().map(|(n, _)| n.clone()))
+        })
+        .collect();
     networks.sort_unstable();
     networks.dedup();
     let mut ctr_row = 0;
     for (net_row, network) in networks.iter().enumerate() {
-        let members: Vec<&&LinkRate> = containers.iter().filter(|c| c.network == *network).collect();
+        let members: Vec<&&LinkRate> = containers.iter().filter(|c| primary(c) == *network).collect();
         let (nrx, ntx) = members.iter().fold((0.0, 0.0), |a, c| (a.0 + c.rx, a.1 + c.tx));
-        let hub = if *network == "host" {
+        let hub = if network == "host" {
             // On the host network a container shares the server's own interfaces.
             server
         } else {
             nodes.push(Node {
                 key: format!("net:{network}"),
-                label: if network.is_empty() { "bridge".into() } else { (*network).to_owned() },
+                label: network.clone(),
                 note: "docker".into(),
                 col: 3,
                 row: net_row,
@@ -201,7 +213,7 @@ fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
             nodes.push(Node {
                 key: c.name.clone(),
                 label: c.name.clone(),
-                note: c.network.clone(),
+                note: network.clone(),
                 col: 4,
                 row: ctr_row,
                 rx: c.rx,
@@ -211,6 +223,19 @@ fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
             ctr_row += 1;
             let at = nodes.len() - 1;
             edges.push(Edge { from: hub, to: at, fwd: c.rx, back: c.tx });
+        }
+    }
+    // A container that is on several networks is joined to each of them.
+    for c in &containers {
+        let Some(at) = nodes.iter().position(|n| n.key == c.name) else {
+            continue;
+        };
+        for (other, _) in &c.networks {
+            if *other != primary(c)
+                && let Some(h) = nodes.iter().position(|n| n.key == format!("net:{other}"))
+            {
+                edges.push(Edge { from: h, to: at, fwd: 0., back: 0. });
+            }
         }
     }
     (nodes, edges)
@@ -382,6 +407,8 @@ impl Twc {
                 .map(|(n, h)| view.pos.get(&n.key).copied().unwrap_or(*h))
                 .collect();
             let (vw, vh) = view.size();
+            // With a window open the picture is fitted into what it leaves free.
+            let vw = if view.popup.is_some() { (vw - 360.).max(300.) } else { vw };
             let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
             for c in &centres {
                 x0 = x0.min(c.0 - NODE_W / 2.);
@@ -496,10 +523,49 @@ impl Twc {
             .as_ref()
             .and_then(|k| nodes.iter().position(|n| &n.key == k));
         let track = theme.border;
+        // What belongs together with the chosen block: what it is joined to, the others on the
+        // same networks and the rest of its Compose project.
+        let related: Option<std::collections::HashSet<usize>> = hot.map(|h| {
+            let mut set = std::collections::HashSet::from([h]);
+            let mut near = Vec::new();
+            for e in &edges {
+                if e.from == h {
+                    near.push(e.to);
+                } else if e.to == h {
+                    near.push(e.from);
+                }
+            }
+            set.extend(near.iter().copied());
+            for hub in near.iter().filter(|i| nodes[**i].key.starts_with("net:")) {
+                for e in &edges {
+                    if e.from == *hub {
+                        set.insert(e.to);
+                    } else if e.to == *hub {
+                        set.insert(e.from);
+                    }
+                }
+            }
+            let project = |i: usize| {
+                series
+                    .links
+                    .iter()
+                    .find(|l| l.name == nodes[i].key)
+                    .map(|l| l.project.clone())
+                    .filter(|p| !p.is_empty())
+            };
+            if let Some(p) = project(h) {
+                for i in 0..nodes.len() {
+                    if project(i).as_deref() == Some(p.as_str()) {
+                        set.insert(i);
+                    }
+                }
+            }
+            set
+        });
         let picture = {
-            let (edges, centres) = (edges.clone(), centres.clone());
+            let (edges, centres, related) = (edges.clone(), centres.clone(), related.clone());
             move |t: f32| {
-                let (edges, centres) = (edges.clone(), centres.clone());
+                let (edges, centres, related) = (edges.clone(), centres.clone(), related.clone());
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
@@ -512,7 +578,11 @@ impl Twc {
                         for e in &edges {
                             let (a, b) = (at(e.from), at(e.to));
                             let touches = hot.is_some_and(|h| h == e.from || h == e.to);
-                            stroke(a, b, 1., if touches { track.opacity(1.) } else { track.opacity(0.7) }, window);
+                            let lit = related
+                                .as_ref()
+                                .is_none_or(|r| r.contains(&e.from) && r.contains(&e.to));
+                            let fade = if lit { 1. } else { 0.18 };
+                            stroke(a, b, if touches { 1.6 } else { 1. }, if touches { track.opacity(1.) } else { track.opacity(0.7 * fade) }, window);
                             let (dx, dy) = (f32::from(b.x - a.x), f32::from(b.y - a.y));
                             let len = (dx * dx + dy * dy).sqrt().max(1.);
                             let (nx, ny) = (-dy / len, dx / len);
@@ -525,14 +595,14 @@ impl Twc {
                                 }
                                 let off = point(px(nx * lane * zoom), px(ny * lane * zoom));
                                 let (a, b) = (a + off, b + off);
-                                stroke(a, b, width_for(flow) * zoom.clamp(0.6, 1.4), color.opacity(if touches { 0.5 } else { 0.32 }), window);
+                                stroke(a, b, width_for(flow) * zoom.clamp(0.6, 1.4), color.opacity(if touches { 0.55 } else { 0.32 * fade }), window);
                                 for k in 0..n {
                                     let mut u = (t + k as f32 / n as f32).fract();
                                     if !forward {
                                         u = 1. - u;
                                     }
                                     let c = point(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u);
-                                    circle(c, 2.6 * zoom.clamp(0.6, 1.4), color, window);
+                                    circle(c, 2.6 * zoom.clamp(0.6, 1.4), color.opacity(fade.max(0.25)), window);
                                 }
                             }
                         }
@@ -556,6 +626,8 @@ impl Twc {
         };
         for (i, n) in nodes.iter().enumerate() {
             let on = popup.as_deref() == Some(n.key.as_str());
+            let kin = !on && related.as_ref().is_some_and(|r| r.contains(&i));
+            let dim = related.as_ref().is_some_and(|r| !r.contains(&i));
             let key = n.key.clone();
             let (cxp, cyp) = centres[i];
             let (w, h) = (NODE_W * zoom, NODE_H * zoom);
@@ -578,7 +650,14 @@ impl Twc {
                     .overflow_hidden()
                     .rounded(px(12. * zoom))
                     .border_1()
-                    .border_color(if on { theme.primary } else { theme.border })
+                    .when(dim, |d| d.opacity(0.3))
+                    .border_color(if on {
+                        theme.primary
+                    } else if kin {
+                        theme.primary.opacity(0.6)
+                    } else {
+                        theme.border
+                    })
                     .bg(if on {
                         theme.primary.opacity(0.14).blend(theme.background)
                     } else {
@@ -675,23 +754,20 @@ impl Twc {
             .and_then(|k| nodes.iter().find(|n| &n.key == k))
         {
             let at = nodes.iter().position(|m| m.key == n.key).unwrap_or(0);
-            let joined: Vec<String> = edges
+            let joined: Vec<(String, String)> = edges
                 .iter()
                 .filter_map(|e| {
-                    if e.from == at {
-                        Some(nodes[e.to].label.clone())
+                    let other = if e.from == at {
+                        e.to
                     } else if e.to == at {
-                        Some(nodes[e.from].label.clone())
+                        e.from
                     } else {
-                        None
-                    }
+                        return None;
+                    };
+                    Some((nodes[other].key.clone(), nodes[other].label.clone()))
                 })
                 .collect();
-            let more = joined.len().saturating_sub(5);
-            let mut joined_text = joined.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
-            if more > 0 {
-                joined_text.push_str(&format!(" +{more}"));
-            }
+            let facts = series.links.iter().find(|l| l.name == n.key);
             let totals = series
                 .links
                 .iter()
@@ -762,12 +838,87 @@ impl Twc {
                     self.trf("nmTotals", &[("rx", human(r)), ("tx", human(t))]),
                 ));
             }
+            if let Some(l) = facts {
+                let since = l.started.get(..16).map(|s| s.replace('T', " ") + " UTC");
+                let mut rows: Vec<(String, String)> = Vec::new();
+                if !l.image.is_empty() {
+                    rows.push((self.tr("nmImage"), l.image.clone()));
+                }
+                if let Some(since) = since.filter(|_| !l.started.starts_with("0001")) {
+                    rows.push((self.tr("nmSince"), since));
+                }
+                if !l.project.is_empty() {
+                    rows.push((self.tr("nmProject"), l.project.clone()));
+                }
+                if !l.ports.is_empty() {
+                    rows.push((self.tr("nmPorts"), l.ports.clone()));
+                }
+                if !rows.is_empty() {
+                    card = card.child(ui::pairs(cx, rows));
+                }
+                if !l.networks.is_empty() {
+                    card = card.child(
+                        v_flex()
+                            .gap_1p5()
+                            .child(ui::label(cx, self.tr("nmAddresses")))
+                            .child(h_flex().gap_1p5().flex_wrap().children(
+                                l.networks.iter().filter(|(_, ip)| !ip.is_empty()).enumerate().map(
+                                    |(k, (net, ip))| {
+                                        let copy = ip.clone();
+                                        ui::chip_button(
+                                            cx,
+                                            SharedString::from(format!("nm-ip-{id}-{k}")),
+                                            format!("{net} · {ip}"),
+                                            self.tr("nmCopy"),
+                                            theme.primary,
+                                        )
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                                            this.toast(
+                                                NotificationType::Success,
+                                                format!("{} {copy}", this.tr("nmCopied")),
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                    },
+                                ),
+                            )),
+                    );
+                }
+            }
             if !joined.is_empty() {
+                let shown = joined.len().min(14);
+                let more = joined.len() - shown;
                 card = card.child(
                     v_flex()
-                        .gap_1()
+                        .gap_1p5()
                         .child(ui::label(cx, self.tr("nmJoined")))
-                        .child(ui::muted(cx, joined_text)),
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .flex_wrap()
+                                .children(joined.iter().take(shown).enumerate().map(
+                                    |(k, (key, label))| {
+                                        let key = key.clone();
+                                        ui::chip_button(
+                                            cx,
+                                            SharedString::from(format!("nm-go-{id}-{k}")),
+                                            label.clone(),
+                                            self.tr("nmOpen"),
+                                            theme.foreground,
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.net_view.entry(id).or_default().popup =
+                                                Some(key.clone());
+                                            cx.notify();
+                                        }))
+                                    },
+                                ))
+                                .when(more > 0, |d| {
+                                    d.child(ui::muted(cx, format!("+{more}")).text_xs())
+                                }),
+                        ),
                 );
             }
             if data.len() > 1 {

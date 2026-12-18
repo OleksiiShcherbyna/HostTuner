@@ -44,6 +44,13 @@ pub struct Link {
     pub tx: u64,
     /// For a container the docker network it sits on (`bridge`, `host`, a custom one).
     pub network: String,
+    /// For a container: the image, when it started, every network with its address, the
+    /// published ports and the Compose project. Empty for an interface.
+    pub image: String,
+    pub started: String,
+    pub networks: Vec<(String, String)>,
+    pub ports: String,
+    pub project: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -161,6 +168,24 @@ pub fn parse_inspect(text: &str) -> Vec<(String, u32, String)> {
         .collect()
 }
 
+/// What `docker inspect` says about a container beyond the first three fields:
+/// `image|started|net=ip,net=ip,|port->host,port->host,|project`.
+pub fn parse_details(line: &str) -> (String, String, Vec<(String, String)>, String, String) {
+    let f: Vec<&str> = line.trim().split('|').collect();
+    let at = |i: usize| f.get(i).map(|x| x.trim().to_owned()).unwrap_or_default();
+    let networks = at(5)
+        .split(',')
+        .filter_map(|x| x.split_once('='))
+        .map(|(n, ip)| (n.to_owned(), ip.to_owned()))
+        .collect();
+    let ports = at(6)
+        .split(',')
+        .filter(|p| p.contains("->"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (at(3), at(4), networks, ports, at(7))
+}
+
 fn read_links() -> Vec<Link> {
     let mut out = Vec::new();
     let dev = fs::read_to_string("/proc/net/dev").unwrap_or_default();
@@ -184,6 +209,7 @@ fn read_links() -> Vec<Link> {
             rx,
             tx,
             network: String::new(),
+            ..Link::default()
         });
     }
     if std::path::Path::new("/var/run/docker.sock").exists() {
@@ -197,7 +223,7 @@ fn read_links() -> Vec<Link> {
             let mut args = vec![
                 "inspect",
                 "--format",
-                "{{.Name}}|{{.State.Pid}}|{{.HostConfig.NetworkMode}}",
+                "{{.Name}}|{{.State.Pid}}|{{.HostConfig.NetworkMode}}|{{.Config.Image}}|{{.State.StartedAt}}|{{range $k,$v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}},{{end}}|{{range $p,$b := .NetworkSettings.Ports}}{{$p}}{{range $b}}->{{.HostPort}}{{end}},{{end}}|{{index .Config.Labels \"com.docker.compose.project\"}}",
             ];
             args.extend(ids);
             let inspected = Command::new("docker")
@@ -205,7 +231,16 @@ fn read_links() -> Vec<Link> {
                 .output()
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                 .unwrap_or_default();
+            let details: std::collections::HashMap<String, _> = inspected
+                .lines()
+                .filter_map(|l| {
+                    let name = l.split('|').next()?.trim_start_matches('/').to_owned();
+                    Some((name, parse_details(l)))
+                })
+                .collect();
             for (name, pid, network) in parse_inspect(&inspected) {
+                let (image, started, networks, ports, project) =
+                    details.get(&name).cloned().unwrap_or_default();
                 // A container on the host network has the host's own counters.
                 let (rx, tx) = if network == "host" {
                     (0, 0)
@@ -224,6 +259,11 @@ fn read_links() -> Vec<Link> {
                     rx,
                     tx,
                     network,
+                    image,
+                    started,
+                    networks,
+                    ports,
+                    project,
                 });
             }
         }
@@ -393,6 +433,21 @@ mod tests {
                 ("db".to_owned(), 99, "appnet".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn details_of_a_container_are_read_from_the_same_line() {
+        let (image, started, nets, ports, project) = parse_details(
+            "/web|1|appnet|nginx:1|2026-12-01T10:00:00Z|appnet=172.18.0.2,bridge=172.17.0.3,|80/tcp->8080,443/tcp,|shop",
+        );
+        assert_eq!(image, "nginx:1");
+        assert!(started.starts_with("2026-12-01"));
+        assert_eq!(nets[0], ("appnet".to_owned(), "172.18.0.2".to_owned()));
+        assert_eq!(nets.len(), 2);
+        assert_eq!(ports, "80/tcp->8080");
+        assert_eq!(project, "shop");
+        // An old line with three fields gives empty details, not a failure.
+        assert_eq!(parse_details("/web|1|bridge").0, "");
     }
 
     #[test]

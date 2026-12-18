@@ -1,7 +1,7 @@
 //! Small pieces the tabs are made of, in the colours of the current theme.
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, ParentElement, PathBuilder, SharedString,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, StatefulInteractiveElement as _, ParentElement, PathBuilder, SharedString,
     Stateful, Styled, canvas, div, point, px, relative,
 };
 use gpui_component::{
@@ -58,6 +58,34 @@ pub fn stat(name: &str, color: gpui::Hsla, text: impl Into<SharedString>) -> Div
         .text_color(color)
         .child(icon(name, 12., color))
         .when(!text.is_empty(), |d| d.child(text))
+}
+
+/// A small clickable label: a pill that lights under the pointer and says what a click does.
+pub fn chip_button(
+    cx: &App,
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    tip: impl Into<SharedString>,
+    color: gpui::Hsla,
+) -> Stateful<Div> {
+    let _ = cx;
+    let tip: SharedString = tip.into();
+    div()
+        .id(id)
+        .h(px(22.))
+        .px(px(9.))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .border_1()
+        .border_color(color.opacity(0.25))
+        .bg(color.opacity(0.08))
+        .text_size(px(11.5))
+        .text_color(color)
+        .cursor_pointer()
+        .hover(|d| d.bg(color.opacity(0.2)).border_color(color.opacity(0.6)))
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+        .child(text.into())
 }
 
 pub fn button(id: impl Into<ElementId>) -> Button {

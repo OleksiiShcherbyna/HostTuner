@@ -26,11 +26,12 @@ pub fn nice(v: f64) -> f64 {
 }
 
 /// An area graph. `top` fixes the scale (100 for percent); without it the scale is the next
-/// round number above the highest value.
+/// round number above the highest value, at least `floor` (a quiet line is not blown up).
 pub fn area(
     theme: &gpui_component::Theme,
     lines: Vec<Line>,
     top: Option<f64>,
+    floor: f64,
     format: fn(f64) -> String,
     height: f32,
 ) -> AnyElement {
@@ -38,7 +39,7 @@ pub fn area(
         .iter()
         .flat_map(|l| l.values.iter().copied())
         .fold(0., f64::max);
-    let max = top.unwrap_or_else(|| nice(peak * 1.05));
+    let max = top.unwrap_or_else(|| nice(peak * 1.05).max(floor));
     let (grid, muted) = (theme.border.opacity(0.7), theme.muted_foreground);
     let label = |text: String| {
         div()
