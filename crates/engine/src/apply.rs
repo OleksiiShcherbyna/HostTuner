@@ -41,6 +41,7 @@ impl OperationLock {
             use std::os::fd::AsRawFd;
             #[cfg(target_os = "linux")]
             {
+                // SAFETY: the descriptor belongs to `file`, which is open for the whole call.
                 let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
                 anyhow::ensure!(
                     result == 0,
@@ -57,6 +58,7 @@ impl Drop for OperationLock {
         #[cfg(target_os = "linux")]
         {
             use std::os::fd::AsRawFd;
+            // SAFETY: the descriptor belongs to the open lock file held by `self`.
             unsafe {
                 libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
             }

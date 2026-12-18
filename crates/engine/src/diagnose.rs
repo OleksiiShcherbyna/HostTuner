@@ -322,6 +322,7 @@ pub fn sample(root: &Path) -> Result<Sample> {
             },
         );
     }
+    // SAFETY: `sysconf` takes a plain constant and touches no memory.
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1024) as u64;
     s.processes = processes(&root.join("proc"), page / 1024);
     Ok(s)
@@ -401,6 +402,7 @@ pub fn analyse(a: &Sample, b: &Sample, seconds: f64, peer: Option<Peer>) -> Diag
         .collect();
     disks.sort_by(|x, y| x.name.cmp(&y.name));
 
+    // SAFETY: `sysconf` takes a plain constant and touches no memory.
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
     let all: Vec<TopProcess> = b
         .processes

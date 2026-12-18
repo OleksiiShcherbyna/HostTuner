@@ -819,7 +819,7 @@ fn apply_profile(
 pub(crate) fn ensure_root() -> anyhow::Result<()> {
     #[cfg(unix)]
     anyhow::ensure!(
-        unsafe { libc::geteuid() } == 0,
+        crate::sys::is_root(),
         "To measure and apply, run the wizard through sudo ht"
     );
     Ok(())

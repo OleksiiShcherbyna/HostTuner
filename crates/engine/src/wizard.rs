@@ -138,14 +138,7 @@ fn ask(input: &mut dyn BufRead) -> anyhow::Result<String> {
 }
 
 fn is_root() -> bool {
-    #[cfg(unix)]
-    {
-        unsafe { libc::geteuid() == 0 }
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
+    crate::sys::is_root()
 }
 
 pub fn is_node_profile(id: &str) -> bool {

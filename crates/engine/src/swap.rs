@@ -92,11 +92,7 @@ fn memory_mib() -> u64 {
 }
 
 fn free_mib() -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(Path::new("/").as_os_str().as_bytes()).ok()?;
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0)
-        .then(|| (st.f_bavail as u64).saturating_mul(st.f_frsize as u64) / (1024 * 1024))
+    crate::sys::free_mib(Path::new("/"))
 }
 
 pub fn status() -> Status {

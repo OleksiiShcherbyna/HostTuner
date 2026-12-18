@@ -208,6 +208,8 @@ fn run_bounded(
         }
         if Instant::now() >= deadline {
             // Stop descendants too (fio workers, for example).
+            // SAFETY: `kill` only sends a signal; a negative id targets the child's own process group,
+            // and a stale id merely makes the call fail, which is ignored.
             unsafe {
                 libc::kill(-(child.id() as i32), libc::SIGKILL);
             }

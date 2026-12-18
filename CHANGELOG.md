@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+- Code audit: every `unsafe` call to the C library is either in the new `sys` module (root check, free disk space) or carries a `SAFETY` comment saying why it is sound; no leaks found (the one deliberate leak is bounded and commented).
 - **Drift** (Security tab): take a baseline of the server (users, SSH keys, listening ports, services at boot; word `BASELINE`) and later see in words what appeared or went away. `ht drift status | save`. Checked on Ubuntu 24.04 in a VM (`cargo xtask vm ubuntu-24.04 drift`).
 - **More ways to be told**: a chat webhook (Slack, Discord, Mattermost) and ntfy beside Telegram and e-mail; **quiet hours** (nothing is sent between two hours, findings are held and told afterwards). Addresses must be https and cannot break out of the curl config.
 - **Alert: backup too old**: when backups are set up, a message if the newest archive is older than N days (3 by default; 0 switches it off), or if there is none yet.

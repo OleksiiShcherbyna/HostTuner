@@ -524,7 +524,9 @@ enum Format {
 fn main() -> anyhow::Result<()> {
     // `ht audit | head` must end quietly instead of panicking on a closed pipe.
     // No code here writes to a child's stdin, so the default action is safe.
+    // Restore the default SIGPIPE action so that `ht ... | head` ends quietly instead of panicking.
     #[cfg(unix)]
+    // SAFETY: called once at start-up before any thread runs; it only resets a signal action.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
@@ -1345,7 +1347,7 @@ fn main() -> anyhow::Result<()> {
 fn require_root() -> anyhow::Result<()> {
     #[cfg(unix)]
     anyhow::ensure!(
-        unsafe { libc::geteuid() } == 0,
+        tw_engine::sys::is_root(),
         "This command needs root; run it through sudo"
     );
     Ok(())

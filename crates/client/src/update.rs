@@ -448,6 +448,8 @@ pub fn install(image: &Path, app: &Path) -> Result<(), String> {
 
 /// Starts `app` (the program file on Linux and Windows) a moment from now, after this program has
 /// quit.
+/// Starts the new app after this process has quit. The helper is deliberately not waited for: the
+/// caller exits right away, and the shell waits a second so that the old window is gone first.
 pub fn relaunch(app: &Path) {
     if !cfg!(target_os = "macos") {
         // The new file is in the old one's place; the old process ends right after this.

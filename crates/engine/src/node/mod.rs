@@ -131,20 +131,8 @@ fn disk_kind(block: Option<&str>, sys_root: &Path) -> DiskKind {
     }
 }
 
-#[cfg(unix)]
 fn space(path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
-        return None;
-    }
-    let unit = st.f_frsize as u64;
-    Some((st.f_blocks as u64 * unit, st.f_bavail as u64 * unit))
-}
-#[cfg(not(unix))]
-fn space(_: &Path) -> Option<(u64, u64)> {
-    None
+    crate::sys::space(path)
 }
 
 /// (total, available) bytes of the file system holding `path`.

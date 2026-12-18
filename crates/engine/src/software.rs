@@ -114,6 +114,9 @@ struct CustomRepo {
     packages: BTreeMap<String, String>,
 }
 
+/// Turns a string into a `&'static str` by leaking it. This is deliberate and bounded: the custom
+/// repositories are parsed once per process (see the `OnceLock` below), so the leak is the size of
+/// `repos.toml` and does not grow.
 fn keep(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }

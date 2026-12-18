@@ -74,7 +74,8 @@ impl Conflicts {
                     ("vm.swappiness", c"vm/swappiness"),
                     ("net.core.somaxconn", c"net/core/somaxconn"),
                 ] {
-                    // Both C strings live through the call. Do not match across components.
+                    // SAFETY: both C strings are valid and NUL-terminated and live through the call.
+                    // FNM_PATHNAME keeps a match from crossing path components.
                     if unsafe {
                         libc::fnmatch(pattern.as_ptr(), target.as_ptr(), libc::FNM_PATHNAME)
                     } == 0

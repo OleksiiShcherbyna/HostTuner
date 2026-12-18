@@ -77,8 +77,7 @@ fn old_command(bin: &Path) -> io::Result<()> {
 pub fn old_folders() {
     #[cfg(unix)]
     {
-        // SAFETY: reads the user id of the process.
-        if unsafe { libc::geteuid() } != 0 {
+        if !crate::sys::is_root() {
             return;
         }
         for (old, new) in FOLDERS {

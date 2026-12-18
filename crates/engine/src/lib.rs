@@ -52,6 +52,7 @@ pub mod services;
 pub mod smart;
 pub mod software;
 pub mod swap;
+pub mod sys;
 pub mod trend;
 pub mod tui;
 pub mod tui_care;

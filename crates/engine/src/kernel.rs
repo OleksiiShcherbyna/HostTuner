@@ -68,11 +68,7 @@ pub fn preflight(root: &Path, running: &str, dkms: Vec<String>, virtualized: boo
 }
 
 fn free_mib(path: &Path) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0)
-        .then(|| (st.f_bavail as u64).saturating_mul(st.f_frsize as u64) / (1024 * 1024))
+    crate::sys::free_mib(path)
 }
 
 pub fn gather(root: &Path) -> Preflight {
