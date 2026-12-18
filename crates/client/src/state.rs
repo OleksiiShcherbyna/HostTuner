@@ -82,6 +82,9 @@ pub struct Saved {
     pub auth: String,
     pub key_path: String,
     pub group: String,
+    /// A server to go through first: `[user@]host[:port]`. Reached by key or agent only.
+    #[serde(default)]
+    pub jump: String,
     /// Keep the passwords of this server in the system's password store.
     pub remember: bool,
 }
@@ -180,6 +183,7 @@ impl Server {
             port: self.saved.port,
             user: self.saved.user.clone(),
             auth,
+            jump: self.saved.jump.clone(),
         })
     }
 }
@@ -218,6 +222,9 @@ fn validate(saved: &Saved) -> Result<(), String> {
     }
     if saved.port == Some(0) {
         return Err("Invalid port".into());
+    }
+    if !saved.jump.is_empty() && !ssh::valid_jump(&saved.jump) {
+        return Err("The jump server is written user@host or host:port".into());
     }
     if !matches!(saved.auth.as_str(), "password" | "key" | "agent") {
         return Err("Choose how to log in".into());
@@ -412,6 +419,7 @@ impl App {
             auth: text("auth"),
             key_path: text("key_path"),
             group: text("group"),
+            jump: text("jump"),
             remember: body["remember"] == true,
         };
         if saved.user.is_empty() {
@@ -447,7 +455,8 @@ impl App {
         let server = &mut inner.servers[index];
         let moved = server.saved.host != saved.host
             || server.saved.port != saved.port
-            || server.saved.user != saved.user;
+            || server.saved.user != saved.user
+            || server.saved.jump != saved.jump;
         if moved {
             // A password typed for one address must never be sent to another.
             server.password = Secret::default();

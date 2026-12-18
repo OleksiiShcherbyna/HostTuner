@@ -197,6 +197,7 @@ pub struct ServerForm {
     passphrase: Entity<InputState>,
     sudo_password: Entity<InputState>,
     group: Entity<InputState>,
+    jump: Entity<InputState>,
     categories: Vec<String>,
     error: Option<String>,
     has_password: bool,
@@ -265,6 +266,7 @@ impl ServerForm {
                 passphrase: secret(window, cx, String::new()),
                 sudo_password: secret(window, cx, String::new()),
                 group: plain(window, cx, value("group"), ""),
+                jump: plain(window, cx, value("jump"), "ops@bastion.example:22"),
                 categories,
                 error: None,
                 has_password,
@@ -288,7 +290,7 @@ impl ServerForm {
             "user": text(&self.user), "auth": self.auth, "password": text(&self.password),
             "key_path": text(&self.key_path), "passphrase": text(&self.passphrase),
             "sudo_password": text(&self.sudo_password), "group": text(&self.group),
-            "remember": self.remember,
+            "jump": text(&self.jump), "remember": self.remember,
         });
         if let Some(id) = self.id {
             request["id"] = json!(id);
@@ -359,6 +361,8 @@ impl Render for ServerForm {
                 .child(self.field(cx, "keyPath", &self.key_path))
                 .child(self.field(cx, "passphrase", &self.passphrase));
         }
+        // Through another server first (reached by key or agent).
+        form = form.child(self.field(cx, "jumpHost", &self.jump));
         if !user_is_root {
             let key = if self.auth == "password" {
                 "sudoPassword"

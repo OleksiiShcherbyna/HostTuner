@@ -57,6 +57,8 @@ pub struct Target {
     pub port: Option<u16>,
     pub user: String,
     pub auth: Auth,
+    /// Another server to go through: `[user@]host[:port]`, or empty.
+    pub jump: String,
 }
 
 pub fn valid_host(host: &str) -> bool {
@@ -99,7 +101,23 @@ fn base_command() -> Command {
     command
 }
 
+/// `[user@]host[:port]` for a jump server; the parts are checked like any address.
+pub fn valid_jump(jump: &str) -> bool {
+    let (user, rest) = jump.split_once('@').unwrap_or(("", jump));
+    let (host, port) = match rest.matches(':').count() {
+        1 => rest.split_once(':').unwrap_or((rest, "")),
+        _ => (rest, ""),
+    };
+    (user.is_empty() || valid_user(user))
+        && valid_host(host)
+        && (port.is_empty() || port.parse::<u16>().is_ok_and(|p| p != 0))
+}
+
 fn destination(command: &mut Command, target: &Target) {
+    // Only a checked word, and only after the option letter: it cannot become another option.
+    if !target.jump.is_empty() && valid_jump(&target.jump) {
+        command.arg("-J").arg(&target.jump);
+    }
     command.arg("-l").arg(&target.user);
     if let Some(port) = target.port {
         command.arg("-p").arg(port.to_string());
@@ -676,6 +694,7 @@ mod tests {
             port: Some(22),
             user: "root".into(),
             auth: Auth::Agent,
+            jump: String::new(),
         };
         let c = tunnel(&target, ("-L", "127.0.0.1:8080:db:5432".into())).unwrap();
         let args: Vec<String> = c
@@ -706,12 +725,41 @@ mod tests {
             port: Some(2222),
             user: "admin".into(),
             auth: Auth::Agent,
+            jump: String::new(),
         };
         let command = shell(&target).unwrap();
         let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
         assert_eq!(args.first().map(AsRef::as_ref), Some("-tt"));
         let end = ["-l", "admin", "-p", "2222", "--", "web1.example"];
         assert!(args.ends_with(&end.map(Into::into)), "{args:?}");
+    }
+
+    #[test]
+    fn a_jump_server_goes_before_the_login_and_only_when_it_is_valid() {
+        let mut target = Target {
+            host: "db.internal".into(),
+            port: None,
+            user: "root".into(),
+            auth: Auth::Agent,
+            jump: "ops@bastion.example:2222".into(),
+        };
+        let args = |t: &Target| -> Vec<String> {
+            shell(t)
+                .unwrap()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let a = args(&target);
+        let j = a.iter().position(|x| x == "-J").unwrap();
+        assert_eq!(a[j + 1], "ops@bastion.example:2222");
+        assert!(j < a.iter().position(|x| x == "--").unwrap());
+        for bad in ["-oProxyCommand=x", "a b", "ops@", "h:0", "h:99999", "u@-h"] {
+            assert!(!valid_jump(bad), "{bad}");
+            target.jump = bad.into();
+            assert!(!args(&target).iter().any(|x| x == "-J"), "{bad}");
+        }
+        assert!(valid_jump("bastion") && valid_jump("fe80::1") && valid_jump("u@h:22"));
     }
 
     #[test]

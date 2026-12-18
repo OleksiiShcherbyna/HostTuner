@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Jump server**: a server can be reached through another one (`user@host:port` in the form, ssh `-J`). The jump server is reached by key or agent only: a password is still never given to anything but the server itself. A changed route forgets the typed passwords.
 - Monitoring: the history card also says whether alerts are on and leads to their tab, so both halves of watching a server are seen in one place.
 - Import: the servers of PuTTY's saved sessions (`~/.putty/sessions`) are taken together with `~/.ssh/config`.
 - `cargo xtask vm <distro> watch`: the history and alerts timers on a real systemd as root in a disposable VM (units start, services run under the sandbox, secret file mode 600, light sandbox with e-mail, everything removed on switching off). It passed on Ubuntu 24.04.
