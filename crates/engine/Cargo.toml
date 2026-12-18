@@ -11,7 +11,7 @@ serde_json.workspace = true
 libc.workspace = true
 base64 = "0.22"
 toml.workspace = true
-ratatui = "0.29"
+ratatui = "0.30"
 crossterm = "0.28"
 
 tempfile = "3.14"

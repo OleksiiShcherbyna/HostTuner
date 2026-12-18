@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Dependencies: the terminal UI library is updated (ratatui 0.29 to 0.30), which removes two memory-safety advisories in `lru` and an unmaintained `paste`; `cargo audit` on the main workspace is now clean.
 
 - Code audit: every `unsafe` call to the C library is either in the new `sys` module (root check, free disk space) or carries a `SAFETY` comment saying why it is sound; no leaks found (the one deliberate leak is bounded and commented).
 - **Drift** (Security tab): take a baseline of the server (users, SSH keys, listening ports, services at boot; word `BASELINE`) and later see in words what appeared or went away. `ht drift status | save`. Checked on Ubuntu 24.04 in a VM (`cargo xtask vm ubuntu-24.04 drift`).
