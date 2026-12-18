@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **More ways to be told**: a chat webhook (Slack, Discord, Mattermost) and ntfy beside Telegram and e-mail; **quiet hours** (nothing is sent between two hours, findings are held and told afterwards). Addresses must be https and cannot break out of the curl config.
 - **Alert: backup too old**: when backups are set up, a message if the newest archive is older than N days (3 by default; 0 switches it off), or if there is none yet.
 - **Events**: the alerts timer writes what it noticed (a problem, back to normal, an SSH login, a change) to `/var/lib/hosttuner/events.log`, kept eight days; the history card lists them under the graphs.
 - **Jump server**: a server can be reached through another one (`user@host:port` in the form, ssh `-J`). The jump server is reached by key or agent only: a password is still never given to anything but the server itself. A changed route forgets the typed passwords.

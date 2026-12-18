@@ -30,6 +30,10 @@ pub struct Rules {
     pub certificate_days: u16,
     /// The newest backup archive is older than this many days (only where backups are set up).
     pub backup_days: u16,
+    /// Quiet hours (local time, 0-23): nothing is sent from `quiet_from` until `quiet_to`; what
+    /// is found is held and told afterwards. Equal numbers switch it off.
+    pub quiet_from: u8,
+    pub quiet_to: u8,
     pub ssh_logins: bool,
     /// A new user, a new SSH key or a new listening port.
     pub changes: bool,
@@ -46,6 +50,8 @@ impl Default for Rules {
             services: true,
             certificate_days: 14,
             backup_days: 3,
+            quiet_from: 0,
+            quiet_to: 0,
             ssh_logins: true,
             changes: true,
             smart: true,
@@ -64,7 +70,21 @@ impl Rules {
             (1..=1440).contains(&self.minutes),
             "Check every 1 to 1440 minutes"
         );
+        anyhow::ensure!(
+            self.quiet_from < 24 && self.quiet_to < 24,
+            "Quiet hours are hours from 0 to 23"
+        );
         Ok(())
+    }
+}
+
+/// Whether `hour` falls in the quiet hours; a range may wrap past midnight (22 to 7).
+fn is_quiet(rules: &Rules, hour: u8) -> bool {
+    let (from, to) = (rules.quiet_from, rules.quiet_to);
+    match from.cmp(&to) {
+        std::cmp::Ordering::Equal => false,
+        std::cmp::Ordering::Less => (from..to).contains(&hour),
+        std::cmp::Ordering::Greater => hour >= from || hour < to,
     }
 }
 
@@ -72,6 +92,8 @@ impl Rules {
 pub struct Status {
     pub on: bool,
     pub telegram: bool,
+    pub webhook: bool,
+    pub ntfy: bool,
     pub chat: String,
     pub email: String,
     #[serde(flatten)]
@@ -90,6 +112,8 @@ pub fn status() -> Status {
     Status {
         on: Path::new(TIMER).exists(),
         telegram: !notify.telegram_token.is_empty() && !notify.telegram_chat.is_empty(),
+        webhook: !notify.webhook.is_empty(),
+        ntfy: !notify.ntfy.is_empty(),
         chat: notify.telegram_chat,
         email: notify.email,
         rules: rules(),
@@ -147,7 +171,16 @@ pub fn set(json: &str) -> Result<String> {
         telegram_token: text("telegram_token"),
         telegram_chat: text("telegram_chat"),
         email: text("email"),
+        webhook: text("webhook"),
+        ntfy: text("ntfy"),
     };
+    // An address that is a secret is kept when the box is left empty.
+    if notify.webhook.is_empty() {
+        notify.webhook = old.webhook.clone();
+    }
+    if notify.ntfy.is_empty() {
+        notify.ntfy = old.ntfy.clone();
+    }
     if notify.telegram_token.is_empty() {
         notify.telegram_token = old.telegram_token;
     }
@@ -156,10 +189,12 @@ pub fn set(json: &str) -> Result<String> {
         "Give a Telegram bot token and chat, or an e-mail address"
     );
     let file = format!(
-        "telegram_token = {}\ntelegram_chat = {}\nemail = {}\n",
+        "telegram_token = {}\ntelegram_chat = {}\nemail = {}\nwebhook = {}\nntfy = {}\n",
         toml::Value::from(notify.telegram_token.clone()),
         toml::Value::from(notify.telegram_chat.clone()),
         toml::Value::from(notify.email.clone()),
+        toml::Value::from(notify.webhook.clone()),
+        toml::Value::from(notify.ntfy.clone()),
     );
     // The same checks as for a file written by hand.
     Notify::parse(&file)?;
@@ -176,6 +211,8 @@ pub fn set(json: &str) -> Result<String> {
         services: request["services"].as_bool().unwrap_or(true),
         certificate_days: number("certificate_days", default.certificate_days)?,
         backup_days: number("backup_days", default.backup_days)?,
+        quiet_from: number("quiet_from", 0)?.try_into()?,
+        quiet_to: number("quiet_to", 0)?.try_into()?,
         ssh_logins: request["ssh_logins"].as_bool().unwrap_or(true),
         changes: request["changes"].as_bool().unwrap_or(true),
         smart: request["smart"].as_bool().unwrap_or(true),
@@ -541,6 +578,11 @@ pub fn watch() -> Result<String> {
         Vec::new()
     };
     lines.extend(changes(&seen.known, &known));
+    let hour: u8 = output("date", &["+%H"]).trim().parse().unwrap_or(12);
+    if !lines.is_empty() && is_quiet(&rules, hour) {
+        // Held: the state is not moved, so the same news comes again after the quiet hours.
+        return Ok("Quiet hours: held.".into());
+    }
     if !lines.is_empty() {
         let to = monitor::load_notify()?;
         monitor::send(&to, &format!("HostTuner, {}\n{}", host(), lines.join("\n")))?;
@@ -561,6 +603,17 @@ pub fn watch() -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quiet_hours_can_wrap_past_midnight_and_equal_hours_mean_never() {
+        let mut r = super::Rules::default();
+        assert!(!super::is_quiet(&r, 3));
+        (r.quiet_from, r.quiet_to) = (22, 7);
+        assert!(super::is_quiet(&r, 23) && super::is_quiet(&r, 3) && !super::is_quiet(&r, 7));
+        assert!(!super::is_quiet(&r, 12));
+        (r.quiet_from, r.quiet_to) = (1, 5);
+        assert!(super::is_quiet(&r, 1) && !super::is_quiet(&r, 5) && !super::is_quiet(&r, 0));
+    }
+
     #[test]
     fn an_old_or_missing_backup_is_news_and_a_fresh_one_is_not() {
         let day = 86_400;

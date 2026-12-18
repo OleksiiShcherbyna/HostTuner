@@ -13,7 +13,7 @@ use gpui_component::{
 use serde_json::{Value, json};
 
 /// The boxes, in this order: token, chat, e-mail, disk, memory, certificate days, backup days, minutes.
-const FIELDS: [(&str, &str, &str); 8] = [
+const FIELDS: [(&str, &str, &str); 12] = [
     ("alToken", "telegram_token", ""),
     ("alChat", "telegram_chat", ""),
     ("alEmail", "email", ""),
@@ -22,6 +22,10 @@ const FIELDS: [(&str, &str, &str); 8] = [
     ("alCert", "certificate_days", "14"),
     ("alBackup", "backup_days", "3"),
     ("alMinutes", "minutes", "5"),
+    ("alWebhook", "webhook", ""),
+    ("alNtfy", "ntfy", ""),
+    ("alQuietFrom", "quiet_from", "0"),
+    ("alQuietTo", "quiet_to", "0"),
 ];
 
 pub struct Form {
@@ -47,7 +51,7 @@ impl Twc {
                 .iter()
                 .map(|(label, key, _)| {
                     let hint = self.tr(label);
-                    let masked = *key == "telegram_token";
+                    let masked = matches!(*key, "telegram_token" | "webhook" | "ntfy");
                     cx.new(|cx| InputState::new(window, cx).placeholder(hint).masked(masked))
                 })
                 .collect();
@@ -116,6 +120,12 @@ impl Twc {
                 .child(field(self, 2, cx))
                 .child(div().flex_1())
                 .into_any_element(),
+            ui::row()
+                .w_full()
+                .child(field(self, 8, cx))
+                .child(field(self, 9, cx))
+                .into_any_element(),
+            ui::muted(cx, self.tr("alChannelsNote")).into_any_element(),
             ui::muted(
                 cx,
                 self.tr(if status["telegram"] == true {
@@ -166,6 +176,12 @@ impl Twc {
                 vec![
                     numbers,
                     ui::muted(cx, self.tr("alZero")).into_any_element(),
+                    ui::row()
+                        .w_full()
+                        .child(field(self, 10, cx).max_w(px(220.)))
+                        .child(field(self, 11, cx).max_w(px(220.)))
+                        .into_any_element(),
+                    ui::muted(cx, self.tr("alQuietNote")).into_any_element(),
                     services_box,
                     logins_box,
                     changes_box,

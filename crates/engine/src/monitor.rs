@@ -17,6 +17,26 @@ pub struct Notify {
     pub telegram_token: String,
     pub telegram_chat: String,
     pub email: String,
+    /// A chat's incoming-webhook address (Slack, Discord, Mattermost ...): https only.
+    pub webhook: String,
+    /// An ntfy topic address, e.g. https://ntfy.sh/my-topic: https only.
+    pub ntfy: String,
+}
+
+/// An address that may be put between quotes in a curl config: https, no quotes, no spaces.
+pub fn valid_url(url: &str) -> bool {
+    url.is_empty()
+        || (url.len() <= 500
+            && url.starts_with("https://")
+            && url
+                .chars()
+                .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\\' | '`')))
+}
+
+fn config_quote(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
 }
 
 impl Notify {
@@ -40,11 +60,18 @@ impl Notify {
             safe(&n.email, "@._+-") && !n.email.starts_with('-'),
             "Unexpected characters in the e-mail address"
         );
+        anyhow::ensure!(
+            valid_url(&n.webhook) && valid_url(&n.ntfy),
+            "A webhook or ntfy address must start with https:// and hold no quotes or spaces"
+        );
         Ok(n)
     }
 
     pub fn is_empty(&self) -> bool {
-        (self.telegram_token.is_empty() || self.telegram_chat.is_empty()) && self.email.is_empty()
+        (self.telegram_token.is_empty() || self.telegram_chat.is_empty())
+            && self.email.is_empty()
+            && self.webhook.is_empty()
+            && self.ntfy.is_empty()
     }
 }
 
@@ -166,6 +193,40 @@ pub fn send(notify: &Notify, text: &str) -> Result<Vec<&'static str>> {
             Err(e) => failed.push(format!("Telegram: {e:#}")),
         }
     }
+    if !notify.webhook.is_empty() {
+        // Both keys: Slack and Mattermost read `text`, Discord reads `content`.
+        let body = serde_json::json!({"text": text, "content": text}).to_string();
+        let mut curl = Command::new("curl");
+        curl.args(["--fail", "--silent", "--max-time", "20", "-K", "-"]);
+        let result = feed(
+            curl,
+            format!(
+                "url = \"{}\"\nheader = \"Content-Type: application/json\"\ndata = \"{}\"\n",
+                notify.webhook,
+                config_quote(&body)
+            ),
+        );
+        match result {
+            Ok(()) => sent.push("webhook"),
+            Err(e) => failed.push(format!("webhook: {e:#}")),
+        }
+    }
+    if !notify.ntfy.is_empty() {
+        let mut curl = Command::new("curl");
+        curl.args(["--fail", "--silent", "--max-time", "20", "-K", "-"]);
+        let result = feed(
+            curl,
+            format!(
+                "url = \"{}\"\nheader = \"Title: HostTuner\"\ndata = \"{}\"\n",
+                notify.ntfy,
+                config_quote(&text)
+            ),
+        );
+        match result {
+            Ok(()) => sent.push("ntfy"),
+            Err(e) => failed.push(format!("ntfy: {e:#}")),
+        }
+    }
     if !notify.email.is_empty() {
         let mut mail = Command::new("sendmail");
         mail.args(["-i", "--", &notify.email]);
@@ -257,6 +318,24 @@ pub fn schedule(on: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn webhook_and_ntfy_addresses_are_https_and_cannot_break_out_of_the_curl_config() {
+        assert!(super::valid_url("") && super::valid_url("https://ntfy.sh/my-topic"));
+        for bad in [
+            "http://x.y/z",
+            "https://x.y/\"; url = \"file:///etc/passwd",
+            "https://x y",
+            "https://x.y/a\nb",
+            "https://x.y/a\\b",
+        ] {
+            assert!(!super::valid_url(bad), "{bad:?}");
+        }
+        assert_eq!(super::config_quote("a\"b\\c\nd"), "a\\\"b\\\\c\\nd");
+        let n = super::Notify::parse("webhook = \"https://hooks.example/x\"\n").unwrap();
+        assert!(!n.is_empty());
+        assert!(super::Notify::parse("ntfy = \"http://plain\"\n").is_err());
+    }
+
     use super::*;
 
     #[test]
