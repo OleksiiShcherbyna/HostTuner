@@ -17,7 +17,7 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 
 [Install](#install) · [The window](#the-window-htc) · [The terminal](#the-terminal-sudo-ht) · [Safety](#safety) · [Built with](#built-with) · [Reference](docs/guide.md) · [Compared with others](docs/competitors.md)
 
-<img src="docs/screenshots/demo.gif" width="860" alt="Check the server, read the problems found, fix one, see it in the history">
+<img src="docs/screenshots/demo.gif" width="860" alt="Check the server, read what each fix would change, see the typed confirmation">
 
 </div>
 
@@ -28,6 +28,13 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 - **No agent.** No service is installed on your servers. The window copies `ht` there over your own `ssh` and runs it; a copy stays in `/var/lib/hosttuner/bin`, writable by root only, so the next task starts at once.
 - **One file.** `ht` is a static binary: no runtime, no libraries.
 - **For people who are not sysadmins too.** Every tab and screen says what it is for.
+
+## On main, not released yet
+
+- **Network diagram you can move:** the internet, interfaces, server, Docker networks and containers as an animated block diagram with traffic on the lines. Wheel to zoom, drag the background, drag blocks to rearrange them; a click opens a window with the image, addresses (click to copy), ports, Compose project, what it is joined to and its graph, while related containers stay lit and the rest fades.
+- **Graphs drawn with their figures in place**, and a server list in one style (equal icon buttons, folders, one row of small status pills).
+
+The window needs the newest `ht` on the server for the container details; it copies it there by itself.
 
 ## New in 0.3.12
 
@@ -95,13 +102,13 @@ The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy
 <img src="docs/screenshots/window-overview.png" width="860" alt="Overview: the score, what to do first and what to fix">
 </div>
 
-| Security fixes, each with its risk | Users and groups |
+| Live graphs, figures on the grid lines | Network diagram: move, zoom, click |
 |---|---|
-| ![Security fixes](docs/screenshots/window-security.png) | ![Users and groups](docs/screenshots/window-access.png) |
-| **Disk cleanup** | **Updates** |
-| ![Disk cleanup](docs/screenshots/window-disk.png) | ![Updates](docs/screenshots/window-updates.png) |
+| ![Monitoring](docs/screenshots/window-monitor.png) | ![Network diagram with a container window](docs/screenshots/window-network.png) |
+| **Security fixes, each with its risk** | |
+| ![Security fixes](docs/screenshots/window-security.png) | |
 
-<sub>The Linux window with a throwaway demo server in a container.</sub>
+<sub>The Linux window with a throwaway demo server in a container. The containers in the diagram are made up for the picture.</sub>
 
 **Start in a minute:**
 
@@ -110,7 +117,7 @@ The Mac build is not signed by Apple. If macOS refuses to open a downloaded copy
 3. **Overview** shows what to do first; click an item to go there.
 4. Every change shows what it will do and asks you to type a word.
 
-The look follows one system: a rail of one-colour tab icons at the left with a solid accent block on the open tab, thin large page titles, hair-thin borders, ring gauges, icon buttons with tooltips on the top bar (the screenshots below were taken before the redesign and will be replaced). `⌘K` (`Ctrl+K`) opens a command palette. The interface is in English and Russian. Passwords are kept in memory; if you tick "Remember", also in the system keychain. More in [docs/client.md](docs/client.md) (in Russian).
+The look follows one system: a rail of one-colour tab icons at the left with a solid accent block on the open tab, thin large page titles, hair-thin borders, ring gauges, icon buttons with tooltips on the top bar. `⌘K` (`Ctrl+K`) opens a command palette. The interface is in English and Russian. Passwords are kept in memory; if you tick "Remember", also in the system keychain. More in [docs/client.md](docs/client.md) (in Russian).
 
 ## The terminal: `sudo ht`
 
@@ -125,14 +132,11 @@ The same work on the server itself. Without `sudo` it only looks.
 | `H` / `w` | history and rollback, report | | |
 | `Enter`, `m`, `a` | plan, measure, apply | `?` | all keys |
 
-| | |
+| After the check | What each fix would change |
 |---|---|
-| ![Updates offered after the check](docs/screenshots/01-updates-offer.svg) | ![Picking packages](docs/screenshots/02-updates.svg) |
-| ![Start screen](docs/screenshots/03-start.svg) | ![Problems with explanations](docs/screenshots/04-problems.svg) |
-| ![Typed confirmation](docs/screenshots/05-confirm.svg) | ![History of changes](docs/screenshots/06-history.svg) |
-| ![Diagnosis](docs/screenshots/07-diagnosis.svg) | ![Plan](docs/screenshots/08-plan.svg) |
-| ![Charts](docs/screenshots/09-charts.svg) | ![Key list](docs/screenshots/10-keys.svg) |
-| ![Installing programs](docs/screenshots/11-programs.svg) | |
+| ![Updates offered after the check](docs/screenshots/tui-updates.png) | ![Problems with explanations](docs/screenshots/tui-problems.png) |
+| **Every change asks for a typed word** | |
+| ![Typed confirmation](docs/screenshots/tui-confirm.png) | |
 
 **Commands**, for scripts and quick looks:
 
