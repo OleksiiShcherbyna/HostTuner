@@ -507,6 +507,17 @@ impl Twc {
         };
         window.focus(&this.focus, cx);
         this.selected = this.m.servers().first().and_then(|s| s["id"].as_u64());
+        if this.prefs.reopen_last
+            && let Some(id) = this
+                .m
+                .servers()
+                .iter()
+                .filter_map(|s| s["id"].as_u64())
+                .find(|id| *id == this.prefs.last_server)
+        {
+            this.selected = Some(id);
+        }
+        this.apply_connection();
         #[cfg(feature = "shots")]
         this.show_for_picture(window, cx);
         // The jobs run on their own threads; the window looks at them often while something
@@ -561,6 +572,22 @@ impl Twc {
 
     pub fn tr(&self, key: &str) -> String {
         t(self.m.lang, key)
+    }
+
+    /// Seconds between readings on Monitoring.
+    pub fn monitor_every(&self) -> u64 {
+        match self.prefs.monitor_every {
+            0 => monitor::EVERY,
+            n => u64::from(n),
+        }
+    }
+
+    /// What the settings say about reaching a server, handed to the SSH layer.
+    pub fn apply_connection(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let or = |n: u32| if n == 0 { 15 } else { n };
+        tw_client::ssh::CONNECT_TIMEOUT.store(or(self.prefs.ssh_timeout), Relaxed);
+        tw_client::ssh::KEEP_ALIVE.store(or(self.prefs.ssh_alive), Relaxed);
     }
 
     pub fn trf(&self, key: &str, values: &[(&str, String)]) -> String {
@@ -692,7 +719,7 @@ impl Twc {
             || self.m.failed(id, "metrics").is_some()
             || self
                 .last_metrics
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(monitor::EVERY))
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(self.monitor_every()))
         {
             return;
         }
@@ -868,7 +895,7 @@ impl Twc {
                 self.trf("siteAlertCert", &[("url", url), ("n", n.to_string())])
             };
             self.toast(NotificationType::Warning, text.clone(), window, cx);
-            if self.prefs.notify_minutes > 0 {
+            if self.prefs.notify_minutes > 0 && !self.prefs.quiet_notices {
                 notify::system("HostTuner", &text);
             }
         }
@@ -907,7 +934,7 @@ impl Twc {
                 window,
                 cx,
             );
-            if self.prefs.notify_minutes > 0 {
+            if self.prefs.notify_minutes > 0 && !self.prefs.quiet_notices {
                 notify::system(&name, &text);
             }
         }
@@ -1613,6 +1640,8 @@ impl Twc {
             .on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = Some(id);
+                this.prefs.last_server = id;
+                this.prefs.save(&state::config_dir());
                 this.fleet = None;
                 this.checked.clear();
                 cx.notify();

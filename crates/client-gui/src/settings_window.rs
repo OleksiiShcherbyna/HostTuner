@@ -31,13 +31,24 @@ impl Twc {
         }
         let owner = cx.entity();
         let title: SharedString = self.tr("settings").into();
+        // In the middle of the program's window, wherever that stands, not of the screen.
+        let (width, height) = (px(860.), px(600.));
+        let bounds = cx
+            .active_window()
+            .and_then(|w| w.update(cx, |_, window, _| window.bounds()).ok())
+            .map(|main| {
+                gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                    gpui::point(
+                        main.origin.x + (main.size.width - width) / 2.,
+                        main.origin.y + (main.size.height - height) / 2.,
+                    ),
+                    size(width, height),
+                ))
+            })
+            .unwrap_or_else(|| gpui::WindowBounds::centered(None, size(width, height), cx));
         let options = WindowOptions {
-            window_min_size: Some(size(px(640.), px(420.))),
-            window_bounds: Some(gpui::WindowBounds::centered(
-                None,
-                size(px(820.), px(560.)),
-                cx,
-            )),
+            window_min_size: Some(size(px(680.), px(460.))),
+            window_bounds: Some(bounds),
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some(title),
                 ..Default::default()
@@ -150,6 +161,7 @@ impl Render for SettingsView {
             .default_open(true)
             .group(
                 SettingGroup::new()
+                    .title(text("stLanguageGroup"))
                     .item(SettingItem::new(
                         text("stLanguage"),
                         choice(
@@ -173,7 +185,153 @@ impl Render for SettingsView {
                         )
                         .description(text("stPreloadNote")),
                     ),
+            )
+            .group(
+                SettingGroup::new()
+                    .title(text("stStartup"))
+                    .item(
+                        SettingItem::new(
+                            text("stReopen"),
+                            switch(
+                                &owner,
+                                |this| this.prefs.reopen_last,
+                                |this, on, cx| {
+                                    this.prefs.reopen_last = on;
+                                    this.keep(cx);
+                                },
+                            ),
+                        )
+                        .description(text("stReopenNote")),
+                    )
+                    .item(
+                        SettingItem::new(
+                            text("stRail"),
+                            switch(
+                                &owner,
+                                |this| this.prefs.nav_open,
+                                |this, on, cx| {
+                                    this.prefs.nav_open = on;
+                                    this.nav_moved = true;
+                                    this.keep(cx);
+                                },
+                            ),
+                        )
+                        .description(text("stRailNote")),
+                    ),
             );
+
+        let secs = move |n: u32| -> String {
+            if lang == Lang::En {
+                format!("{n} s")
+            } else {
+                format!("{n} с")
+            }
+        };
+        let monitoring = SettingPage::new(text("stMonitor"))
+            .icon(ui::icon("activity", 16., cx.theme().foreground))
+            .group(
+                SettingGroup::new()
+                    .item(
+                        SettingItem::new(
+                            text("stReading"),
+                            choice(
+                                &owner,
+                                options(
+                                    &[2u32, 3, 5, 10]
+                                        .map(|n| (n.to_string(), secs(n)))
+                                        .iter()
+                                        .map(|(a, b)| (a.as_str(), b.clone()))
+                                        .collect::<Vec<_>>(),
+                                ),
+                                |this| this.monitor_every().to_string(),
+                                |this, value, cx| {
+                                    let old = this.monitor_every() as usize;
+                                    let new = value.parse::<u32>().unwrap_or(3);
+                                    this.prefs.monitor_every = new;
+                                    // The same minutes on the graph at the new pace.
+                                    this.monitor_window =
+                                        (this.monitor_window * old / (new as usize).max(1)).max(10);
+                                    this.keep(cx);
+                                },
+                            ),
+                        )
+                        .description(text("stReadingNote")),
+                    )
+                    .item(
+                        SettingItem::new(
+                            text("stMapMove"),
+                            switch(
+                                &owner,
+                                |this| !this.prefs.still_map,
+                                |this, on, cx| {
+                                    this.prefs.still_map = !on;
+                                    this.keep(cx);
+                                },
+                            ),
+                        )
+                        .description(text("stMapMoveNote")),
+                    ),
+            );
+
+        let connection = SettingPage::new(text("stConnection"))
+            .icon(ui::icon("plug", 16., cx.theme().foreground))
+            .group(
+                SettingGroup::new()
+                    .item(
+                        SettingItem::new(
+                            text("stTimeout"),
+                            choice(
+                                &owner,
+                                options(
+                                    &[5u32, 10, 15, 30, 60]
+                                        .map(|n| (n.to_string(), secs(n)))
+                                        .iter()
+                                        .map(|(a, b)| (a.as_str(), b.clone()))
+                                        .collect::<Vec<_>>(),
+                                ),
+                                |this| match this.prefs.ssh_timeout {
+                                    0 => "15".to_owned(),
+                                    n => n.to_string(),
+                                },
+                                |this, value, cx| {
+                                    this.prefs.ssh_timeout = value.parse().unwrap_or(0);
+                                    this.apply_connection();
+                                    this.keep(cx);
+                                },
+                            ),
+                        )
+                        .description(text("stTimeoutNote")),
+                    )
+                    .item(
+                        SettingItem::new(
+                            text("stAlive"),
+                            choice(
+                                &owner,
+                                options(
+                                    &[10u32, 15, 30, 60]
+                                        .map(|n| (n.to_string(), secs(n)))
+                                        .iter()
+                                        .map(|(a, b)| (a.as_str(), b.clone()))
+                                        .collect::<Vec<_>>(),
+                                ),
+                                |this| match this.prefs.ssh_alive {
+                                    0 => "15".to_owned(),
+                                    n => n.to_string(),
+                                },
+                                |this, value, cx| {
+                                    this.prefs.ssh_alive = value.parse().unwrap_or(0);
+                                    this.apply_connection();
+                                    this.keep(cx);
+                                },
+                            ),
+                        )
+                        .description(text("stAliveNote")),
+                    ),
+            )
+            .group(SettingGroup::new().item(block({
+                let note = t(lang, "stSshNote");
+                move |cx| ui::muted(cx, note.clone()).into_any_element()
+            })));
 
         let (text_fonts, code_fonts) = themes::installed_fonts(cx);
         let usual = t(lang, "stUsualFont");
@@ -367,51 +525,45 @@ impl Render for SettingsView {
                     })),
             );
 
-        let support_note = t(lang, "supportLong");
-        let support_label = t(lang, "mnSupport");
-        let support = SettingPage::new(text("mnSupport"))
-            .icon(ui::icon("circle-dollar-sign", 16., cx.theme().success))
-            .group(SettingGroup::new().item(block(move |cx| {
-                v_flex()
-                    .w_full()
-                    .gap_3()
-                    .items_start()
-                    .child(ui::icon("circle-dollar-sign", 40., cx.theme().success))
-                    .child(ui::text(cx, support_note.clone()))
-                    .child(
-                        crate::ui::pill("support-open")
-                            .cursor_pointer()
-                            .outline()
-                            .label(support_label.clone())
-                            .on_click(|_, _, cx| cx.open_url(menus::SUPPORT)),
-                    )
-                    .into_any_element()
-            })));
-
         let notify = SettingPage::new(text("notifyTitle"))
             .icon(ui::icon("bell", 16., cx.theme().foreground))
             .group(
-                SettingGroup::new().item(
-                    SettingItem::new(
-                        text("stEvery"),
-                        choice(
-                            &owner,
-                            options(&[
-                                ("0", t(lang, "notifyOff")),
-                                ("15", t(lang, "notify15")),
-                                ("60", t(lang, "notify60")),
-                                ("360", t(lang, "notify360")),
-                            ]),
-                            |this| this.prefs.notify_minutes.to_string(),
-                            |this, value, cx| {
-                                this.prefs.notify_minutes = value.parse().unwrap_or(0);
-                                this.prefs.save(&state::config_dir());
-                                cx.notify();
-                            },
-                        ),
+                SettingGroup::new()
+                    .item(
+                        SettingItem::new(
+                            text("stEvery"),
+                            choice(
+                                &owner,
+                                options(&[
+                                    ("0", t(lang, "notifyOff")),
+                                    ("15", t(lang, "notify15")),
+                                    ("60", t(lang, "notify60")),
+                                    ("360", t(lang, "notify360")),
+                                ]),
+                                |this| this.prefs.notify_minutes.to_string(),
+                                |this, value, cx| {
+                                    this.prefs.notify_minutes = value.parse().unwrap_or(0);
+                                    this.prefs.save(&state::config_dir());
+                                    cx.notify();
+                                },
+                            ),
+                        )
+                        .description(text("notifyWhat")),
                     )
-                    .description(text("notifyWhat")),
-                ),
+                    .item(
+                        SettingItem::new(
+                            text("stSysNotice"),
+                            switch(
+                                &owner,
+                                |this| !this.prefs.quiet_notices,
+                                |this, on, cx| {
+                                    this.prefs.quiet_notices = !on;
+                                    this.keep(cx);
+                                },
+                            ),
+                        )
+                        .description(text("stSysNoticeNote")),
+                    ),
             );
 
         let binaries: Vec<String> = owner.read(cx).m.data["binaries"]
@@ -465,6 +617,7 @@ impl Render for SettingsView {
             );
 
         let about_note = t(lang, "stAboutNote");
+        let support_label = t(lang, "mnSupport");
         let links = [
             (
                 "mnGuide",
@@ -478,6 +631,14 @@ impl Render for SettingsView {
             .icon(ui::icon("info", 16., cx.theme().foreground))
             .group(SettingGroup::new().item(block(move |cx| {
                 let mut buttons = ui::row().flex_wrap();
+                buttons = buttons.child(
+                    crate::ui::pill("support-open")
+                        .cursor_pointer()
+                        .outline()
+                        .icon(ui::icon("circle-dollar-sign", 14., cx.theme().success))
+                        .label(support_label.clone())
+                        .on_click(|_, _, cx| cx.open_url(menus::SUPPORT)),
+                );
                 for (key, label, url) in links.clone() {
                     buttons = buttons.child(
                         crate::ui::pill(key)
@@ -504,12 +665,15 @@ impl Render for SettingsView {
             .text_color(cx.theme().foreground)
             .child(
                 Settings::new("settings")
-                    .sidebar_width(px(210.))
+                    .searchable(false)
+                    .sidebar_width(px(220.))
                     .default_selected_index(gpui_component::setting::SelectIndex {
                         page_ix: self.page,
                         group_ix: None,
                     })
-                    .pages([general, look, notify, programs, updates, support, about]),
+                    .pages([
+                        general, look, monitoring, connection, notify, programs, updates, about,
+                    ]),
             )
     }
 }

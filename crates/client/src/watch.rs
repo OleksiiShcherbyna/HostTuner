@@ -178,6 +178,25 @@ pub struct Prefs {
     /// SSH tunnels the person keeps.
     #[serde(default)]
     pub tunnels: Vec<crate::tunnels::Saved>,
+    /// Open the server that was open when the program was closed.
+    #[serde(default)]
+    pub reopen_last: bool,
+    #[serde(default)]
+    pub last_server: u64,
+    /// Seconds between readings on Monitoring; 0 is the usual 3.
+    #[serde(default)]
+    pub monitor_every: u32,
+    /// The dots on the network picture stand still.
+    #[serde(default)]
+    pub still_map: bool,
+    /// Seconds to wait for a server, and between "are you there" questions; 0 is the usual 15.
+    #[serde(default)]
+    pub ssh_timeout: u32,
+    #[serde(default)]
+    pub ssh_alive: u32,
+    /// A system notification is not shown, only the mark in the window.
+    #[serde(default)]
+    pub quiet_notices: bool,
 }
 
 pub const CHOICES: [u32; 4] = [0, 15, 60, 360];

@@ -361,7 +361,10 @@ impl Twc {
                 if paused {
                     format!("⏸ {}", self.tr("paused"))
                 } else {
-                    format!("● {}", self.tr("live"))
+                    format!(
+                        "● {}",
+                        self.trf("live", &[("n", self.monitor_every().to_string())])
+                    )
                 },
             ))
             .child(
@@ -374,7 +377,8 @@ impl Twc {
             )
             .child(div().flex_1())
             .children(
-                [(40usize, "win2"), (100, "win5"), (200, "win10")].map(|(n, key)| {
+                [(2usize, "win2"), (5, "win5"), (10, "win10")].map(|(minutes, key)| {
+                    let n = minutes * 60 / self.monitor_every() as usize;
                     ui::button(SharedString::from(format!("monitor-win-{n}")))
                         .label(self.tr(key))
                         .when(window_points == n, |b| b.outline())

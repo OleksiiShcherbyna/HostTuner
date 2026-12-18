@@ -113,10 +113,29 @@ fn options(command: &mut Command, list: &[&str]) {
     }
 }
 
+/// How long to wait for a server to answer, and how often to ask a quiet one if it is alive:
+/// seconds, set from the settings window.
+pub static CONNECT_TIMEOUT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(15);
+pub static KEEP_ALIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(15);
+
 /// Options for every connection.
-const COMMON: [&str; 9] = [
-    "ConnectTimeout=15",
-    "ServerAliveInterval=15",
+fn common() -> Vec<String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut list = vec![
+        format!(
+            "ConnectTimeout={}",
+            CONNECT_TIMEOUT.load(Relaxed).clamp(3, 120)
+        ),
+        format!(
+            "ServerAliveInterval={}",
+            KEEP_ALIVE.load(Relaxed).clamp(5, 120)
+        ),
+    ];
+    list.extend(FIXED.iter().map(|o| (*o).to_owned()));
+    list
+}
+
+const FIXED: [&str; 7] = [
     "ServerAliveCountMax=4",
     "ForwardAgent=no",
     "ForwardX11=no",
@@ -291,11 +310,11 @@ fn build(
     let mut command = base_command();
     command.args([if terminal { "-tt" } else { "-T" }, "-C"]);
     // Every connection refuses forwardings, except the one that exists to hold them.
-    for option in COMMON {
+    for option in common() {
         if forwarding && option.starts_with("ClearAllForwardings") {
             continue;
         }
-        options(&mut command, &[option]);
+        options(&mut command, &[option.as_str()]);
     }
     sharing(&mut command, share);
     options(
@@ -485,7 +504,9 @@ fn scan_into(target: &Target, dir: &Path) -> Result<(String, Vec<String>), Strin
     let file = dir.join("known_hosts");
     let mut command = base_command();
     command.arg("-T");
-    options(&mut command, &COMMON);
+    for option in common() {
+        options(&mut command, &[option.as_str()]);
+    }
     options(
         &mut command,
         &[

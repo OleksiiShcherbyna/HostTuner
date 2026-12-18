@@ -486,7 +486,7 @@ impl Twc {
             )
         };
         let (inbound, outbound) = (theme.primary, theme.warning);
-        let animate = !self.monitor_paused && !dragging;
+        let animate = !self.monitor_paused && !dragging && !self.prefs.still_map;
 
         // The blocks.
         let mut stage = div()
