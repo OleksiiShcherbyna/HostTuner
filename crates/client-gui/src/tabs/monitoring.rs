@@ -224,6 +224,35 @@ impl Twc {
                 .into_any_element(),
         ];
         body.extend(self.status_for(cx, id, &["trend", "trend-on", "trend-off", "trend-read"]));
+        // The other half of watching a server while the window is shut: alerts, on the next tab.
+        let alerts = match self.m.result(id, "alerts").map(|a| a["on"] == true) {
+            Some(on) => ui::row()
+                .child(ui::chip(
+                    if on { theme.success } else { theme.warning },
+                    format!(
+                        "{}: {}",
+                        self.tr("wAlerts"),
+                        self.tr(if on { "auOn" } else { "auOff" })
+                    ),
+                ))
+                .child(
+                    ui::button(SharedString::from(format!("watch-alerts-{id}")))
+                        .label(self.tr("wOpenAlerts"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tab = crate::TABS.iter().position(|t| *t == "alerts").unwrap_or(0);
+                            cx.notify();
+                        })),
+                ),
+            None => ui::row().child(self.action_button(
+                cx,
+                id,
+                "alerts",
+                &self.tr("wLoadAlerts"),
+                json!({}),
+                false,
+            )),
+        };
+        body.push(alerts.into_any_element());
         if let Some(st) = self.m.result(id, "trend").cloned() {
             let on = st["on"] == true;
             let mut line = ui::row().child(ui::chip(
