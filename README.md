@@ -50,6 +50,7 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 - **Events beside the graphs:** what the alerts noticed (a problem, back to normal, an SSH login, a new key) is kept for eight days and listed under the history graphs.
 - **The Overview score** (0 to 100) beside each server in the list, and a Russian/English switch, a password strength bar and a Caps Lock note on the sign-in screen; wrong tries are counted on disk.
 - **Import from PuTTY** sessions together with `~/.ssh/config`.
+- **Drift:** a baseline of users, SSH keys, ports and boot services, and what changed since, in plain words.
 
 ## New in 0.3.14
 

@@ -119,6 +119,7 @@ pub fn run(distro: &str, mode: &str) -> Result<()> {
         "bench" => bench(&vm, &mut log),
         "show" => show(&vm, &mut log),
         "watch" => watch(&vm, &mut log),
+        "drift" => drift(&vm, &mut log),
         _ => bail!("unknown mode"),
     };
     match &result {
@@ -126,6 +127,31 @@ pub fn run(distro: &str, mode: &str) -> Result<()> {
         Err(e) => log.line(&format!("{e:#}")),
     }
     result
+}
+
+/// A baseline, then a new user is told in words.
+fn drift_checks(vm: &Vm, log: &mut Log) -> Result<()> {
+    log.step("drift: a baseline, then a new user and a new port are told in words");
+    need(
+        &vm.sudo("printf 'BASELINE\\n' | ht drift save")?,
+        "baseline saved",
+    )?;
+    need(
+        &vm.sudo("ht drift status | grep -q '\"added\":\\[\\]'")?,
+        "no changes right after the baseline",
+    )?;
+    need(
+        &vm.sudo("useradd -M driftuser && ht drift status | grep -q 'New user: driftuser'; r=$?; userdel driftuser; exit $r")?,
+        "a new user is told as New user",
+    )?;
+    log.pass("drift");
+    Ok(())
+}
+
+/// Only the drift part, for a quicker run.
+fn drift(vm: &Vm, log: &mut Log) -> Result<()> {
+    vm.push(Path::new("target/release/ht"), "/usr/local/bin/ht", "0755")?;
+    drift_checks(vm, log)
 }
 
 /// The two timers (history and alerts) on a real systemd as root: the units start, their services
@@ -179,20 +205,7 @@ fn watch(vm: &Vm, log: &mut Log) -> Result<()> {
     )?;
     log.pass("alerts timer, both sandboxes");
 
-    log.step("drift: a baseline, then a new user and a new port are told in words");
-    need(
-        &vm.sudo("printf 'BASELINE\\n' | ht drift save")?,
-        "baseline saved",
-    )?;
-    need(
-        &vm.sudo("ht drift status | grep -q '\"added\": \\[\\]'")?,
-        "no changes right after the baseline",
-    )?;
-    need(
-        &vm.sudo("useradd -M driftuser && ht drift status | grep -q 'New user: driftuser'; r=$?; userdel driftuser; exit $r")?,
-        "a new user is told as New user",
-    )?;
-    log.pass("drift");
+    drift_checks(vm, log)?;
 
     log.step("switch both off");
     need(
