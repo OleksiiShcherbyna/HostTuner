@@ -779,6 +779,8 @@ impl Twc {
             let kind = if n.note.is_empty() { self.tr("nmKindServer") } else { n.note.clone() };
             let mut card = v_flex()
                 .id("nm-popup")
+                .max_h(px(VIEW_H - 24.))
+                .overflow_y_scroll()
                 .absolute()
                 .top(px(12.))
                 .right(px(12.))
