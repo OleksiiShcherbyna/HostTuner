@@ -221,6 +221,8 @@ pub struct Twc {
     pub net_view: HashMap<u64, tabs::NetView>,
     /// The rail was opened or closed just now: its width glides.
     pub nav_moved: bool,
+    /// Counts openings and closings of folders, so that each opening plays its slide again.
+    pub fold_turns: u32,
     pub tunnel_kind: tw_client::tunnels::Kind,
     pub tunnel_inputs: Option<[Entity<InputState>; 3]>,
     pub tunnel_error: Option<String>,
@@ -454,6 +456,7 @@ impl Twc {
             log_marked: HashSet::new(),
             net_view: HashMap::new(),
             nav_moved: false,
+            fold_turns: 0,
             tunnel_kind: tw_client::tunnels::Kind::Local,
             tunnel_inputs: None,
             tunnel_error: None,
@@ -1729,6 +1732,7 @@ impl Twc {
                     if !this.folded.remove(&name) {
                         this.folded.insert(name.clone());
                     }
+                    this.fold_turns += 1;
                     cx.notify();
                 }))
                 .child(ui::icon(
@@ -1848,9 +1852,16 @@ impl Twc {
                 if members.is_empty() {
                     block = block.child(ui::muted(cx, self.tr("catDrop")).text_xs().pl_5().py_1());
                 }
+                let mut rows = v_flex().w_full().gap_px();
                 for s in members {
-                    block = block.child(self.server_row(s, true, &groups, cx));
+                    rows = rows.child(self.server_row(s, true, &groups, cx));
                 }
+                // The folder's servers slide down into place each time it is opened.
+                block = block.child(rows.with_animation(
+                    gpui::SharedString::from(format!("fold-{g}-{}", self.fold_turns)),
+                    Animation::new(Duration::from_millis(200)).with_easing(gpui::ease_out_quint()),
+                    |d, t| d.opacity(t).mt(px(-8. * (1. - t))),
+                ));
             }
             list = list.child(block);
         }
@@ -2445,8 +2456,10 @@ impl Twc {
                     }))
                     .child(ui::icon(icon, 18., tint))
                     .when(open, |d| {
+                        let moved = self.nav_moved;
                         d.child(
                             div()
+                                .id(("nav-label", index))
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
@@ -2461,7 +2474,17 @@ impl Twc {
                                 } else {
                                     theme.muted_foreground
                                 })
-                                .child(label),
+                                .child(label)
+                                .with_animation(
+                                    ("nav-label-in", index),
+                                    Animation::new(Duration::from_millis(if moved {
+                                        260
+                                    } else {
+                                        1
+                                    }))
+                                    .with_easing(gpui::ease_out_quint()),
+                                    |d, t| d.opacity(((t - 0.35) / 0.65).clamp(0., 1.)),
+                                ),
                         )
                     });
                 // The tile of the open tab lights up softly each time it moves.

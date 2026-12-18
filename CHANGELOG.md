@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Smoother interface**: the servers of a folder slide into place when it opens, and the names in the tab rail fade in as the rail widens.
 - **Sandbox for the timers**: the services of the history and alerts timers run with no new privileges, a read-only file system except `/var/lib/hosttuner`, read-only homes and no access to kernel settings, modules or control groups; the daily check and alerts that send e-mail (the mail program and apt need more) get the lighter set. Mail is passed to `sendmail -i` so that a line with a single dot in a message cannot cut it short. The properties were accepted and the program ran under them in a systemd user manager; not yet on a system manager as root on a real server.
 - **Settings window**: opens in the middle of the program's window (not of the screen), the search field is gone, and the pages are Language and startup, Appearance, Monitoring (reading interval 2-10 s, the dots on the network picture on or off), Connection (how long to wait for a server and how often to check the link, applied to every ssh), Notifications (how often, and system notifications on or off), Server program, Updates, About (with the support button). New: open the last server on start, names in the tab rail.
 
