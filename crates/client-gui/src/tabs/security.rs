@@ -289,6 +289,8 @@ impl Twc {
                         ui::chip(theme.success, self.tr("fixApplied"))
                     } else if met {
                         ui::chip(theme.success, self.tr("fixReady"))
+                    } else if tw_client::i18n::already_done(&s(x, "reason")) {
+                        ui::chip(theme.success, self.tr("fixAlready"))
                     } else {
                         ui::chip(theme.warning, self.tr("fixBlocked"))
                     })
@@ -308,7 +310,7 @@ impl Twc {
                         }
                     });
                 let mut body = vec![header.into_any_element()];
-                if !met {
+                if !met && !tw_client::i18n::already_done(&s(x, "reason")) {
                     body.push(
                         ui::callout(
                             cx,

@@ -58,6 +58,11 @@ pub fn error_text(lang: Lang, message: &str) -> String {
         .unwrap_or_else(|| message.to_owned())
 }
 
+/// True when the refusal only says that the thing is already in the wanted state.
+pub fn already_done(message: &str) -> bool {
+    message.starts_with("Refused: ufw is already on")
+}
+
 /// Why a fix cannot be applied now, in the language of the window. The server sends English
 /// sentences; the known ones are matched by their start and shown from the table, any other
 /// sentence is shown as it came.
