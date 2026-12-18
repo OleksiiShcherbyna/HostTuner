@@ -1,6 +1,7 @@
 //! The first screen: register once, sign in at every start, then the window opens.
 //! The left half is the picture, the right half the form.
 use crate::Twc;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Animation, AnimationExt as _, AppContext as _, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement, Render, StatefulInteractiveElement as _, Styled, StyledImage as _,
@@ -64,8 +65,11 @@ impl Welcome {
                 &state,
                 window,
                 |this: &mut Self, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.submit(window, cx);
+                    match event {
+                        InputEvent::PressEnter { .. } => this.submit(window, cx),
+                        // The strength bar and the Caps Lock note follow each key.
+                        InputEvent::Change => cx.notify(),
+                        _ => {}
                     }
                 },
             )
@@ -96,6 +100,13 @@ impl Welcome {
             fails: 0,
             locked_until: None,
         }
+    }
+
+    fn switch_language(&mut self, lang: Lang, cx: &mut Context<Self>) {
+        self.lang = lang;
+        self.error = None;
+        self.owner.update(cx, |twc, cx| twc.set_language(lang, cx));
+        cx.notify();
     }
 
     fn text(&self, input: &Entity<InputState>, cx: &gpui::App) -> String {
@@ -194,8 +205,33 @@ fn logo(size: f32) -> gpui::Div {
         .child(bar(0.55))
 }
 
+/// 0 to 4: length, and a mix of lower case, upper case, digits and other signs.
+fn strength(password: &str) -> usize {
+    let n = password.chars().count();
+    if n == 0 {
+        return 0;
+    }
+    let kinds = [
+        password.chars().any(|c| c.is_lowercase()),
+        password.chars().any(|c| c.is_uppercase()),
+        password.chars().any(|c| c.is_ascii_digit()),
+        password.chars().any(|c| !c.is_alphanumeric()),
+    ]
+    .iter()
+    .filter(|k| **k)
+    .count();
+    match (n, kinds) {
+        (..8, _) => 1,
+        (8..12, 1..=2) => 2,
+        (8..12, _) => 3,
+        (_, 1) => 2,
+        (_, 2) => 3,
+        _ => 4,
+    }
+}
+
 impl Render for Welcome {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
         let registering = self.registering;
         let accent = rgb(0x818cf8);
@@ -349,12 +385,61 @@ impl Render for Welcome {
                 true,
             ));
         if registering {
+            let level = strength(&self.text(&self.password, cx));
+            let colour = [
+                cx.theme().border,
+                cx.theme().danger,
+                cx.theme().warning,
+                cx.theme().success,
+                cx.theme().success,
+            ][level];
+            let word = [
+                "",
+                "strengthWeak",
+                "strengthFair",
+                "strengthGood",
+                "strengthStrong",
+            ][level];
+            form =
+                form.child(
+                    v_flex()
+                        .gap_1()
+                        .child(h_flex().gap_1().children((1..=4).map(|i| {
+                            div().flex_1().h(px(4.)).rounded_full().bg(if i <= level {
+                                colour
+                            } else {
+                                cx.theme().border
+                            })
+                        })))
+                        .child(div().h(px(16.)).text_xs().text_color(colour).child(
+                            if level == 0 {
+                                String::new()
+                            } else {
+                                t(lang, word)
+                            },
+                        )),
+                );
             form = form.child(labelled(
                 t(lang, "repeatPassword"),
                 &self.repeat,
                 "lock",
                 true,
             ));
+        }
+        if window.capslock().on {
+            form = form.child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .text_xs()
+                    .text_color(cx.theme().warning)
+                    .child(crate::ui::icon(
+                        "arrow-big-up-dash",
+                        14.,
+                        cx.theme().warning,
+                    ))
+                    .child(t(lang, "capsOn")),
+            );
         }
         if let Some(error) = &self.error {
             form = form.child(crate::ui::banner(cx, error.clone(), true));
@@ -421,6 +506,23 @@ impl Render for Welcome {
                 .child(t(lang, "accountNote")),
         );
 
+        let lang_pill = |code: Lang, label: &'static str| {
+            let on = lang == code;
+            crate::ui::pill(label)
+                .cursor_pointer()
+                .small()
+                .when(on, |b| b.outline())
+                .when(!on, |b| b.ghost())
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.switch_language(code, cx)))
+        };
+        let switcher = h_flex()
+            .absolute()
+            .top_5()
+            .right_6()
+            .gap_1()
+            .child(lang_pill(Lang::Ru, "RU"))
+            .child(lang_pill(Lang::En, "EN"));
         let panel = div()
             .id("welcome-form")
             .absolute()
@@ -456,5 +558,6 @@ impl Render for Welcome {
             .text_color(cx.theme().foreground)
             .child(art)
             .child(panel)
+            .child(switcher)
     }
 }
