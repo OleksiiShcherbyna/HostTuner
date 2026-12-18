@@ -29,7 +29,7 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 - **One file.** `ht` is a static binary: no runtime, no libraries.
 - **For people who are not sysadmins too.** Every tab and screen says what it is for.
 
-## On main, not released yet
+## New in 0.3.13
 
 - **Network diagram you can move:** the internet, interfaces, server, Docker networks and containers as an animated block diagram with traffic on the lines. Wheel to zoom, drag the background, drag blocks to rearrange them; a click opens a window with the image, addresses (click to copy), ports, Compose project, what it is joined to and its graph, while related containers stay lit and the rest fades.
 - **Graphs drawn with their figures in place**, and a server list in one style (equal icon buttons, folders, one row of small status pills).
