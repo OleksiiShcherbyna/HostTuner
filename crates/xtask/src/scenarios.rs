@@ -118,6 +118,7 @@ pub fn run(distro: &str, mode: &str) -> Result<()> {
         "tui" => tui_flow(&vm, &mut log),
         "bench" => bench(&vm, &mut log),
         "show" => show(&vm, &mut log),
+        "watch" => watch(&vm, &mut log),
         _ => bail!("unknown mode"),
     };
     match &result {
@@ -125,6 +126,71 @@ pub fn run(distro: &str, mode: &str) -> Result<()> {
         Err(e) => log.line(&format!("{e:#}")),
     }
     result
+}
+
+/// The two timers (history and alerts) on a real systemd as root: the units start, their services
+/// finish without error inside the sandbox, files appear where they should, and switching off
+/// removes what was made.
+fn watch(vm: &Vm, log: &mut Log) -> Result<()> {
+    log.step("install ht, switch the history on, run its service once");
+    vm.push(Path::new("target/release/ht"), "/usr/local/bin/ht", "0755")?;
+    need(
+        &vm.sudo("rm -rf /var/lib/hosttuner /etc/hosttuner")?,
+        "clean start",
+    )?;
+    need(&vm.sudo("printf 'TREND\\n' | ht trend on")?, "history on")?;
+    need(
+        &vm.sudo("systemctl is-active tunewright-trend.timer")?,
+        "history timer is active",
+    )?;
+    need(
+        &vm.sudo("grep -q ProtectSystem=strict /etc/systemd/system/tunewright-trend.service")?,
+        "history service is sandboxed",
+    )?;
+    need(
+        &vm.sudo("systemctl start tunewright-trend.service && test \"$(systemctl show -p Result --value tunewright-trend.service)\" = success && test -s /var/lib/hosttuner/trend.csv")?,
+        "history service ran under the sandbox and wrote its file",
+    )?;
+    log.pass("history timer and sandboxed service");
+
+    log.step("alerts: strict sandbox without e-mail, light sandbox with e-mail");
+    let set = |json: &str| format!("printf '%s\\nALERTS\\n' '{json}' | ht alerts set");
+    need(
+        &vm.sudo(&set(
+            r#"{"telegram_token":"123456:abcdef","telegram_chat":"1","minutes":5}"#,
+        ))?,
+        "alerts on with Telegram",
+    )?;
+    need(
+        &vm.sudo("systemctl is-active tunewright-alerts.timer && grep -q NoNewPrivileges=yes /etc/systemd/system/tunewright-alerts.service && stat -c %a /etc/hosttuner/notify.toml | grep -qx 600")?,
+        "alerts timer active, strict sandbox, secret file mode 600",
+    )?;
+    need(
+        &vm.sudo("systemctl start tunewright-alerts.service; journalctl -u tunewright-alerts.service --no-pager > /tmp/alerts.log; cat /tmp/alerts.log | tail -5; ! grep -Eiq 'read-only file system|permission denied|operation not permitted' /tmp/alerts.log && grep -q 'Not delivered' /tmp/alerts.log")?,
+        "alerts service reached the sending step inside the strict sandbox (the fake token is refused, which is expected)",
+    )?;
+    need(
+        &vm.sudo(&set(r#"{"email":"root@localhost","minutes":5}"#))?,
+        "alerts on with e-mail",
+    )?;
+    need(
+        &vm.sudo("! grep -q ProtectSystem /etc/systemd/system/tunewright-alerts.service && grep -q ProtectKernelTunables=yes /etc/systemd/system/tunewright-alerts.service")?,
+        "e-mail gets the light sandbox",
+    )?;
+    log.pass("alerts timer, both sandboxes");
+
+    log.step("switch both off");
+    need(
+        &vm.sudo("printf 'ALERTS\\n' | ht alerts off")?,
+        "alerts off",
+    )?;
+    need(&vm.sudo("printf 'TREND\\n' | ht trend off")?, "history off")?;
+    need(
+        &vm.sudo("! test -e /etc/systemd/system/tunewright-alerts.timer && ! systemctl is-active --quiet tunewright-trend.timer")?,
+        "timers are gone",
+    )?;
+    log.pass("both switched off");
+    Ok(())
 }
 
 fn swappiness(vm: &Vm) -> Result<String> {
