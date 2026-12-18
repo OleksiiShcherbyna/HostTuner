@@ -860,7 +860,8 @@ impl Twc {
             "compliance",
             cx,
         );
-        Some(div().child(button).into_any_element())
+        // In a row, so that the button keeps its own width instead of filling the card.
+        Some(ui::row().child(button).into_any_element())
     }
 
     /// Shown after a refresh that could not check a repository because of its key.
@@ -892,7 +893,7 @@ impl Twc {
             "refresh",
             cx,
         );
-        body.push(div().child(button).into_any_element());
+        body.push(ui::row().child(button).into_any_element());
         Some(ui::card(cx, None, body).into_any_element())
     }
 }

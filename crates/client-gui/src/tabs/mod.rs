@@ -606,8 +606,23 @@ impl Twc {
         let blocks = vec![Block::Pre(summary)];
         let done: Done = Box::new(move |twc, words, window, cx| {
             let then: Cont = Box::new(move |twc, jobs, window, cx| {
-                if let Some(job) = jobs.first().filter(|j| j["state"] == "done") {
-                    twc.toast(NotificationType::Success, outcome(job), window, cx);
+                match jobs.first() {
+                    Some(job) if job["state"] == "done" => {
+                        let text = outcome(job);
+                        // Never an empty toast: the person must see that it was done.
+                        let text = if text.is_empty() {
+                            twc.tr("doneShort")
+                        } else {
+                            text
+                        };
+                        twc.toast(NotificationType::Success, text, window, cx);
+                    }
+                    // A failure was only in a banner somewhere up the page, out of sight.
+                    Some(job) if job["state"] == "failed" => {
+                        let text = job["error"].as_str().unwrap_or_default().to_owned();
+                        twc.toast(NotificationType::Error, text, window, cx);
+                    }
+                    _ => {}
                 }
                 twc.act(id, then_reload, json!({}), window, cx);
             });
@@ -633,23 +648,26 @@ impl Twc {
         reload: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        ui::button(SharedString::from(key))
-            .label(label)
-            .ghost()
-            .danger()
-            .disabled(self.m.is_busy(id, action))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.confirmed(
-                    id,
-                    action,
-                    word,
-                    params.clone(),
-                    question.clone(),
-                    reload,
-                    window,
-                    cx,
-                )
-            }))
+        ui::row()
+            .child(
+                ui::button(SharedString::from(key))
+                    .label(label)
+                    .ghost()
+                    .danger()
+                    .disabled(self.m.is_busy(id, action))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.confirmed(
+                            id,
+                            action,
+                            word,
+                            params.clone(),
+                            question.clone(),
+                            reload,
+                            window,
+                            cx,
+                        )
+                    })),
+            )
             .into_any_element()
     }
 
@@ -667,21 +685,25 @@ impl Twc {
         reload: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        ui::button(SharedString::from(key))
-            .label(label)
-            .disabled(self.m.is_busy(id, action))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.confirmed(
-                    id,
-                    action,
-                    word,
-                    params.clone(),
-                    question.clone(),
-                    reload,
-                    window,
-                    cx,
-                )
-            }))
+        // In its own row: a button in a column would stretch across the whole card.
+        ui::row()
+            .child(
+                ui::button(SharedString::from(key))
+                    .label(label)
+                    .disabled(self.m.is_busy(id, action))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.confirmed(
+                            id,
+                            action,
+                            word,
+                            params.clone(),
+                            question.clone(),
+                            reload,
+                            window,
+                            cx,
+                        )
+                    })),
+            )
             .into_any_element()
     }
 }
