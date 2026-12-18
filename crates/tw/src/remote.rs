@@ -2095,7 +2095,11 @@ pub fn trend_command(action: TrendAction) -> Result<()> {
             Ok(())
         }
         TrendAction::Read { hours } => {
-            print_json(&json!({"hours": hours, "points": trend::read(hours)}));
+            let events: Vec<_> = tw_engine::alerts::events(hours)
+                .into_iter()
+                .map(|(time, text)| json!({"time": time, "text": text}))
+                .collect();
+            print_json(&json!({"hours": hours, "points": trend::read(hours), "events": events}));
             Ok(())
         }
     }

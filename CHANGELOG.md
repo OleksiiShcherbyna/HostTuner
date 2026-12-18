@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Events**: the alerts timer writes what it noticed (a problem, back to normal, an SSH login, a change) to `/var/lib/hosttuner/events.log`, kept eight days; the history card lists them under the graphs.
 - **Jump server**: a server can be reached through another one (`user@host:port` in the form, ssh `-J`). The jump server is reached by key or agent only: a password is still never given to anything but the server itself. A changed route forgets the typed passwords.
 - Monitoring: the history card also says whether alerts are on and leads to their tab, so both halves of watching a server are seen in one place.
 - Import: the servers of PuTTY's saved sessions (`~/.putty/sessions`) are taken together with `~/.ssh/config`.

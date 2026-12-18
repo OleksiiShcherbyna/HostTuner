@@ -14,6 +14,9 @@ use std::{
 const NOTIFY: &str = "/etc/hosttuner/notify.toml";
 const RULES: &str = "/etc/hosttuner/alerts.toml";
 const STATE: &str = "/var/lib/hosttuner/alerts.json";
+const EVENTS: &str = "/var/lib/hosttuner/events.log";
+/// Events are kept for eight days, like the history.
+const EVENT_KEEP: u64 = 8 * 24 * 3600;
 const SERVICE: &str = "/etc/systemd/system/tunewright-alerts.service";
 const TIMER: &str = "/etc/systemd/system/tunewright-alerts.timer";
 
@@ -430,6 +433,42 @@ fn news(before: &[String], now: &BTreeMap<String, String>) -> Vec<String> {
     new.chain(over).collect()
 }
 
+/// What happened in the last `hours` hours: `(time, text)`, the oldest first.
+pub fn events(hours: u64) -> Vec<(u64, String)> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    parse_events(
+        &fs::read_to_string(EVENTS).unwrap_or_default(),
+        now.saturating_sub(hours.clamp(1, 192) * 3600),
+    )
+}
+
+fn parse_events(text: &str, from: u64) -> Vec<(u64, String)> {
+    text.lines()
+        .filter_map(|l| {
+            let (t, rest) = l.split_once('\t')?;
+            Some((t.parse::<u64>().ok()?, rest.to_owned()))
+        })
+        .filter(|(t, _)| *t >= from)
+        .collect()
+}
+
+/// Adds the lines to the log, one per line, and drops what is older than eight days.
+fn note_events(lines: &[String], time: u64) {
+    let mut all = parse_events(
+        &fs::read_to_string(EVENTS).unwrap_or_default(),
+        time.saturating_sub(EVENT_KEEP),
+    );
+    all.extend(lines.iter().map(|l| (time, l.replace(['\n', '\t'], " "))));
+    let keep = all.len().saturating_sub(500);
+    let text: String = all[keep..]
+        .iter()
+        .map(|(t, l)| format!("{t}\t{l}\n"))
+        .collect();
+    let _ = fs::write(EVENTS, text);
+}
+
 /// One round of the timer. What could not be sent is tried again next time.
 pub fn watch() -> Result<String> {
     let rules = rules();
@@ -481,6 +520,7 @@ pub fn watch() -> Result<String> {
         known,
     };
     write_secret(STATE, &serde_json::to_string(&state)?)?;
+    note_events(&lines, time);
     Ok(if lines.is_empty() {
         "Nothing new.".into()
     } else {
@@ -490,6 +530,14 @@ pub fn watch() -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn events_are_read_back_by_age_and_bad_lines_are_skipped() {
+        let text = "100\tPROBLEM: disk\nnonsense\n200\tBack to normal: disk\nx\ty\n";
+        assert_eq!(super::parse_events(text, 0).len(), 2);
+        let late = super::parse_events(text, 150);
+        assert_eq!(late, vec![(200, "Back to normal: disk".to_owned())]);
+    }
+
     #[test]
     fn the_timer_service_is_sandboxed_and_mail_gets_the_looser_sandbox() {
         let (strict, _) = super::units("/usr/local/bin/ht", 5, false);

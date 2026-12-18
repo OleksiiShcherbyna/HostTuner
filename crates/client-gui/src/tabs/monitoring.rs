@@ -361,6 +361,30 @@ impl Twc {
                 }
             }
         }
+        // What the alerts noticed in the same hours, newest first.
+        if let Some(r) = self.m.result(id, "trend-read").cloned() {
+            let events = list(&r["events"]);
+            if !events.is_empty() {
+                body.push(ui::section(cx, self.tr("trEvents")).into_any_element());
+                for e in events.iter().rev().take(12) {
+                    let bad = e["text"].as_str().is_some_and(|t| t.starts_with("PROBLEM"));
+                    body.push(
+                        ui::row()
+                            .child(ui::chip(
+                                if bad { theme.danger } else { theme.success },
+                                super::stamp(e["time"].as_u64().unwrap_or(0)),
+                            ))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .min_w_0()
+                                    .child(e["text"].as_str().unwrap_or_default().to_owned()),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
         ui::card(cx, Some(self.tr("trTitle")), body).into_any_element()
     }
 
