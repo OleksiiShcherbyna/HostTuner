@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- The confirmation window: the word to type (FIREWALL, BASELINE ...) is now a button, one click puts it into the box.
+- "Cannot be applied now" reasons on the Security tab are shown in the language of the window, and the ufw one now says plainly that the firewall is already on and what to do next.
 - Dependencies: the terminal UI library is updated (ratatui 0.29 to 0.30), which removes two memory-safety advisories in `lru` and an unmaintained `paste`; `cargo audit` on the main workspace is now clean.
 
 - Code audit: every `unsafe` call to the C library is either in the new `sys` module (root check, free disk space) or carries a `SAFETY` comment saying why it is sound; no leaks found (the one deliberate leak is bounded and commented).

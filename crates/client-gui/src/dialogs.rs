@@ -125,13 +125,49 @@ impl Render for Panel {
                 .children(names.iter().map(|n| ui::badge("", n.clone())))
                 .into_any_element(),
         });
-        let words = self.words.iter().map(|(word, input)| {
+        let accent = cx.theme().primary;
+        let words = self.words.iter().enumerate().map(|(i, (word, input))| {
+            // The word to type is a link: one click puts it into the box.
+            let fill = {
+                let (word, input) = (word.clone(), input.clone());
+                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
+                    input.update(cx, |input, cx| input.set_value(word.clone(), window, cx));
+                }
+            };
             v_flex()
                 .gap_1()
-                .child(ui::text(
-                    cx,
-                    tf(lang, "typeWord", &[("word", word.clone())]),
-                ))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(ui::text(
+                            cx,
+                            tf(lang, "typeWord", &[("word", String::new())])
+                                .trim_end()
+                                .to_string(),
+                        ))
+                        .child(
+                            div()
+                                .id(("fill-word", i))
+                                .cursor_pointer()
+                                .px_2()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(accent)
+                                .text_color(accent)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .hover(|d| d.bg(accent.opacity(0.15)))
+                                .tooltip({
+                                    let hint = t(lang, "clickToFill");
+                                    move |window, cx| {
+                                        gpui_component::tooltip::Tooltip::new(hint.clone())
+                                            .build(window, cx)
+                                    }
+                                })
+                                .child(word.clone())
+                                .on_click(fill),
+                        ),
+                )
                 .child(Input::new(input))
         });
         let ready = self.matches(cx);

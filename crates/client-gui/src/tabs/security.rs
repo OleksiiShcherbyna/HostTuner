@@ -309,7 +309,14 @@ impl Twc {
                     });
                 let mut body = vec![header.into_any_element()];
                 if !met {
-                    body.push(ui::callout(cx, theme.warning, s(x, "reason")).into_any_element());
+                    body.push(
+                        ui::callout(
+                            cx,
+                            theme.warning,
+                            tw_client::i18n::reason_text(self.lang(), &s(x, "reason")),
+                        )
+                        .into_any_element(),
+                    );
                 }
                 if !open {
                     // Closed: one line of what it does; everything else behind the button.

@@ -58,6 +58,36 @@ pub fn error_text(lang: Lang, message: &str) -> String {
         .unwrap_or_else(|| message.to_owned())
 }
 
+/// Why a fix cannot be applied now, in the language of the window. The server sends English
+/// sentences; the known ones are matched by their start and shown from the table, any other
+/// sentence is shown as it came.
+pub fn reason_text(lang: Lang, message: &str) -> String {
+    const KNOWN: &[(&str, &str)] = &[
+        (
+            "Refused: there is no other account with sudo",
+            "why_no-admin",
+        ),
+        ("Refused: no account has an SSH key", "why_no-key"),
+        (
+            "Refused: the log shows no successful key login",
+            "why_no-key-login",
+        ),
+        (
+            "Refused: the unattended-upgrades package",
+            "why_no-unattended",
+        ),
+        ("Refused: ufw is not installed", "why_no-ufw"),
+        ("Refused: ufw is already on", "why_ufw-on"),
+        ("Refused: no listening port", "why_no-ports"),
+        ("Refused: the SSH port could not be read", "why_ssh-port"),
+    ];
+    KNOWN
+        .iter()
+        .find(|(start, _)| message.starts_with(start))
+        .map(|(_, key)| t(lang, key))
+        .unwrap_or_else(|| message.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,6 +110,16 @@ mod tests {
             "sudo asks for a password: enter it in the server settings",
         );
         assert!(text.starts_with("sudo спрашивает пароль"));
+    }
+
+    #[test]
+    fn a_known_refusal_is_translated_and_an_unknown_one_is_kept() {
+        let ru = reason_text(
+            Lang::Ru,
+            "Refused: ufw is already on. HostTuner only turns it on.",
+        );
+        assert!(ru.starts_with("Файрвол ufw уже включён"));
+        assert_eq!(reason_text(Lang::Ru, "something else"), "something else");
     }
 
     #[test]
