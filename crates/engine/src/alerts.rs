@@ -113,10 +113,17 @@ fn systemctl(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn units(binary: &str, minutes: u16) -> (String, String) {
+/// `mail` is whether a message may go by e-mail: the mail program needs more than the strict
+/// sandbox allows.
+fn units(binary: &str, minutes: u16, mail: bool) -> (String, String) {
+    let harden = if mail {
+        monitor::HARDEN_LIGHT.to_owned()
+    } else {
+        format!("{}{}", monitor::HARDEN_LIGHT, monitor::HARDEN_STRICT)
+    };
     (
         format!(
-            "[Unit]\nDescription=HostTuner alerts (read-only check)\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart={binary} alerts watch\nNice=10\n"
+            "[Unit]\nDescription=HostTuner alerts (read-only check)\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart={binary} alerts watch\nNice=10\n{harden}"
         ),
         format!(
             "[Unit]\nDescription=HostTuner alerts every {minutes} minutes\n\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec={minutes}min\n\n[Install]\nWantedBy=timers.target\n"
@@ -180,7 +187,8 @@ pub fn set(json: &str) -> Result<String> {
     monitor::only_root_can_change(installed)?;
     write_secret(NOTIFY, &file)?;
     write_secret(RULES, &toml::to_string(&rules)?)?;
-    let (service, timer) = units("/usr/local/bin/ht", rules.minutes);
+    fs::create_dir_all("/var/lib/hosttuner")?;
+    let (service, timer) = units("/usr/local/bin/ht", rules.minutes, !notify.email.is_empty());
     fs::write(SERVICE, service)?;
     fs::write(TIMER, timer)?;
     systemctl(&["daemon-reload"])?;
@@ -482,6 +490,17 @@ pub fn watch() -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_timer_service_is_sandboxed_and_mail_gets_the_looser_sandbox() {
+        let (strict, _) = super::units("/usr/local/bin/ht", 5, false);
+        assert!(strict.contains("ProtectSystem=strict"));
+        assert!(strict.contains("NoNewPrivileges=yes"));
+        assert!(strict.contains("ReadWritePaths=-/var/lib/hosttuner"));
+        let (mail, _) = super::units("/usr/local/bin/ht", 5, true);
+        assert!(mail.contains("ProtectKernelTunables=yes"));
+        assert!(!mail.contains("ProtectSystem") && !mail.contains("NoNewPrivileges"));
+    }
+
     use super::*;
 
     #[test]

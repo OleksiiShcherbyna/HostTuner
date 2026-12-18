@@ -25,9 +25,23 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 
 A server collects trouble quietly: password logins left open, updates waiting, a disk filling with logs, a service that died last week. HostTuner finds it, says in plain words what each thing means, and fixes it one step at a time: **you see what will change, and nothing happens until you type a word.**
 
-- **No agent.** No service is installed on your servers. The window copies `ht` there over your own `ssh` and runs it; a copy stays in `/var/lib/hosttuner/bin`, writable by root only, so the next task starts at once.
-- **One file.** `ht` is a static binary: no runtime, no libraries.
-- **For people who are not sysadmins too.** Every tab and screen says what it is for.
+### Advantages
+
+| | |
+|---|---|
+| **Light** | **No agent, no daemon, no open port.** Nothing sits in the server's memory. The window copies one static `ht` over your own `ssh`, runs it and leaves. Watching while the window is closed (history, alerts) is a systemd timer that starts a read-only check for a few seconds and exits. |
+| **Fast** | One small static binary (no runtime, no libraries) starts at once; a copy stays on the server, so the next task begins without uploading. The window shows the last data immediately, draws its own graphs and diagram, and opens all the tabs of a server in one pass. |
+| **Safe** | Every change shows what it will do and waits for a typed word; security fixes can be rolled back, and network and SSH changes undo themselves unless you confirm from a new session. Secrets stay out of the process list and are kept in files only root can read. The timers run in a systemd sandbox (see below). |
+| **Convenient** | One window for many servers: folders, side-by-side comparison, rolling updates that stop on the first failure, a command palette (`⌘K`), English and Russian, and the same work in a terminal (`sudo ht`) on a server with no screen. |
+| **Simple** | Every tab says what it is for, risks are explained in plain words, and the first start is: add a server, compare the key, read the overview. No configuration file to write. |
+
+### How HostTuner protects your server
+
+- Connections use your system OpenSSH and your `~/.ssh/config`; host keys are checked and shown for you to compare. No password is ever put on a command line.
+- The copy of `ht` on the server lives where only root can write, and a timer refuses to run a file someone else could replace.
+- The Telegram token goes to `curl` on its standard input (never into the process list) and rests in `/etc/hosttuner/notify.toml`, mode 600, root only. Addresses and tokens are checked for unexpected characters before use.
+- The timers' services run with `NoNewPrivileges`, a read-only file system but for `/var/lib/hosttuner`, read-only home folders, and no access to kernel settings or modules. When alerts go by e-mail the mail program needs more, so that service gets the lighter sandbox.
+- Only files with our own mark are ever changed or removed; everything else on the server is left alone. Removing the alerts or the history deletes the timer and its unit files.
 
 ## New in 0.3.13
 

@@ -168,7 +168,7 @@ pub fn send(notify: &Notify, text: &str) -> Result<Vec<&'static str>> {
     }
     if !notify.email.is_empty() {
         let mut mail = Command::new("sendmail");
-        mail.args(["--", &notify.email]);
+        mail.args(["-i", "--", &notify.email]);
         let result = feed(
             mail,
             format!("To: {}\nSubject: HostTuner check\n\n{text}\n", notify.email),
@@ -206,10 +206,19 @@ pub fn load_notify() -> Result<Notify> {
     Notify::parse(&fs::read_to_string(CONFIG)?)
 }
 
+/// What a timer's service may not do. It only reads, so it gets no way to change the kernel,
+/// the control groups or other users' temporary files.
+pub const HARDEN_LIGHT: &str = "PrivateTmp=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\nLockPersonality=yes\nRestrictRealtime=yes\n";
+
+/// The same, and nothing new can be gained (no setuid), the disk is read-only but for the
+/// folder of our own notes, and homes cannot be changed. Not for a service that sends mail
+/// (the mail program is setgid and writes its spool) or runs apt (it writes its lists).
+pub const HARDEN_STRICT: &str = "NoNewPrivileges=yes\nRestrictSUIDSGID=yes\nProtectSystem=strict\nReadWritePaths=-/var/lib/hosttuner\nProtectHome=read-only\n";
+
 pub fn units(binary: &str) -> (String, String) {
     (
         format!(
-            "[Unit]\nDescription=HostTuner daily check (read-only)\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart={binary} check --notify\nNice=10\n"
+            "[Unit]\nDescription=HostTuner daily check (read-only)\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart={binary} check --notify\nNice=10\n{HARDEN_LIGHT}"
         ),
         "[Unit]\nDescription=Run the HostTuner check every day\n\n[Timer]\nOnCalendar=daily\nRandomizedDelaySec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n".to_owned(),
     )

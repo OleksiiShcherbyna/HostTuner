@@ -227,9 +227,14 @@ pub fn enable() -> Result<String> {
         fs::copy(&binary, &next)?;
         fs::rename(&next, installed)?;
     }
+    fs::create_dir_all("/var/lib/hosttuner")?;
     fs::write(
         SERVICE,
-        "[Unit]\nDescription=HostTuner history (one light reading)\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/ht trend sample\nNice=15\n",
+        format!(
+            "[Unit]\nDescription=HostTuner history (one light reading)\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/ht trend sample\nNice=15\n{}{}",
+            crate::monitor::HARDEN_LIGHT,
+            crate::monitor::HARDEN_STRICT
+        ),
     )?;
     fs::write(
         TIMER,
