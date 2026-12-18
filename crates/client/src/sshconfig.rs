@@ -13,6 +13,59 @@ pub struct Entry {
     pub jump: bool,
 }
 
+/// One PuTTY saved session (`~/.putty/sessions/NAME`, lines `Key=value`). Only SSH sessions with
+/// a host are taken. The file name is the session name, with `%20` and the like for odd signs.
+pub fn parse_putty(file_name: &str, text: &str) -> Option<Entry> {
+    let mut e = Entry {
+        name: unescape(file_name),
+        ..Entry::default()
+    };
+    let mut ssh = true;
+    for line in text.lines() {
+        let Some((key, value)) = line.trim().split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key {
+            "HostName" => e.host = value.to_owned(),
+            "UserName" => e.user = value.to_owned(),
+            "PortNumber" => e.port = value.parse().ok().filter(|p| *p != 0),
+            "PublicKeyFile" => e.key_path = value.to_owned(),
+            "Protocol" => ssh = value == "ssh",
+            "ProxyHost" if !value.is_empty() => e.jump = true,
+            _ => {}
+        }
+    }
+    // `user@host` is allowed in the host field.
+    if let Some((user, host)) = e.host.clone().split_once('@') {
+        if e.user.is_empty() {
+            e.user = user.to_owned();
+        }
+        e.host = host.to_owned();
+    }
+    (ssh && !e.host.is_empty() && e.name != "Default Settings").then_some(e)
+}
+
+/// `%20` and friends back to the signs they stand for.
+fn unescape(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len() + 0
+            && let Ok(v) = u8::from_str_radix(&name[i + 1..i + 3], 16)
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 pub fn parse(text: &str, home: &str) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
     // Lines before the first `Host` and inside `Host *` apply to everyone: kept as defaults.
@@ -94,6 +147,18 @@ pub fn parse(text: &str, home: &str) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_putty_session_gives_host_user_port_and_key() {
+        let text = "Protocol=ssh\nHostName=deploy@10.1.2.3\nPortNumber=2200\nPublicKeyFile=C:\\k\\id.ppk\n";
+        let e = parse_putty("web%20one", text).unwrap();
+        assert_eq!(
+            (e.name.as_str(), e.host.as_str(), e.user.as_str(), e.port),
+            ("web one", "10.1.2.3", "deploy", Some(2200))
+        );
+        assert!(parse_putty("telnet", "Protocol=telnet\nHostName=h\n").is_none());
+        assert!(parse_putty("Default%20Settings", "HostName=h\n").is_none());
+    }
 
     #[test]
     fn plain_entries_are_read_and_the_rest_is_left() {

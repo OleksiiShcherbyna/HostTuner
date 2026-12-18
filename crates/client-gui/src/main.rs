@@ -1470,19 +1470,34 @@ impl Twc {
         cx.notify();
     }
 
-    /// Takes the servers of `~/.ssh/config` that are not in the list yet.
+    /// Takes the servers of `~/.ssh/config` and of PuTTY's saved sessions that are not in the
+    /// list yet.
     pub fn import_ssh_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let home = std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE"))
             .unwrap_or_default();
-        let path = std::path::Path::new(&home).join(".ssh/config");
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let home_dir = std::path::Path::new(&home);
+        let mut found = std::fs::read_to_string(home_dir.join(".ssh/config"))
+            .map(|text| tw_client::sshconfig::parse(&text, &home))
+            .unwrap_or_default();
+        if let Ok(dir) = std::fs::read_dir(home_dir.join(".putty/sessions")) {
+            for file in dir.flatten() {
+                let name = file.file_name().to_string_lossy().into_owned();
+                if let Some(e) = std::fs::read_to_string(file.path())
+                    .ok()
+                    .and_then(|text| tw_client::sshconfig::parse_putty(&name, &text))
+                {
+                    found.push(e);
+                }
+            }
+        }
+        if found.is_empty() {
             let message = self.tr("importNone");
             self.toast(NotificationType::Warning, message, window, cx);
             return;
-        };
+        }
         let (mut added, mut skipped) = (0, 0);
-        for e in tw_client::sshconfig::parse(&text, &home) {
+        for e in found {
             let known = self.m.servers().iter().any(|s| {
                 s["host"].as_str() == Some(e.host.as_str())
                     && (e.user.is_empty() || s["user"].as_str() == Some(e.user.as_str()))
