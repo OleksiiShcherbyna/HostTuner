@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.14
+- The Mac window is built and attached by the release workflow itself, with its checksum in SHA256SUMS. Before, the checksum was missing, so the in-app update on a Mac could not install and opened the release page instead.
 - CI: the window check installs the system libraries it needs (it failed on a missing fontconfig).
 - **Smoother interface**: the servers of a folder slide into place when it opens, and the names in the tab rail fade in as the rail widens.
 - **Sandbox for the timers**: the services of the history and alerts timers run with no new privileges, a read-only file system except `/var/lib/hosttuner`, read-only homes and no access to kernel settings, modules or control groups; the daily check and alerts that send e-mail (the mail program and apt need more) get the lighter set. Mail is passed to `sendmail -i` so that a line with a single dot in a message cannot cut it short. The properties were accepted and the program ran under them in a systemd user manager; not yet on a system manager as root on a real server.
