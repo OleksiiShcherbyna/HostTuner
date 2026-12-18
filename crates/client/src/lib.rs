@@ -64,3 +64,22 @@ mod qr_tests {
         assert!(super::qr_modules(&"x".repeat(5000)).is_none());
     }
 }
+
+/// A number from 0 to 100 for how a server stands, from what the overview counted: each problem
+/// takes 12, each warning 4, waiting security updates 3 each (up to 15), a needed reboot 5.
+pub fn score(problems: u64, warnings: u64, security_updates: u64, reboot: bool) -> u8 {
+    let lost =
+        problems * 12 + warnings * 4 + (security_updates * 3).min(15) + if reboot { 5 } else { 0 };
+    100u64.saturating_sub(lost) as u8
+}
+
+#[cfg(test)]
+mod score_tests {
+    #[test]
+    fn a_clean_server_scores_100_and_trouble_takes_points_off() {
+        assert_eq!(super::score(0, 0, 0, false), 100);
+        assert_eq!(super::score(1, 2, 0, false), 80);
+        assert_eq!(super::score(0, 0, 10, true), 80);
+        assert_eq!(super::score(20, 0, 0, false), 0);
+    }
+}

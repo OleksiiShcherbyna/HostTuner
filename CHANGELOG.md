@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- **Security score** 0-100 beside each server in the list (a problem takes 12 points, a warning 4, waiting security updates up to 15, a needed reboot 5).
+- Wrong sign-in tries are counted on disk: closing the program no longer gives the tries back.
+
 ## 0.3.14
 - The Mac window is built and attached by the release workflow itself, with its checksum in SHA256SUMS. Before, the checksum was missing, so the in-app update on a Mac could not install and opened the release page instead.
 - CI: the window check installs the system libraries it needs (it failed on a missing fontconfig).

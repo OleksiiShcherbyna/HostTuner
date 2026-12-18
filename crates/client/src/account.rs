@@ -226,8 +226,78 @@ pub fn verify(dir: &Path, login: &str, password: &str) -> Result<(), &'static st
     }
 }
 
+// ---- wrong tries are counted on disk, so that closing the program does not start again at zero
+
+fn tries_file(dir: &Path) -> PathBuf {
+    dir.join("sign-in-tries.json")
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// How long a wrong try makes a person wait: nothing for the first two, then 1, 2, 4 ... 30 s.
+pub fn wait_after(fails: u32) -> u64 {
+    if fails < 3 {
+        0
+    } else {
+        (1u64 << (fails - 3).min(5)).min(30)
+    }
+}
+
+/// Seconds still to wait before the next try (0 when free to try).
+pub fn locked_for(dir: &Path) -> u64 {
+    let Some(v) = std::fs::read_to_string(tries_file(dir))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
+        return 0;
+    };
+    let fails = v["fails"].as_u64().unwrap_or(0) as u32;
+    let at = v["at"].as_u64().unwrap_or(0);
+    (at + wait_after(fails)).saturating_sub(now())
+}
+
+pub fn note_failure(dir: &Path) -> u32 {
+    let fails = std::fs::read_to_string(tries_file(dir))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["fails"].as_u64())
+        .unwrap_or(0) as u32
+        + 1;
+    let _ = std::fs::write(
+        tries_file(dir),
+        json!({"fails": fails, "at": now()}).to_string(),
+    );
+    fails
+}
+
+pub fn clear_failures(dir: &Path) {
+    let _ = std::fs::remove_file(tries_file(dir));
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn waiting_grows_from_the_third_wrong_try_and_survives_a_restart() {
+        assert_eq!(super::wait_after(2), 0);
+        assert_eq!(super::wait_after(3), 1);
+        assert_eq!(super::wait_after(5), 4);
+        assert_eq!(super::wait_after(40), 30);
+        let d = std::env::temp_dir().join(format!("twc-tries-{}", crate::random_hex(4)));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(super::locked_for(&d), 0);
+        for _ in 0..6 {
+            super::note_failure(&d);
+        }
+        assert!(super::locked_for(&d) > 0);
+        super::clear_failures(&d);
+        assert_eq!(super::locked_for(&d), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     use super::*;
 
     fn dir(name: &str) -> PathBuf {

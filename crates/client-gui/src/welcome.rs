@@ -14,10 +14,7 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{path::PathBuf, time::Duration};
 use tw_client::{
     account,
     i18n::{Lang, t, tf},
@@ -36,8 +33,6 @@ pub struct Welcome {
     forgot: bool,
     remember: bool,
     art: std::sync::Arc<gpui::Image>,
-    fails: u32,
-    locked_until: Option<Instant>,
 }
 
 impl Welcome {
@@ -97,8 +92,6 @@ impl Welcome {
                 gpui::ImageFormat::Png,
                 include_bytes!("../assets/welcome.png").to_vec(),
             )),
-            fails: 0,
-            locked_until: None,
         }
     }
 
@@ -121,10 +114,8 @@ impl Welcome {
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let login = self.text(&self.login, cx);
         let password = self.text(&self.password, cx);
-        if let Some(until) = self.locked_until
-            && Instant::now() < until
-        {
-            let left = (until - Instant::now()).as_secs() + 1;
+        let left = account::locked_for(&self.dir);
+        if left > 0 && !self.registering {
             self.error = Some(tf(self.lang, "waitSeconds", &[("n", left.to_string())]));
             cx.notify();
             return;
@@ -137,6 +128,7 @@ impl Welcome {
         };
         match result {
             Ok(()) => {
+                account::clear_failures(&self.dir);
                 if self.remember {
                     // Failing to keep it only means the form returns next time.
                     let _ = account::remember(&self.dir);
@@ -145,12 +137,8 @@ impl Welcome {
             }
             Err(key) => {
                 if !self.registering {
-                    // 1, 2, 4 … 30 seconds after each wrong answer from the third on.
-                    self.fails += 1;
-                    if self.fails >= 3 {
-                        let wait = (1u64 << (self.fails - 3).min(5)).min(30);
-                        self.locked_until = Some(Instant::now() + Duration::from_secs(wait));
-                    }
+                    // Counted on disk: closing the program does not give the tries back.
+                    account::note_failure(&self.dir);
                     self.password
                         .update(cx, |s, cx| s.set_value("", window, cx));
                 }

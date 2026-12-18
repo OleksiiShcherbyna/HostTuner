@@ -2621,6 +2621,19 @@ fn summary_chips(server: &Value, lang: Lang, cx: &App) -> Vec<(&'static str, gpu
     if s["reboot"] == true {
         out.push(("rotate-cw", theme.warning, String::new()));
     }
+    // One number for the whole picture.
+    let points = tw_client::score(
+        p,
+        w,
+        s["security"].as_u64().unwrap_or(0),
+        s["reboot"] == true,
+    );
+    let tint = match points {
+        90.. => theme.success,
+        70..=89 => theme.warning,
+        _ => theme.danger,
+    };
+    out.insert(0, ("gauge", tint, points.to_string()));
     out
 }
 
