@@ -5,7 +5,7 @@ use gpui::{
     Stateful, Styled, canvas, div, point, px, relative,
 };
 use gpui_component::{
-    ActiveTheme, Sizable as _, button::Button, h_flex, scroll::ScrollableElement,
+    ActiveTheme, Sizable as _, button::{Button, ButtonVariants as _}, h_flex, scroll::ScrollableElement,
     tag::Tag, v_flex,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +17,47 @@ use tw_client::loglevel::Level;
 /// Every button of the program starts here: a contour pill, as in the reference picture.
 pub fn pill(id: impl Into<ElementId>) -> Button {
     Button::new(id).rounded(px(14.))
+}
+
+/// The one size of an icon-only button in the side panel and the toolbars: a 28 px square.
+pub const ICON_BUTTON: f32 = 28.;
+
+/// An icon-only button, always the same size, with its hint. `on` draws it as switched on.
+pub fn icon_button(
+    cx: &App,
+    id: impl Into<ElementId>,
+    name: &str,
+    tip: impl Into<SharedString>,
+    on: bool,
+) -> Button {
+    let theme = cx.theme();
+    pill(id)
+        .cursor_pointer()
+        .ghost()
+        .w(px(ICON_BUTTON))
+        .h(px(ICON_BUTTON))
+        .rounded(px(ICON_BUTTON / 2.))
+        .when(on, |b| b.bg(theme.primary.opacity(0.18)))
+        .icon(icon(name, 15., if on { theme.primary } else { theme.muted_foreground }))
+        .tooltip(tip)
+}
+
+/// A small fact for a card: an icon and a figure on a soft ground of one colour. All of them
+/// have the same height, so that a row of them stays one row.
+pub fn stat(name: &str, color: gpui::Hsla, text: impl Into<SharedString>) -> Div {
+    let text: SharedString = text.into();
+    h_flex()
+        .h(px(20.))
+        .px(px(7.))
+        .gap(px(4.))
+        .items_center()
+        .rounded_full()
+        .bg(color.opacity(0.14))
+        .text_size(px(11.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(color)
+        .child(icon(name, 12., color))
+        .when(!text.is_empty(), |d| d.child(text))
 }
 
 pub fn button(id: impl Into<ElementId>) -> Button {
@@ -602,6 +643,8 @@ pub fn ring(cx: &App, share: f32, value: impl Into<SharedString>, color: gpui::H
         .child(
             div()
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full()
                 .flex()
                 .items_center()

@@ -3,6 +3,7 @@
 // Without this Windows opens a console beside the window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod alerts_tab;
+mod chart;
 mod compose_tab;
 mod dialogs;
 mod files_tab;
@@ -216,8 +217,8 @@ pub struct Twc {
     pub shown_log: HashMap<u64, String>,
     /// Journals narrowed to the marked lines.
     pub log_marked: HashSet<u64>,
-    /// The block of the network picture that is chosen, per server.
-    pub net_sel: HashMap<u64, String>,
+    /// How the network picture of each server is seen: zoom, shift, moved blocks, the window.
+    pub net_view: HashMap<u64, tabs::NetView>,
     /// The rail was opened or closed just now: its width glides.
     pub nav_moved: bool,
     pub tunnel_kind: tw_client::tunnels::Kind,
@@ -451,7 +452,7 @@ impl Twc {
             file_views: HashMap::new(),
             shown_log: HashMap::new(),
             log_marked: HashSet::new(),
-            net_sel: HashMap::new(),
+            net_view: HashMap::new(),
             nav_moved: false,
             tunnel_kind: tw_client::tunnels::Kind::Local,
             tunnel_inputs: None,
@@ -1551,11 +1552,7 @@ impl Twc {
         let (owner, lang) = (cx.entity(), self.m.lang);
         let group = s["group"].as_str().unwrap_or_default().to_owned();
         let categories = categories.to_vec();
-        let menu = crate::ui::pill(("move", id))
-            .cursor_pointer()
-            .ghost()
-            .xsmall()
-            .label("⋯")
+        let menu = ui::icon_button(cx, ("move", id), "ellipsis", self.tr("catMove"), false)
             .dropdown_menu(move |mut menu, _, _| {
                 menu = menu.label(t(lang, "catMove"));
                 for name in categories.iter().map(String::as_str).chain([""]) {
@@ -1651,8 +1648,8 @@ impl Twc {
                     .child(ui::muted(cx, address).text_xs().truncate())
                     .when(!chips.is_empty(), |d| {
                         d.child(
-                            h_flex().gap_1().flex_wrap().pt_1().children(
-                                chips.iter().map(|(color, text)| ui::chip(*color, text.clone())),
+                            h_flex().gap_1().pt_1p5().children(
+                                chips.iter().map(|(name, color, text)| ui::stat(name, *color, text.clone())),
                             ),
                         )
                     }),
@@ -1703,13 +1700,16 @@ impl Twc {
                     }
                     cx.notify();
                 }))
-                .child(
-                    div()
-                        .w(px(10.))
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(if folded { "▸" } else { "▾" }),
-                )
+                .child(ui::icon(
+                    if folded { "chevron-right" } else { "chevron-down" },
+                    14.,
+                    cx.theme().muted_foreground,
+                ))
+                .child(ui::icon(
+                    if folded { "folder" } else { "folder-open" },
+                    15.,
+                    cx.theme().primary,
+                ))
                 .child(
                     h_flex()
                         .flex_1()
@@ -1726,9 +1726,14 @@ impl Twc {
                         )
                         .child(
                             div()
+                                .h(px(18.))
+                                .min_w(px(18.))
                                 .px_1p5()
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .rounded_full()
-                                .text_xs()
+                                .text_size(px(11.))
                                 .bg(cx.theme().muted_foreground.opacity(0.15))
                                 .text_color(cx.theme().muted_foreground)
                                 .child(ids.len().to_string()),
@@ -1740,24 +1745,14 @@ impl Twc {
                         .opacity(0.)
                         .group_hover("group-head", |d| d.opacity(1.))
                         .child(
-                            crate::ui::pill(gpui::SharedString::from(format!("gedit-{g}")))
-                                .cursor_pointer()
-                                .ghost()
-                                .xsmall()
-                                .icon(ui::icon("pencil", 12., cx.theme().muted_foreground))
-                                .tooltip(self.tr("catRename"))
+                            ui::icon_button(cx, gpui::SharedString::from(format!("gedit-{g}")), "pencil", self.tr("catRename"), false)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.ask_category(Some(renamed.clone()), window, cx);
                                 })),
                         )
                         .child(
-                            crate::ui::pill(gpui::SharedString::from(format!("gdel-{g}")))
-                                .cursor_pointer()
-                                .ghost()
-                                .xsmall()
-                                .icon(ui::icon("trash-2", 12., cx.theme().muted_foreground))
-                                .tooltip(self.tr("catDelete"))
+                            ui::icon_button(cx, gpui::SharedString::from(format!("gdel-{g}")), "trash-2", self.tr("catDelete"), false)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     let done = this.m.app.change_category(&removed, None);
@@ -1866,13 +1861,7 @@ impl Twc {
                     )
                     .child(div().flex_1())
                     .child(
-                        crate::ui::pill("select-mode")
-                            .cursor_pointer()
-                            .ghost()
-                            .xsmall()
-                            .when(self.select_mode, |b| b.outline())
-                            .icon(ui::icon("check", 14., cx.theme().foreground))
-                            .tooltip(self.tr("selectServers"))
+                        ui::icon_button(cx, "select-mode", "list-checks", self.tr("selectServers"), self.select_mode)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.select_mode = !this.select_mode;
                                 if !this.select_mode {
@@ -1886,33 +1875,19 @@ impl Twc {
                             })),
                     )
                     .child(
-                        crate::ui::pill("import-ssh")
-                            .cursor_pointer()
-                            .ghost()
-                            .xsmall()
-                            .icon(ui::icon("download", 14., cx.theme().foreground))
-                            .tooltip(self.tr("importSsh"))
+                        ui::icon_button(cx, "import-ssh", "download", self.tr("importSsh"), false)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.import_ssh_config(window, cx)
                             })),
                     )
                     .child(
-                        crate::ui::pill("add-category")
-                            .cursor_pointer()
-                            .ghost()
-                            .xsmall()
-                            .icon(ui::icon("folder-plus", 14., cx.theme().foreground))
-                            .tooltip(self.tr("catNew"))
+                        ui::icon_button(cx, "add-category", "folder-plus", self.tr("catNew"), false)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.ask_category(None, window, cx)
                             })),
                     )
                     .child(
-                        crate::ui::pill("add-server")
-                            .cursor_pointer()
-                            .ghost()
-                            .xsmall()
-                            .label("+")
+                        ui::icon_button(cx, "add-server", "plus", self.tr("addServer"), false)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 ServerForm::open(this, None, window, cx)
                             })),
@@ -2515,7 +2490,8 @@ pub fn outcome(job: &Value) -> String {
 
 /// `2 problems · 3 updates` for the list of servers.
 /// The few facts shown under a server's name, each as a small coloured label.
-fn summary_chips(server: &Value, lang: Lang, cx: &App) -> Vec<(gpui::Hsla, String)> {
+fn summary_chips(server: &Value, lang: Lang, cx: &App) -> Vec<(&'static str, gpui::Hsla, String)> {
+    let _ = lang;
     let s = &server["summary"];
     if s.is_null() {
         return Vec::new();
@@ -2527,19 +2503,19 @@ fn summary_chips(server: &Value, lang: Lang, cx: &App) -> Vec<(gpui::Hsla, Strin
         s["warnings"].as_u64().unwrap_or(0),
     );
     if p > 0 {
-        out.push((theme.danger, format!("! {p}")));
+        out.push(("circle-alert", theme.danger, p.to_string()));
     } else if w > 0 {
-        out.push((theme.warning, format!("▲ {w}")));
+        out.push(("triangle-alert", theme.warning, w.to_string()));
     } else {
-        out.push((theme.success, "✓".to_owned()));
+        out.push(("circle-check", theme.success, String::new()));
     }
     if let Some(n) = s["security"].as_u64().filter(|n| *n > 0) {
-        out.push((theme.danger, format!("{n} {}", t(lang, "security"))));
+        out.push(("shield-alert", theme.danger, n.to_string()));
     } else if let Some(n) = s["updates"].as_u64().filter(|n| *n > 0) {
-        out.push((theme.warning, format!("↑ {n}")));
+        out.push(("arrow-up", theme.warning, n.to_string()));
     }
     if s["reboot"] == true {
-        out.push((theme.warning, format!("⟳ {}", t(lang, "reboot"))));
+        out.push(("rotate-cw", theme.warning, String::new()));
     }
     out
 }

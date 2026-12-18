@@ -289,7 +289,7 @@ impl Twc {
                         div()
                             .w_full()
                             .h(px(120.))
-                            .child(percent_chart(series(key), chart_id, color, "%", Some(100.)))
+                            .child(percent_chart(&theme, series(key), chart_id, color, "%", Some(100.)))
                             .into_any_element(),
                     );
                 }
@@ -299,6 +299,10 @@ impl Twc {
     }
 
     pub(crate) fn monitor_tab(&mut self, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        #[cfg(feature = "shots")]
+        if let Some(card) = crate::shots::map_only(self, id, cx) {
+            return vec![card];
+        }
         let (cpu_c, mem_c, net_c, io_c, conn_c, load_c) = (
             gpui::rgb(0x86b4e3).into(),
             gpui::rgb(0xb7a8e3).into(),
@@ -307,6 +311,7 @@ impl Twc {
             gpui::rgb(0x98cfae).into(),
             gpui::rgb(0xe3a5c3).into(),
         );
+        let theme = cx.theme().clone();
         let paused = self.monitor_paused;
         let window_points = self.monitor_window;
         let head = ui::row()
@@ -451,7 +456,7 @@ impl Twc {
                 format!("{} · {cpus}", self.tr("mCpu")),
                 format!("{:.0}%", last.cpu),
                 vec![],
-                percent_chart(one(|p| p.cpu), "g-cpu", cpu_c, "%", Some(100.)),
+                percent_chart(&theme, one(|p| p.cpu), "g-cpu", cpu_c, "%", Some(100.)),
             ),
             self.graph_card(
                 cx,
@@ -465,7 +470,7 @@ impl Twc {
                     gib(mem_total)
                 ),
                 vec![],
-                percent_chart(one(|p| p.mem), "g-mem", mem_c, "%", Some(100.)),
+                percent_chart(&theme, one(|p| p.mem), "g-mem", mem_c, "%", Some(100.)),
             ),
             self.graph_card(
                 cx,
@@ -479,6 +484,7 @@ impl Twc {
                 ),
                 vec![(net_c, self.tr("received")), (io_c, self.tr("sent"))],
                 duo_chart(
+                    &theme,
                     two(|p| p.rx, |p| p.tx),
                     "g-net",
                     (net_c, io_c),
@@ -497,6 +503,7 @@ impl Twc {
                 ),
                 vec![(io_c, self.tr("readLbl")), (cpu_c, self.tr("writeLbl"))],
                 duo_chart(
+                    &theme,
                     two(|p| p.read, |p| p.write),
                     "g-disk",
                     (io_c, cpu_c),
@@ -515,7 +522,7 @@ impl Twc {
                     load[2].as_f64().unwrap_or(0.0)
                 ),
                 vec![],
-                percent_chart(one(|p| p.load), "g-load", load_c, "", None),
+                percent_chart(&theme, one(|p| p.load), "g-load", load_c, "", None),
             ),
             self.graph_card(
                 cx,
@@ -524,7 +531,7 @@ impl Twc {
                 self.tr("mConns"),
                 format!("{}", last.conns as u64),
                 vec![],
-                percent_chart(one(|p| p.conns), "g-conns", conn_c, "", None),
+                percent_chart(&theme, one(|p| p.conns), "g-conns", conn_c, "", None),
             ),
         ];
         out.push(

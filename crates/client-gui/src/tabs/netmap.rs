@@ -4,11 +4,88 @@
 //! numbers and its graph.
 use super::*;
 use crate::monitor::{LinkRate, rate};
-use gpui::{Animation, AnimationExt as _, PathBuilder, canvas, point, relative};
+use gpui::{
+    Animation, AnimationExt as _, Bounds, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PathBuilder, Pixels, ScrollEvent, canvas, point,
+};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 const NODE_W: f32 = 148.;
 const NODE_H: f32 = 50.;
 const ROW: f32 = 66.;
+/// How far apart the columns stand, and how many containers make one stack.
+const COLUMN: f32 = 230.;
+const STACK: usize = 8;
+const VIEW_H: f32 = 460.;
+
+/// What the pointer is doing with the picture.
+enum Drag {
+    Pan { last: (f32, f32), moved: f32 },
+    Node { key: String, last: (f32, f32), moved: f32 },
+}
+
+/// How one server's picture is seen: the zoom, the shift, the blocks that were moved by hand
+/// and the block whose window is open.
+pub struct NetView {
+    /// Until the first touch the picture is scaled to show everything.
+    fit: bool,
+    zoom: f32,
+    pan: (f32, f32),
+    fitted: (f32, (f32, f32)),
+    /// Centres of blocks moved by hand, in the picture's own units.
+    pos: HashMap<String, (f32, f32)>,
+    homes: HashMap<String, (f32, f32)>,
+    drag: Option<Drag>,
+    popup: Option<String>,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl Default for NetView {
+    fn default() -> Self {
+        NetView {
+            fit: true,
+            zoom: 1.,
+            pan: (0., 0.),
+            fitted: (1., (0., 0.)),
+            pos: HashMap::new(),
+            homes: HashMap::new(),
+            drag: None,
+            popup: None,
+            bounds: Rc::new(Cell::new(Bounds::default())),
+        }
+    }
+}
+
+impl NetView {
+    /// The first touch fixes the scaled view, so that it can be moved from there.
+    fn freeze(&mut self) {
+        if self.fit {
+            (self.zoom, self.pan) = self.fitted;
+            self.fit = false;
+        }
+    }
+
+    /// Opens the window of a block (for the pictures).
+    #[cfg(feature = "shots")]
+    pub(crate) fn open(&mut self, key: &str) {
+        self.popup = Some(key.to_owned());
+    }
+
+    fn size(&self) -> (f32, f32) {
+        let b = self.bounds.get();
+        let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+        (if w > 100. { w } else { 900. }, if h > 100. { h } else { VIEW_H })
+    }
+
+    /// Zoom by `factor` about the point `at` of the picture window.
+    fn zoom_at(&mut self, at: (f32, f32), factor: f32) {
+        self.freeze();
+        let z = (self.zoom * factor).clamp(0.12, 3.0);
+        let world = ((at.0 - self.pan.0) / self.zoom, (at.1 - self.pan.1) / self.zoom);
+        self.pan = (at.0 - world.0 * z, at.1 - world.1 * z);
+        self.zoom = z;
+    }
+}
 
 #[derive(Clone)]
 struct Node {
@@ -31,9 +108,6 @@ struct Edge {
     fwd: f64,
     back: f64,
 }
-
-/// Where the middle of a column stands across the width.
-const COLUMNS: [f32; 5] = [0.085, 0.29, 0.50, 0.71, 0.915];
 
 /// The blocks and the lines between them, from the last reading.
 fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
@@ -142,22 +216,27 @@ fn layout(links: &[LinkRate], server_name: &str) -> (Vec<Node>, Vec<Edge>) {
     (nodes, edges)
 }
 
-/// Where the middle of a block is, from the top of the picture: columns are centred.
-fn centres(nodes: &[Node]) -> (Vec<f32>, f32) {
+/// Where each block stands at first, by its middle: columns left to right, a long column of
+/// containers broken into stacks of eight.
+fn homes(nodes: &[Node]) -> Vec<(f32, f32)> {
     let mut count = [0usize; 5];
     for n in nodes {
         count[n.col] = count[n.col].max(n.row + 1);
     }
-    let tallest = count.iter().copied().max().unwrap_or(1).max(1);
-    let height = tallest as f32 * ROW + 20.;
-    let ys = nodes
+    nodes
         .iter()
         .map(|n| {
-            let m = count[n.col] as f32;
-            height / 2. + (n.row as f32 - (m - 1.) / 2.) * ROW
+            let (stack, row, rows) = if n.col == 4 {
+                let stack = n.row / STACK;
+                (stack, n.row % STACK, (count[4] - stack * STACK).min(STACK))
+            } else {
+                (0, n.row, count[n.col])
+            };
+            let x = n.col as f32 * COLUMN + stack as f32 * (NODE_W + 24.);
+            let y = (row as f32 - (rows as f32 - 1.) / 2.) * ROW;
+            (x, y)
         })
-        .collect();
-    (ys, height)
+        .collect()
 }
 
 /// Dots on a line for a speed: none when quiet, up to eight when busy.
@@ -199,7 +278,74 @@ fn stroke(a: gpui::Point<gpui::Pixels>, b: gpui::Point<gpui::Pixels>, width: f32
     }
 }
 
+/// The graph of a block: what it received and sent a second, the last readings.
+fn history(series: &crate::monitor::Series, n: &Node) -> Vec<(f64, f64)> {
+    if n.key == "server" || n.key == "internet" {
+        series.points.iter().map(|p| (p.rx, p.tx)).collect()
+    } else if let Some(h) = series.link_history.get(&n.key) {
+        h.iter().copied().collect()
+    } else if let Some(network) = n.key.strip_prefix("net:") {
+        // A network is the sum of its containers.
+        let members: Vec<&LinkRate> = series
+            .links
+            .iter()
+            .filter(|l| l.kind == "container" && l.network == network)
+            .collect();
+        let len = members
+            .iter()
+            .filter_map(|m| series.link_history.get(&m.name).map(|h| h.len()))
+            .max()
+            .unwrap_or(0);
+        (0..len)
+            .map(|i| {
+                members.iter().fold((0., 0.), |a, m| {
+                    let h = series.link_history.get(&m.name);
+                    let at = h.and_then(|h| h.len().checked_sub(len - i).and_then(|k| h.get(k)));
+                    let (r, t) = at.copied().unwrap_or((0., 0.));
+                    (a.0 + r, a.1 + t)
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
 impl Twc {
+    /// The button came up: a block that was not moved is a click on it, the empty ground is
+    /// a click that closes the window.
+    fn net_release(&mut self, id: u64, cx: &mut Context<Self>) {
+        let v = self.net_view.entry(id).or_default();
+        match v.drag.take() {
+            Some(Drag::Node { key, moved, .. }) if moved < 4. => v.popup = Some(key),
+            Some(Drag::Pan { moved, .. }) if moved < 4. => v.popup = None,
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// A round button over the picture.
+    fn net_button(
+        &self,
+        id: u64,
+        key: &'static str,
+        icon: &'static str,
+        tip: String,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut NetView) + 'static,
+    ) -> AnyElement {
+        ui::pill(SharedString::from(format!("nm-{key}-{id}")))
+            .ghost()
+            .small()
+            .icon(ui::icon(icon, 15., cx.theme().foreground))
+            .tooltip(tip)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                act(this.net_view.entry(id).or_default());
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     pub(crate) fn net_map_card(&mut self, id: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
         let series = self.series.get(&id)?;
         if series.links.is_empty() {
@@ -214,138 +360,429 @@ impl Twc {
         }
         let theme = cx.theme().clone();
         let name = self.m.name(id);
-        let (nodes, edges) = layout(&series.links, &name);
-        let (ys, height) = centres(&nodes);
-        let selected = self
-            .net_sel
-            .get(&id)
-            .filter(|k| nodes.iter().any(|n| &n.key == *k))
-            .cloned()
-            .unwrap_or_else(|| "server".into());
-        let animate = !self.monitor_paused;
+        #[cfg(feature = "shots")]
+        let links = crate::shots::demo_links(&series.links);
+        #[cfg(not(feature = "shots"))]
+        let links = series.links.clone();
+        let (nodes, edges) = layout(&links, &name);
+        let home = homes(&nodes);
+        let (zoom, pan, popup, centres, bounds_cell, dragging) = {
+            let view = self.net_view.entry(id).or_default();
+            view.homes = nodes
+                .iter()
+                .zip(&home)
+                .map(|(n, h)| (n.key.clone(), *h))
+                .collect();
+            if view.popup.as_ref().is_some_and(|k| !nodes.iter().any(|n| &n.key == k)) {
+                view.popup = None;
+            }
+            let centres: Vec<(f32, f32)> = nodes
+                .iter()
+                .zip(&home)
+                .map(|(n, h)| view.pos.get(&n.key).copied().unwrap_or(*h))
+                .collect();
+            let (vw, vh) = view.size();
+            let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+            for c in &centres {
+                x0 = x0.min(c.0 - NODE_W / 2.);
+                x1 = x1.max(c.0 + NODE_W / 2.);
+                y0 = y0.min(c.1 - NODE_H / 2.);
+                y1 = y1.max(c.1 + NODE_H / 2.);
+            }
+            let fz = ((vw - 48.) / (x1 - x0))
+                .min((vh - 48.) / (y1 - y0))
+                .clamp(0.12, 1.2);
+            let fp = (
+                vw / 2. - fz * (x0 + x1) / 2.,
+                vh / 2. - fz * (y0 + y1) / 2.,
+            );
+            view.fitted = (fz, fp);
+            let (zoom, pan) = if view.fit { (fz, fp) } else { (view.zoom, view.pan) };
+            (
+                zoom,
+                pan,
+                view.popup.clone(),
+                centres,
+                view.bounds.clone(),
+                view.drag.is_some(),
+            )
+        };
+        let (inbound, outbound) = (theme.primary, theme.warning);
+        let animate = !self.monitor_paused && !dragging;
 
         // The blocks.
-        let mut stage = div().relative().w_full().h(px(height));
-        for (i, n) in nodes.iter().enumerate() {
-            let on = n.key == selected;
-            let key = n.key.clone();
-            let kind_color = if n.up { theme.foreground } else { theme.muted_foreground };
-            stage = stage.child(
-                div()
-                    .id(SharedString::from(format!("nm-{id}-{}", n.key)))
+        let mut stage = div()
+            .id(("nm-stage", id))
+            .relative()
+            .w_full()
+            .h(px(VIEW_H))
+            .overflow_hidden()
+            .rounded_xl()
+            .border_1()
+            .border_color(theme.border.opacity(0.6))
+            .bg(theme.background)
+            .child(
+                canvas(move |b, _, _| bounds_cell.set(b), |_, _, _, _| ())
                     .absolute()
-                    .left(relative(COLUMNS[n.col]))
-                    .ml(px(-NODE_W / 2.))
-                    .top(px(ys[i] - NODE_H / 2.))
-                    .w(px(NODE_W))
-                    .h(px(NODE_H))
-                    .px_3()
-                    .py_1p5()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(if on { theme.primary } else { theme.border })
-                    .bg(if on {
-                        theme.primary.opacity(0.14)
-                    } else {
-                        theme.background
-                    })
-                    .cursor_pointer()
-                    .hover(|d| d.border_color(theme.primary.opacity(0.7)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.net_sel.insert(id, key.clone());
-                        cx.notify();
-                    }))
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .child(
-                                div()
-                                    .size(px(6.))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(if n.up { theme.success } else { theme.muted_foreground }),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .text_color(kind_color)
-                                    .child(n.label.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(format!("↓ {}  ↑ {}", short(n.rx), short(n.tx))),
-                    ),
-            );
-        }
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    let v = this.net_view.entry(id).or_default();
+                    v.freeze();
+                    v.drag = Some(Drag::Pan {
+                        last: (f32::from(e.position.x), f32::from(e.position.y)),
+                        moved: 0.,
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                let v = this.net_view.entry(id).or_default();
+                if v.drag.is_none() {
+                    return;
+                }
+                if e.pressed_button != Some(MouseButton::Left) {
+                    v.drag = None;
+                    cx.notify();
+                    return;
+                }
+                let now = (f32::from(e.position.x), f32::from(e.position.y));
+                let zoom = v.zoom;
+                match v.drag.take() {
+                    Some(Drag::Pan { last, moved }) => {
+                        let d = (now.0 - last.0, now.1 - last.1);
+                        v.pan = (v.pan.0 + d.0, v.pan.1 + d.1);
+                        v.drag = Some(Drag::Pan { last: now, moved: moved + d.0.abs() + d.1.abs() });
+                    }
+                    Some(Drag::Node { key, last, moved }) => {
+                        let d = (now.0 - last.0, now.1 - last.1);
+                        let at = v.homes.get(&key).copied().unwrap_or((0., 0.));
+                        let p = v.pos.entry(key.clone()).or_insert(at);
+                        *p = (p.0 + d.0 / zoom, p.1 + d.1 / zoom);
+                        v.drag = Some(Drag::Node {
+                            key,
+                            last: now,
+                            moved: moved + d.0.abs() + d.1.abs(),
+                        });
+                    }
+                    None => {}
+                }
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseUpEvent, _, cx| this.net_release(id, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseUpEvent, _, cx| this.net_release(id, cx)),
+            )
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                cx.stop_propagation();
+                let v = this.net_view.entry(id).or_default();
+                let origin = v.bounds.get().origin;
+                let at = (f32::from(e.position.x - origin.x), f32::from(e.position.y - origin.y));
+                let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
+                v.zoom_at(at, (dy * 0.0025).exp());
+                cx.notify();
+            }));
 
-        // The lines and the dots, painted under the blocks and moving with `t`.
-        let (inbound, outbound) = (theme.primary, theme.warning);
+        // The lines and the dots, under the blocks and moving with `t`.
+        let hot = popup
+            .as_ref()
+            .and_then(|k| nodes.iter().position(|n| &n.key == k));
         let track = theme.border;
         let picture = {
-            let (nodes, edges, ys) = (nodes.clone(), edges.clone(), ys.clone());
+            let (edges, centres) = (edges.clone(), centres.clone());
             move |t: f32| {
-                let (nodes, edges, ys) = (nodes.clone(), edges.clone(), ys.clone());
+                let (edges, centres) = (edges.clone(), centres.clone());
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
-                        let at = |i: usize, right: bool| {
-                            let n = &nodes[i];
-                            let x = bounds.origin.x
-                                + bounds.size.width * COLUMNS[n.col]
-                                + px(if right { NODE_W / 2. } else { -NODE_W / 2. });
-                            point(x, bounds.origin.y + px(ys[i]))
+                        let at = |i: usize| {
+                            point(
+                                bounds.origin.x + px(pan.0 + centres[i].0 * zoom),
+                                bounds.origin.y + px(pan.1 + centres[i].1 * zoom),
+                            )
                         };
                         for e in &edges {
-                            let (a, b) = (at(e.from, true), at(e.to, false));
-                            stroke(a, b, 1., track, window);
+                            let (a, b) = (at(e.from), at(e.to));
+                            let touches = hot.is_some_and(|h| h == e.from || h == e.to);
+                            stroke(a, b, 1., if touches { track.opacity(1.) } else { track.opacity(0.7) }, window);
+                            let (dx, dy) = (f32::from(b.x - a.x), f32::from(b.y - a.y));
+                            let len = (dx * dx + dy * dy).sqrt().max(1.);
+                            let (nx, ny) = (-dy / len, dx / len);
                             for (flow, lane, color, forward) in
                                 [(e.fwd, -3.0_f32, inbound, true), (e.back, 3.0, outbound, false)]
                             {
-                                let (a, b) = (
-                                    point(a.x, a.y + px(lane)),
-                                    point(b.x, b.y + px(lane)),
-                                );
                                 let n = dots(flow);
                                 if n == 0 {
                                     continue;
                                 }
-                                stroke(a, b, width_for(flow), color.opacity(0.35), window);
+                                let off = point(px(nx * lane * zoom), px(ny * lane * zoom));
+                                let (a, b) = (a + off, b + off);
+                                stroke(a, b, width_for(flow) * zoom.clamp(0.6, 1.4), color.opacity(if touches { 0.5 } else { 0.32 }), window);
                                 for k in 0..n {
                                     let mut u = (t + k as f32 / n as f32).fract();
                                     if !forward {
                                         u = 1. - u;
                                     }
                                     let c = point(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u);
-                                    circle(c, 2.6, color, window);
+                                    circle(c, 2.6 * zoom.clamp(0.6, 1.4), color, window);
                                 }
                             }
                         }
                     },
                 )
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full()
             }
         };
-        let stage = if animate {
-            stage
-                .with_animation(
-                    SharedString::from(format!("nm-anim-{id}")),
-                    Animation::new(Duration::from_millis(2800)).repeat(),
-                    move |d, t| d.child(picture(t)),
-                )
-                .into_any_element()
+        let lines = div().absolute().top_0().left_0().size_full();
+        stage = if animate {
+            stage.child(lines.with_animation(
+                SharedString::from(format!("nm-anim-{id}")),
+                Animation::new(Duration::from_millis(2800)).repeat(),
+                move |d, t| d.child(picture(t)),
+            ))
         } else {
-            stage.child(picture(0.)).into_any_element()
+            stage.child(lines.child(picture(0.)))
         };
+        for (i, n) in nodes.iter().enumerate() {
+            let on = popup.as_deref() == Some(n.key.as_str());
+            let key = n.key.clone();
+            let (cxp, cyp) = centres[i];
+            let (w, h) = (NODE_W * zoom, NODE_H * zoom);
+            let (left, top) = (pan.0 + cxp * zoom - w / 2., pan.1 + cyp * zoom - h / 2.);
+            let title = (12.5_f32 * zoom).clamp(7., 22.);
+            let small = (10.5_f32 * zoom).clamp(6., 18.);
+            let text_on = zoom >= 0.34;
+            stage = stage.child(
+                div()
+                    .id(SharedString::from(format!("nm-{id}-{}", n.key)))
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(w))
+                    .h(px(h))
+                    .px(px(10. * zoom))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .overflow_hidden()
+                    .rounded(px(12. * zoom))
+                    .border_1()
+                    .border_color(if on { theme.primary } else { theme.border })
+                    .bg(if on {
+                        theme.primary.opacity(0.14).blend(theme.background)
+                    } else {
+                        theme.sidebar
+                    })
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(theme.primary.opacity(0.7)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let v = this.net_view.entry(id).or_default();
+                            v.freeze();
+                            v.drag = Some(Drag::Node {
+                                key: key.clone(),
+                                last: (f32::from(e.position.x), f32::from(e.position.y)),
+                                moved: 0.,
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .when(text_on, |d| {
+                        d.child(
+                            h_flex()
+                                .gap(px(6. * zoom))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .size(px((6.0_f32 * zoom).max(4.)))
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(if n.up { theme.success } else { theme.muted_foreground }),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(title))
+                                        .text_color(if n.up { theme.foreground } else { theme.muted_foreground })
+                                        .child(n.label.clone()),
+                                ),
+                        )
+                        .when(zoom >= 0.5, |d| {
+                            d.child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(small))
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("↓ {}  ↑ {}", short(n.rx), short(n.tx))),
+                            )
+                        })
+                    })
+                    .when(!text_on, |d| {
+                        d.items_center().child(
+                            div()
+                                .size(px((10.0_f32 * zoom).max(5.)))
+                                .rounded_full()
+                                .bg(if n.up { theme.success } else { theme.muted_foreground }),
+                        )
+                    }),
+            );
+        }
 
-        let mut body = vec![
+        // Zoom and the way back, over the corner.
+        let controls = h_flex()
+            .absolute()
+            .left(px(12.))
+            .bottom(px(12.))
+            .gap_1()
+            .p_1()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border.opacity(0.6))
+            .bg(theme.sidebar)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(self.net_button(id, "in", "plus", self.tr("nmZoomIn"), cx, |v| {
+                let (w, h) = v.size();
+                v.zoom_at((w / 2., h / 2.), 1.3);
+            }))
+            .child(self.net_button(id, "out", "minus", self.tr("nmZoomOut"), cx, |v| {
+                let (w, h) = v.size();
+                v.zoom_at((w / 2., h / 2.), 1. / 1.3);
+            }))
+            .child(self.net_button(id, "fit", "maximize", self.tr("nmFit"), cx, |v| v.fit = true))
+            .child(self.net_button(id, "reset", "rotate-ccw", self.tr("nmReset"), cx, |v| {
+                v.pos.clear();
+                v.fit = true;
+            }));
+        stage = stage.child(controls);
+
+        // The window of a block: its numbers, who it is joined to and its graph.
+        if let Some(n) = popup
+            .as_ref()
+            .and_then(|k| nodes.iter().find(|n| &n.key == k))
+        {
+            let at = nodes.iter().position(|m| m.key == n.key).unwrap_or(0);
+            let joined: Vec<String> = edges
+                .iter()
+                .filter_map(|e| {
+                    if e.from == at {
+                        Some(nodes[e.to].label.clone())
+                    } else if e.to == at {
+                        Some(nodes[e.from].label.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let more = joined.len().saturating_sub(5);
+            let mut joined_text = joined.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+            if more > 0 {
+                joined_text.push_str(&format!(" +{more}"));
+            }
+            let totals = series
+                .links
+                .iter()
+                .find(|l| l.name == n.key)
+                .map(|l| (l.rx_total, l.tx_total));
+            let data: Vec<(usize, f64, f64)> = history(series, n)
+                .iter()
+                .enumerate()
+                .map(|(i, (r, t))| (i, *r, *t))
+                .collect();
+            let kind = if n.note.is_empty() { self.tr("nmKindServer") } else { n.note.clone() };
+            let mut card = v_flex()
+                .id("nm-popup")
+                .absolute()
+                .top(px(12.))
+                .right(px(12.))
+                .w(px(330.))
+                .gap_3()
+                .p_4()
+                .rounded_xl()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.sidebar)
+                .shadow_lg()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .size(px(8.))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(if n.up { theme.success } else { theme.muted_foreground }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_base()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(n.label.clone()),
+                        )
+                        .child(ui::chip(theme.muted_foreground, kind))
+                        .child(
+                            ui::pill("nm-close")
+                                .ghost()
+                                .xsmall()
+                                .icon(ui::icon("x", 14., theme.muted_foreground))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.net_view.entry(id).or_default().popup = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(ui::chip(inbound, format!("↓ {}", rate(n.rx))))
+                        .child(ui::chip(outbound, format!("↑ {}", rate(n.tx)))),
+                );
+            if let Some((r, t)) = totals {
+                card = card.child(ui::muted(
+                    cx,
+                    self.trf("nmTotals", &[("rx", human(r)), ("tx", human(t))]),
+                ));
+            }
+            if !joined.is_empty() {
+                card = card.child(
+                    v_flex()
+                        .gap_1()
+                        .child(ui::label(cx, self.tr("nmJoined")))
+                        .child(ui::muted(cx, joined_text)),
+                );
+            }
+            if data.len() > 1 {
+                card = card.child(duo_chart(
+                    &theme,
+                    data,
+                    "g-netmap",
+                    (inbound, outbound),
+                    (self.tr("nmIn"), self.tr("nmOut")),
+                ));
+            }
+            stage = stage.child(card);
+        }
+
+        let body = vec![
             ui::muted(cx, self.tr("nmNote")).into_any_element(),
             h_flex()
                 .gap_4()
@@ -354,82 +791,12 @@ impl Twc {
                 .child(legend(inbound, self.tr("nmIn")))
                 .child(legend(outbound, self.tr("nmOut")))
                 .into_any_element(),
-            stage,
+            stage.into_any_element(),
         ];
-
-        // The numbers and the graph of the chosen block.
-        if let Some(n) = nodes.iter().find(|n| n.key == selected) {
-            let series = self.series.get(&id)?;
-            let total = |key: &str| -> Option<(u64, u64)> {
-                series
-                    .links
-                    .iter()
-                    .find(|l| l.name == key)
-                    .map(|l| (l.rx_total, l.tx_total))
-            };
-            let mut facts = ui::row()
-                .child(ui::chip(inbound, format!("↓ {}", rate(n.rx))))
-                .child(ui::chip(outbound, format!("↑ {}", rate(n.tx))));
-            if let Some((r, t)) = total(&n.key) {
-                facts = facts.child(ui::muted(
-                    cx,
-                    self.trf("nmTotals", &[("rx", human(r)), ("tx", human(t))]),
-                ));
-            }
-            body.push(ui::divider(cx).into_any_element());
-            body.push(
-                ui::row()
-                    .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(n.label.clone()))
-                    .child(ui::muted(cx, n.note.clone()))
-                    .into_any_element(),
-            );
-            body.push(facts.into_any_element());
-            let history: Vec<(f64, f64)> = if n.key == "server" || n.key == "internet" {
-                series.points.iter().map(|p| (p.rx, p.tx)).collect()
-            } else if let Some(h) = series.link_history.get(&n.key) {
-                h.iter().copied().collect()
-            } else if let Some(network) = n.key.strip_prefix("net:") {
-                // A network is the sum of its containers.
-                let members: Vec<&LinkRate> = series
-                    .links
-                    .iter()
-                    .filter(|l| l.kind == "container" && l.network == network)
-                    .collect();
-                let len = members
-                    .iter()
-                    .filter_map(|m| series.link_history.get(&m.name).map(|h| h.len()))
-                    .max()
-                    .unwrap_or(0);
-                (0..len)
-                    .map(|i| {
-                        members.iter().fold((0., 0.), |a, m| {
-                            let h = series.link_history.get(&m.name);
-                            let at = h.and_then(|h| h.len().checked_sub(len - i).and_then(|k| h.get(k)));
-                            let (r, t) = at.copied().unwrap_or((0., 0.));
-                            (a.0 + r, a.1 + t)
-                        })
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            if history.len() > 1 {
-                let data: Vec<(usize, f64, f64)> = history
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (r, t))| (i, *r, *t))
-                    .collect();
-                body.push(duo_chart(
-                    data,
-                    "g-netmap",
-                    (inbound, outbound),
-                    (self.tr("nmIn"), self.tr("nmOut")),
-                ));
-            }
-        }
         Some(ui::card(cx, Some(self.tr("nmTitle")), body).into_any_element())
     }
 }
+
 
 fn legend(color: gpui::Hsla, text: String) -> gpui::Div {
     h_flex()
@@ -492,9 +859,7 @@ mod tests {
         assert!(!edges.iter().any(|e| e.from == 0 && e.to == idx("wg0")));
         // A container on the host network hangs on the server itself.
         assert!(edges.iter().any(|e| e.from == idx("server") && e.to == idx("proxy")));
-        let (ys, height) = centres(&nodes);
-        assert_eq!(ys.len(), nodes.len());
-        assert!(height >= ROW);
+        assert_eq!(homes(&nodes).len(), nodes.len());
     }
 
     #[test]

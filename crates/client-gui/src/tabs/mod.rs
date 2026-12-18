@@ -1,6 +1,7 @@
 //! What each tab of a server shows and does. A port of the first (web) interface, tab by tab.
 mod backup;
 mod netmap;
+pub(crate) use netmap::NetView;
 mod containers;
 mod diagnose;
 mod disk;
@@ -523,64 +524,41 @@ type Div2 = gpui::Div;
 // ---------------------------------------------------------------- monitoring and containers
 
 fn percent_chart(
+    cx: &gpui_component::Theme,
     data: Vec<(usize, f64)>,
-    id: &'static str,
+    _id: &'static str,
     color: gpui::Hsla,
     unit: &'static str,
     top: Option<f64>,
 ) -> gpui::AnyElement {
-    use gpui_component::chart::AreaChart;
-    let fill = gpui::linear_gradient(
-        180.,
-        gpui::linear_color_stop(color.opacity(0.35), 0.),
-        gpui::linear_color_stop(color.opacity(0.02), 1.),
-    );
-    let last = data.len().saturating_sub(1);
-    let mut chart = AreaChart::new(data)
-        .id(id)
-        .x(move |(i, _)| format!("-{}s", (last - i) as u64 * crate::monitor::EVERY))
-        .y(|(_, v)| *v)
-        .stroke(color)
-        .fill(fill)
-        .natural()
-        .x_axis(false)
-        .tooltip_value(move |_, _, v| format!("{v:.1}{unit}").into());
-    if let Some(top) = top {
-        chart = chart.y_domain(0., top);
+    let _ = unit;
+    let values = data.into_iter().map(|(_, v)| v).collect();
+    let line = crate::chart::Line { values, color };
+    match top {
+        Some(_) => crate::chart::area(cx, vec![line], top, |v| format!("{v:.0}%"), 140.),
+        None => crate::chart::area(cx, vec![line], None, |v| format!("{}", v.round()), 140.),
     }
-    div().h(px(140.)).w_full().child(chart).into_any_element()
 }
 
 fn duo_chart(
+    cx: &gpui_component::Theme,
     data: Vec<(usize, f64, f64)>,
-    id: &'static str,
+    _id: &'static str,
     colors: (gpui::Hsla, gpui::Hsla),
-    names: (String, String),
+    _names: (String, String),
 ) -> gpui::AnyElement {
-    use gpui_component::chart::AreaChart;
-    let fill = |c: gpui::Hsla| {
-        gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(c.opacity(0.30), 0.),
-            gpui::linear_color_stop(c.opacity(0.02), 1.),
-        )
-    };
-    let last = data.len().saturating_sub(1);
-    let chart = AreaChart::new(data)
-        .id(id)
-        .x(move |(i, _, _)| format!("-{}s", (last - i) as u64 * crate::monitor::EVERY))
-        .y(|(_, a, _)| *a)
-        .stroke(colors.0)
-        .fill(fill(colors.0))
-        .name(names.0)
-        .y(|(_, _, b)| *b)
-        .stroke(colors.1)
-        .fill(fill(colors.1))
-        .name(names.1)
-        .natural()
-        .x_axis(false)
-        .tooltip_value(|_, _, v| crate::monitor::rate(v).into());
-    div().h(px(140.)).w_full().child(chart).into_any_element()
+    let a = data.iter().map(|d| d.1).collect();
+    let b = data.iter().map(|d| d.2).collect();
+    crate::chart::area(
+        cx,
+        vec![
+            crate::chart::Line { values: a, color: colors.0 },
+            crate::chart::Line { values: b, color: colors.1 },
+        ],
+        None,
+        crate::monitor::rate,
+        140.,
+    )
 }
 
 const TOOLS: [&str; 8] = [
