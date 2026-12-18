@@ -8,7 +8,7 @@
 - Monitoring: the history card also says whether alerts are on and leads to their tab, so both halves of watching a server are seen in one place.
 - Import: the servers of PuTTY's saved sessions (`~/.putty/sessions`) are taken together with `~/.ssh/config`.
 - `cargo xtask vm <distro> watch`: the history and alerts timers on a real systemd as root in a disposable VM (units start, services run under the sandbox, secret file mode 600, light sandbox with e-mail, everything removed on switching off). It passed on Ubuntu 24.04.
-- **Security score** 0-100 beside each server in the list (a problem takes 12 points, a warning 4, waiting security updates up to 15, a needed reboot 5).
+- The score of the Overview is shown beside each server in the list (one number, one formula).
 - Wrong sign-in tries are counted on disk: closing the program no longer gives the tries back.
 
 ## 0.3.14

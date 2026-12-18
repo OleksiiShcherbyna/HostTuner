@@ -48,7 +48,7 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 - **Reached through another server:** a "through a server first" field in the server form (`user@host:port`, ssh `-J`). The jump server is reached by key or agent only; a password goes to the target server and nothing else.
 - **More ways to be told, and when not to:** a chat webhook (Slack, Discord, Mattermost) and ntfy beside Telegram and e-mail, quiet hours (findings are held and told afterwards), and an alert when the newest backup is older than N days.
 - **Events beside the graphs:** what the alerts noticed (a problem, back to normal, an SSH login, a new key) is kept for eight days and listed under the history graphs.
-- **A score from 0 to 100** beside each server in the list, and a Russian/English switch, a password strength bar and a Caps Lock note on the sign-in screen; wrong tries are counted on disk.
+- **The Overview score** (0 to 100) beside each server in the list, and a Russian/English switch, a password strength bar and a Caps Lock note on the sign-in screen; wrong tries are counted on disk.
 - **Import from PuTTY** sessions together with `~/.ssh/config`.
 
 ## New in 0.3.14

@@ -1164,6 +1164,7 @@ fn summarize(overview: &Value) -> Value {
         "updates": overview["updates"].as_array().map(Vec::len),
         "security": count("updates", "security", json!(true)),
         "reboot": overview["reboot_required"],
+        "score": overview["score"],
         "services": overview["services"].as_array().map(Vec::len),
     })
 }
