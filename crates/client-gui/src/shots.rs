@@ -3,6 +3,8 @@
 use crate::{TABS, Twc};
 use gpui::{Context, Window};
 
+use crate::dialogs;
+
 impl Twc {
     pub fn show_for_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(what) = std::env::var("TWC_SHOW") else {
@@ -14,6 +16,18 @@ impl Twc {
             let page = rest.parse().unwrap_or(0);
             cx.spawn_in(window, async move |view, cx| {
                 let _ = view.update_in(cx, |this, _, cx| this.open_settings(page, cx));
+            })
+            .detach();
+            return;
+        }
+        if what == "add" {
+            cx.spawn_in(window, async move |view, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                let _ = view.update_in(cx, |this, window, cx| {
+                    dialogs::ServerForm::open(this, None, window, cx)
+                });
             })
             .detach();
             return;

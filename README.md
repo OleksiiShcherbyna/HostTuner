@@ -43,6 +43,20 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 - The timers' services run with `NoNewPrivileges`, a read-only file system but for `/var/lib/hosttuner`, read-only home folders, and no access to kernel settings or modules. When alerts go by e-mail the mail program needs more, so that service gets the lighter sandbox.
 - Only files with our own mark are ever changed or removed; everything else on the server is left alone. Removing the alerts or the history deletes the timer and its unit files.
 
+## On main, not released yet
+
+- **Reached through another server:** a "through a server first" field in the server form (`user@host:port`, ssh `-J`). The jump server is reached by key or agent only; a password goes to the target server and nothing else.
+- **More ways to be told, and when not to:** a chat webhook (Slack, Discord, Mattermost) and ntfy beside Telegram and e-mail, quiet hours (findings are held and told afterwards), and an alert when the newest backup is older than N days.
+- **Events beside the graphs:** what the alerts noticed (a problem, back to normal, an SSH login, a new key) is kept for eight days and listed under the history graphs.
+- **A score from 0 to 100** beside each server in the list, and a Russian/English switch, a password strength bar and a Caps Lock note on the sign-in screen; wrong tries are counted on disk.
+- **Import from PuTTY** sessions together with `~/.ssh/config`.
+
+## New in 0.3.14
+
+- **A settings window** that opens over the middle of the program, without a search box: language and start-up (open the last server, tab names), appearance, monitoring (how often to read, whether the dots move), connection (how long to wait, how often to check the link), notifications, the server program, updates and about.
+- **The timers run in a sandbox** (no new privileges, a read-only file system but for `/var/lib/hosttuner`, no kernel settings), and the history and alerts timers were run on a real systemd as root in a disposable VM (`cargo xtask vm ubuntu-24.04 watch`).
+- **Smoother:** folders slide open, tab names fade in with the rail. **Mac:** the release builds the `.dmg` and lists its checksum, so "Update" in the program can install it.
+
 ## New in 0.3.13
 
 - **Network diagram you can move:** the internet, interfaces, server, Docker networks and containers as an animated block diagram with traffic on the lines. Wheel to zoom, drag the background, drag blocks to rearrange them; a click opens a window with the image, addresses (click to copy), ports, Compose project, what it is joined to and its graph, while related containers stay lit and the rest fades.
@@ -210,7 +224,7 @@ HostTuner tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there i
 - Reboot-dependent settings need separate consent; HostTuner never reboots the server.
 - Ethereum nodes: HostTuner never reads, copies or prints keys, keystores or passwords and never starts, stops or restarts clients or validators. Testnet is the default; mainnet needs a separate typed confirmation.
 - The auto-rollback timer protects network and SSH changes. It cannot help when the server hangs or the machine is unreachable at the network level.
-- Updates, services, history, the daily check, cleanup, log rotation, CIS fixes, backups and deleting have unit tests only. Try them in a VM first.
+- Updates, services, the daily check, cleanup, log rotation, CIS fixes, backups and deleting have unit tests only. Try them in a VM first. The history and alerts timers were also run on Ubuntu 24.04 in a VM.
 - Not covered yet: other bootloaders than GRUB and non-Debian-family systems.
 
 ## Support the project
