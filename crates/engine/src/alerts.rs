@@ -474,7 +474,7 @@ fn changes(before: &[String], now: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn read_footprint() -> Vec<String> {
+pub(crate) fn read_footprint() -> Vec<String> {
     let passwd = fs::read_to_string("/etc/passwd").unwrap_or_default();
     let mut keys = Vec::new();
     for line in passwd.lines() {

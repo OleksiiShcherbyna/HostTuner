@@ -35,6 +35,20 @@ impl Twc {
         if let Some(tab) = TABS.iter().position(|t| *t == what) {
             self.tab = tab;
         }
+        // `security:cis`: the CIS check is run, as a click on "Check" would.
+        if what == "security" && rest == "cis" {
+            cx.spawn_in(window, async move |view, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(8))
+                    .await;
+                let _ = view.update_in(cx, |this, window, cx| {
+                    if let Some(id) = this.selected {
+                        this.act(id, "compliance", serde_json::json!({}), window, cx);
+                    }
+                });
+            })
+            .detach();
+        }
         self.term_full = rest == "full";
     }
 }

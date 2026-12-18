@@ -21,6 +21,7 @@ pub mod diagnose;
 pub mod diskspace;
 pub mod disktree;
 pub mod docker;
+pub mod drift;
 pub mod exec;
 pub mod fail2ban;
 pub mod files;

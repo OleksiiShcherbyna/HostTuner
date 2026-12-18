@@ -2106,6 +2106,30 @@ pub fn trend_command(action: TrendAction) -> Result<()> {
 }
 
 #[derive(clap::Subcommand)]
+pub enum DriftAction {
+    /// What is different from the saved picture, as JSON.
+    Status,
+    /// Take the picture now: users, SSH keys, listening ports, services at boot (word BASELINE).
+    Save,
+}
+
+pub fn drift_command(action: DriftAction) -> Result<()> {
+    use tw_engine::drift;
+    crate::require_root()?;
+    match action {
+        DriftAction::Status => {
+            print_json(&serde_json::to_value(drift::report()).unwrap_or(Value::Null));
+            Ok(())
+        }
+        DriftAction::Save => confirmed(
+            "BASELINE",
+            "Take a picture of this server to compare against later?",
+            drift::save,
+        ),
+    }
+}
+
+#[derive(clap::Subcommand)]
 pub enum WireguardAction {
     /// Installed, running, the devices and when each last connected (JSON).
     Status,

@@ -352,6 +352,7 @@ pub fn required_words(action: &str, params: &Value) -> Vec<&'static str> {
         "f2b-on" | "f2b-off" | "f2b-unban" => vec!["GUARD"],
         "autoupd-on" | "autoupd-off" => vec!["UPDATES"],
         "trend-on" | "trend-off" => vec!["TREND"],
+        "drift-save" => vec!["BASELINE"],
         "kernel-build" => vec!["BUILD KERNEL"],
         "kernel-build-stop" => vec!["STOP"],
         "kernel-install" => vec!["INSTALL KERNEL"],
@@ -963,6 +964,11 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
             vec!["images".into(), "scan".into(), image.to_owned()]
         }
         "trend" => list(&["trend", "status"]),
+        "drift" => list(&["drift", "status"]),
+        "drift-save" => {
+            output = Output::Text;
+            list(&["drift", "save"])
+        }
         "trend-on" | "trend-off" => {
             output = Output::Text;
             vec!["trend".into(), action.trim_start_matches("trend-").into()]
@@ -1335,16 +1341,17 @@ pub fn build(action: &str, params: &Value, consent: &[String]) -> Result<Step, S
         | "firewall" | "delete" | "rotate-add" | "rotate-remove" | "cis-fix" | "cis-undo"
         | "backup-setup" | "backup-off" | "backup-restore" | "backup-delete" | "swap-create"
         | "swap-remove" | "wg-setup" | "wg-add" | "wg-remove" | "wg-off" | "trend-on"
-        | "trend-off" | "autoupd-on" | "autoupd-off" | "kernel-build" | "kernel-install"
-        | "kernel-trial" | "kernel-baseline" | "kernel-measure" | "kernel-decide"
-        | "kernel-revert" | "kernel-remove" | "svc-start" | "svc-stop" | "svc-restart"
-        | "svc-enable" | "svc-disable" | "account-add" | "account-key" | "account-group"
-        | "account-remove" | "account-key-remove" | "account-lock" | "account-perms"
-        | "repo-keys" | "file-put" | "file-mkdir" | "file-move" | "file-copy" | "file-delete"
-        | "file-mode" | "file-owner" | "alerts-set" | "alerts-off" | "proc-stop" | "timer-run"
-        | "exec" | "timer-on" | "timer-off" | "job-add" | "job-remove" | "compose-save"
-        | "compose-apply" | "compose-update" | "compose-restart" | "compose-back"
-        | "cert-renew" | "site-add" | "site-remove" | "reboot" => words,
+        | "trend-off" | "drift-save" | "autoupd-on" | "autoupd-off" | "kernel-build"
+        | "kernel-install" | "kernel-trial" | "kernel-baseline" | "kernel-measure"
+        | "kernel-decide" | "kernel-revert" | "kernel-remove" | "svc-start" | "svc-stop"
+        | "svc-restart" | "svc-enable" | "svc-disable" | "account-add" | "account-key"
+        | "account-group" | "account-remove" | "account-key-remove" | "account-lock"
+        | "account-perms" | "repo-keys" | "file-put" | "file-mkdir" | "file-move" | "file-copy"
+        | "file-delete" | "file-mode" | "file-owner" | "alerts-set" | "alerts-off"
+        | "proc-stop" | "timer-run" | "exec" | "timer-on" | "timer-off" | "job-add"
+        | "job-remove" | "compose-save" | "compose-apply" | "compose-update"
+        | "compose-restart" | "compose-back" | "cert-renew" | "site-add" | "site-remove"
+        | "reboot" => words,
         _ => Vec::new(),
     };
     Ok(Step {

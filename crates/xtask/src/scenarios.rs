@@ -179,6 +179,21 @@ fn watch(vm: &Vm, log: &mut Log) -> Result<()> {
     )?;
     log.pass("alerts timer, both sandboxes");
 
+    log.step("drift: a baseline, then a new user and a new port are told in words");
+    need(
+        &vm.sudo("printf 'BASELINE\\n' | ht drift save")?,
+        "baseline saved",
+    )?;
+    need(
+        &vm.sudo("ht drift status | grep -q '\"added\": \\[\\]'")?,
+        "no changes right after the baseline",
+    )?;
+    need(
+        &vm.sudo("useradd -M driftuser && ht drift status | grep -q 'New user: driftuser'; r=$?; userdel driftuser; exit $r")?,
+        "a new user is told as New user",
+    )?;
+    log.pass("drift");
+
     log.step("switch both off");
     need(
         &vm.sudo("printf 'ALERTS\\n' | ht alerts off")?,

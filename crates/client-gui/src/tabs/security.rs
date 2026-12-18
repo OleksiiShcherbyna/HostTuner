@@ -1,6 +1,74 @@
 use super::*;
 
 impl Twc {
+    /// A picture of the server taken on purpose, and what is different from it now.
+    pub(crate) fn drift_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = vec![
+            ui::muted(cx, self.tr("driftNote")).into_any_element(),
+            ui::row()
+                .child(self.action_button(cx, id, "drift", &self.tr("driftLoad"), json!({}), false))
+                .child(self.ask_button(
+                    format!("drift-save-{id}"),
+                    self.tr("driftSave"),
+                    id,
+                    "drift-save",
+                    "BASELINE",
+                    json!({}),
+                    self.tr("driftAsk"),
+                    "drift",
+                    cx,
+                ))
+                .into_any_element(),
+        ];
+        body.extend(self.status_for(cx, id, &["drift", "drift-save"]));
+        if let Some(r) = self.m.result(id, "drift").cloned() {
+            let saved = r["saved"].as_u64().unwrap_or(0);
+            if saved == 0 {
+                body.push(ui::muted(cx, self.tr("driftNone")).into_any_element());
+            } else {
+                let (added, removed) = (list(&r["added"]), list(&r["removed"]));
+                body.push(
+                    ui::row()
+                        .child(ui::chip(
+                            if added.is_empty() && removed.is_empty() {
+                                cx.theme().success
+                            } else {
+                                cx.theme().warning
+                            },
+                            self.trf(
+                                "driftSince",
+                                &[
+                                    ("t", super::stamp(saved)),
+                                    ("n", (added.len() + removed.len()).to_string()),
+                                ],
+                            ),
+                        ))
+                        .into_any_element(),
+                );
+                for (line, bad) in added
+                    .iter()
+                    .map(|l| (l, true))
+                    .chain(removed.iter().map(|l| (l, false)))
+                {
+                    body.push(
+                        ui::row()
+                            .child(ui::badge(
+                                if bad { "serious" } else { "info" },
+                                self.tr(if bad { "driftAdded" } else { "driftRemoved" }),
+                            ))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .child(line.as_str().unwrap_or_default().to_owned()),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        ui::card(cx, Some(self.tr("driftTitle")), body).into_any_element()
+    }
+
     /// The baseline check: what fails is listed, what passes is only counted.
     pub(crate) fn compliance_card(&mut self, id: u64, cx: &mut Context<Self>) -> AnyElement {
         let mut body = vec![
@@ -175,6 +243,7 @@ impl Twc {
             id,
             &["fixes", "fix-apply", "fix-confirm", "fix-rollback"],
         ));
+        out.push(self.drift_card(id, cx));
         out.push(self.compliance_card(id, cx));
         let Some(fixes) = self.m.result(id, "fixes").map(list) else {
             return out;

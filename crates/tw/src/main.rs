@@ -54,6 +54,11 @@ enum Command {
         #[command(subcommand)]
         action: remote::TrendAction,
     },
+    /// What changed since a picture of the server was taken on purpose (needs sudo).
+    Drift {
+        #[command(subcommand)]
+        action: remote::DriftAction,
+    },
     /// PostgreSQL and MySQL/MariaDB: running, version, sizes, connections (needs sudo).
     Databases,
     /// Temperatures, fans, video cards and what each container takes (JSON).
@@ -551,6 +556,7 @@ fn main() -> anyhow::Result<()> {
         Command::Autoupdates { action } => remote::autoupdates_command(action)?,
         Command::Images { action } => remote::images_command(action)?,
         Command::Trend { action } => remote::trend_command(action)?,
+        Command::Drift { action } => remote::drift_command(action)?,
         Command::Databases => remote::databases_command()?,
         Command::Hardware => remote::hardware_command()?,
         Command::Smart => remote::smart_command()?,
