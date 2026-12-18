@@ -28,6 +28,8 @@ pub struct Rules {
     pub memory_percent: u8,
     pub services: bool,
     pub certificate_days: u16,
+    /// The newest backup archive is older than this many days (only where backups are set up).
+    pub backup_days: u16,
     pub ssh_logins: bool,
     /// A new user, a new SSH key or a new listening port.
     pub changes: bool,
@@ -43,6 +45,7 @@ impl Default for Rules {
             memory_percent: 95,
             services: true,
             certificate_days: 14,
+            backup_days: 3,
             ssh_logins: true,
             changes: true,
             smart: true,
@@ -172,6 +175,7 @@ pub fn set(json: &str) -> Result<String> {
         memory_percent: number("memory_percent", default.memory_percent.into())?.try_into()?,
         services: request["services"].as_bool().unwrap_or(true),
         certificate_days: number("certificate_days", default.certificate_days)?,
+        backup_days: number("backup_days", default.backup_days)?,
         ssh_logins: request["ssh_logins"].as_bool().unwrap_or(true),
         changes: request["changes"].as_bool().unwrap_or(true),
         smart: request["smart"].as_bool().unwrap_or(true),
@@ -319,7 +323,34 @@ fn troubles(rules: &Rules) -> BTreeMap<String, String> {
             }
         }
     }
+    if rules.backup_days > 0 {
+        let status = crate::backup::status();
+        if status.timer_active {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            if let Some(text) = stale_backup(
+                status.archives.first().map(|a| a.time),
+                now,
+                rules.backup_days,
+            ) {
+                found.insert("backup".into(), text);
+            }
+        }
+    }
     found
+}
+
+/// What to say when the newest archive is older than `days` (or there is none): `None` if it is
+/// recent enough.
+fn stale_backup(newest: Option<u64>, now: u64, days: u16) -> Option<String> {
+    match newest {
+        None => Some("Backups are set up but there is no archive yet".into()),
+        Some(time) => {
+            let age = now.saturating_sub(time) / 86_400;
+            (age >= u64::from(days)).then(|| format!("The newest backup is {age} days old"))
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -530,6 +561,17 @@ pub fn watch() -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_old_or_missing_backup_is_news_and_a_fresh_one_is_not() {
+        let day = 86_400;
+        assert!(super::stale_backup(Some(100 * day), 101 * day, 3).is_none());
+        assert_eq!(
+            super::stale_backup(Some(100 * day), 104 * day, 3).as_deref(),
+            Some("The newest backup is 4 days old")
+        );
+        assert!(super::stale_backup(None, 5, 3).is_some());
+    }
+
     #[test]
     fn events_are_read_back_by_age_and_bad_lines_are_skipped() {
         let text = "100\tPROBLEM: disk\nnonsense\n200\tBack to normal: disk\nx\ty\n";

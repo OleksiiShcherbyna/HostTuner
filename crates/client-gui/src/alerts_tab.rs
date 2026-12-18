@@ -12,14 +12,15 @@ use gpui_component::{
 };
 use serde_json::{Value, json};
 
-/// The boxes, in this order: token, chat, e-mail, disk, memory, certificate days, minutes.
-const FIELDS: [(&str, &str, &str); 7] = [
+/// The boxes, in this order: token, chat, e-mail, disk, memory, certificate days, backup days, minutes.
+const FIELDS: [(&str, &str, &str); 8] = [
     ("alToken", "telegram_token", ""),
     ("alChat", "telegram_chat", ""),
     ("alEmail", "email", ""),
     ("alDisk", "disk_percent", "90"),
     ("alMemory", "memory_percent", "95"),
     ("alCert", "certificate_days", "14"),
+    ("alBackup", "backup_days", "3"),
     ("alMinutes", "minutes", "5"),
 ];
 
@@ -152,7 +153,7 @@ impl Twc {
         };
         let numbers = ui::row()
             .w_full()
-            .children((3..7).map(|i| field(self, i, cx).max_w(px(220.))))
+            .children((3..8).map(|i| field(self, i, cx).max_w(px(220.))))
             .into_any_element();
         let services_box = tick("services", services, self.tr("alServices"), cx);
         let logins_box = tick("logins", logins, self.tr("alLogins"), cx);
