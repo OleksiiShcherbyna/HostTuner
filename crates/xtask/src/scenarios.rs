@@ -277,6 +277,18 @@ fn drift_checks(vm: &Vm, log: &mut Log) -> Result<()> {
         &vm.sudo("useradd -M driftuser && ht drift status | grep -q 'New user: driftuser'; r=$?; userdel driftuser; exit $r")?,
         "a new user is told as New user",
     )?;
+    need(
+        &vm.sudo("cp /etc/ssh/sshd_config /tmp/twsshd.bak && echo '# drift test' >> /etc/ssh/sshd_config && ht drift status | grep -q 'File changed: /etc/ssh/sshd_config'; r=$?; cp /tmp/twsshd.bak /etc/ssh/sshd_config; exit $r")?,
+        "a changed watched file is told by its path",
+    )?;
+    need(
+        &vm.sudo("cp /bin/true /tmp/twsuid && chmod 4755 /tmp/twsuid && ht drift status | grep -q \"New program that runs with its owner's rights: /tmp/twsuid\"; r=$?; rm -f /tmp/twsuid; exit $r")?,
+        "a new set-uid program is told",
+    )?;
+    need(
+        &vm.sudo("ht drift status | grep -q '\"added\":\\[\\]'")?,
+        "nothing is left over after the test files are put back",
+    )?;
     log.pass("drift");
     Ok(())
 }

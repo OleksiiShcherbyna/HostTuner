@@ -98,6 +98,8 @@ jobs:
         run: cargo xtask vm "${{ matrix.distro }}" smoke
       - name: Services, files, backup and swap on a real systemd
         run: cargo xtask vm "${{ matrix.distro }}" maintain
+      - name: Drift - a baseline, then changed files and programs are told
+        run: cargo xtask vm "${{ matrix.distro }}" drift
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -48,9 +48,91 @@ fn enabled_services() -> Vec<String> {
     lines
 }
 
+/// Files whose change matters: how the server is logged into, who may become root, what runs
+/// on a timer, what is loaded before every program.
+fn watched_files() -> Vec<String> {
+    let mut paths: Vec<String> = [
+        "/etc/ssh/sshd_config",
+        "/etc/sudoers",
+        "/etc/crontab",
+        "/etc/pam.d/sshd",
+        "/etc/pam.d/sudo",
+        "/etc/ld.so.preload",
+        "/etc/hosts",
+    ]
+    .iter()
+    .map(|p| (*p).to_owned())
+    .collect();
+    for dir in [
+        "/etc/ssh/sshd_config.d",
+        "/etc/sudoers.d",
+        "/etc/cron.d",
+        "/etc/ssh",
+    ] {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                // In /etc/ssh only the public host keys: the private ones are not read.
+                let wanted =
+                    dir != "/etc/ssh" || name.starts_with("ssh_host_") && name.ends_with(".pub");
+                if wanted && e.path().is_file() {
+                    paths.push(e.path().to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// `file <path> <first 16 characters of the SHA-256>`, one line each, for the files there are.
+fn file_lines() -> Vec<String> {
+    let paths: Vec<String> = watched_files()
+        .into_iter()
+        .filter(|p| fs::metadata(p).is_ok())
+        .collect();
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let out = Command::new("sha256sum")
+        .args(&paths)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let mut lines: Vec<String> = out
+        .lines()
+        .filter_map(|l| {
+            let (hash, path) = l.split_once("  ")?;
+            Some(format!("file {path} {}", hash.get(..16)?))
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// Programs that run with the owner's rights (set-uid, set-gid) in the usual program folders
+/// and in places where nobody should leave one.
+fn special_programs() -> Vec<String> {
+    let out = Command::new("find")
+        .args([
+            "/usr", "/bin", "/sbin", "/opt", "/home", "/srv", "/tmp", "/var/tmp", "-xdev", "-type",
+            "f", "-perm", "/6000",
+        ])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let mut lines: Vec<String> = out.lines().map(|l| format!("suid {l}")).collect();
+    lines.sort();
+    lines
+}
+
 fn lines_now() -> Vec<String> {
     let mut lines = crate::alerts::read_footprint();
     lines.extend(enabled_services());
+    lines.extend(file_lines());
+    lines.extend(special_programs());
     lines
 }
 
@@ -75,23 +157,46 @@ fn say(line: &str, added: bool) -> String {
         ("port", false) => format!("Port no longer listening: {rest}"),
         ("service", true) => format!("Now starts at boot: {rest}"),
         ("service", false) => format!("No longer starts at boot: {rest}"),
+        ("suid", true) => format!("New program that runs with its owner's rights: {rest}"),
+        ("suid", false) => format!("Program with owner's rights gone: {rest}"),
         (_, true) => format!("New: {line}"),
         (_, false) => format!("Gone: {line}"),
     }
 }
 
-/// What is in `now` and not in `before` (added), and the other way round (removed).
+/// `file <path> <hash>` split into the path and the hash.
+fn file_parts(line: &str) -> Option<(&str, &str)> {
+    line.strip_prefix("file ")?.rsplit_once(' ')
+}
+
+/// What is in `now` and not in `before` (added), and the other way round (removed). A watched
+/// file whose contents changed is one finding, not two.
 fn compare(before: &[String], now: &[String]) -> (Vec<String>, Vec<String>) {
-    let added = now
-        .iter()
-        .filter(|l| !before.contains(l))
-        .map(|l| say(l, true))
-        .collect();
-    let removed = before
-        .iter()
-        .filter(|l| !now.contains(l))
-        .map(|l| say(l, false))
-        .collect();
+    let hash_of = |lines: &[String], path: &str| -> Option<String> {
+        lines.iter().find_map(|l| {
+            file_parts(l)
+                .filter(|(p, _)| *p == path)
+                .map(|(_, h)| h.to_owned())
+        })
+    };
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    for l in now.iter().filter(|l| !before.contains(l)) {
+        match file_parts(l) {
+            Some((path, _)) if hash_of(before, path).is_some() => {
+                added.push(format!("File changed: {path}"))
+            }
+            Some((path, _)) => added.push(format!("New watched file: {path}")),
+            None => added.push(say(l, true)),
+        }
+    }
+    for l in before.iter().filter(|l| !now.contains(l)) {
+        match file_parts(l) {
+            Some((path, _)) if hash_of(now, path).is_some() => {}
+            Some((path, _)) => removed.push(format!("Watched file gone: {path}")),
+            None => removed.push(say(l, false)),
+        }
+    }
     (added, removed)
 }
 
@@ -137,6 +242,26 @@ mod tests {
         );
         assert_eq!(removed, v(&["No longer starts at boot: ssh.service"]));
         assert_eq!(compare(&now, &now), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_changed_file_is_one_finding() {
+        let before = v(&["file /etc/ssh/sshd_config aaaa", "file /etc/gone bbbb"]);
+        let now = v(&["file /etc/ssh/sshd_config cccc", "file /etc/new dddd"]);
+        let (added, removed) = compare(&before, &now);
+        assert_eq!(
+            added,
+            [
+                "File changed: /etc/ssh/sshd_config",
+                "New watched file: /etc/new"
+            ]
+        );
+        assert_eq!(removed, ["Watched file gone: /etc/gone"]);
+        let (a, _) = compare(&[], &v(&["suid /usr/bin/x"]));
+        assert_eq!(
+            a,
+            ["New program that runs with its owner's rights: /usr/bin/x"]
+        );
     }
 
     #[test]
