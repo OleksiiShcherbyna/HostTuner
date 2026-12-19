@@ -20,8 +20,10 @@ fn main() -> Result<()> {
     {
         ["vm", distro] => scenarios::run(distro, "smoke"),
         ["vm", distro, mode] => match *mode {
-            "smoke" | "release" | "fix" | "fix-extra" | "kernel" | "run" | "profiles" | "node"
-            | "tui" | "bench" | "show" | "watch" | "drift" => scenarios::run(distro, mode),
+            "smoke" | "maintain" | "release" | "fix" | "fix-extra" | "kernel" | "run"
+            | "profiles" | "node" | "tui" | "bench" | "show" | "watch" | "drift" => {
+                scenarios::run(distro, mode)
+            }
             other => bail!("unknown mode `{other}`"),
         },
         ["release"] => dist::release(),
@@ -36,7 +38,7 @@ fn main() -> Result<()> {
         ["icon"] => icon::draw(),
         ["art"] => art::draw(),
         _ => bail!(
-            "usage: cargo xtask release | sign KEY | verify PUBKEY | linux | mac | install-mac | screens [tab..] | icon | art | cargo xtask vm <ubuntu-24.04|ubuntu-26.04|debian-13> [smoke|release|fix|kernel|run|profiles|bench|node|tui|show]"
+            "usage: cargo xtask release | sign KEY | verify PUBKEY | linux | mac | install-mac | screens [tab..] | icon | art | cargo xtask vm <ubuntu-24.04|ubuntu-26.04|debian-13> [smoke|release|fix|maintain|kernel|run|profiles|bench|node|tui|show]"
         ),
     }
 }

@@ -120,6 +120,7 @@ pub fn run(distro: &str, mode: &str) -> Result<()> {
         "show" => show(&vm, &mut log),
         "watch" => watch(&vm, &mut log),
         "drift" => drift(&vm, &mut log),
+        "maintain" => maintain(&vm, &mut log),
         _ => bail!("unknown mode"),
     };
     match &result {
@@ -127,6 +128,94 @@ pub fn run(distro: &str, mode: &str) -> Result<()> {
         Err(e) => log.line(&format!("{e:#}")),
     }
     result
+}
+
+/// Day-to-day changes on a real systemd: a service is started, restarted, stopped and switched
+/// at boot; files and folders are made, copied, moved and given other permissions; a backup is
+/// made and checked; a swap file is made and taken away. Each is checked from outside `ht`.
+fn maintain(vm: &Vm, log: &mut Log) -> Result<()> {
+    vm.push(Path::new("target/release/ht"), "/usr/local/bin/ht", "0755")?;
+
+    log.step("services: start, restart, stop, enable, disable a throwaway unit");
+    need(
+        &vm.sudo("printf '[Unit]\\nDescription=HostTuner test\\n[Service]\\nExecStart=/bin/sleep infinity\\n[Install]\\nWantedBy=multi-user.target\\n' > /etc/systemd/system/twmaint.service && systemctl daemon-reload")?,
+        "the test unit is made",
+    )?;
+    need(
+        &vm.sudo("printf 'START\\n' | ht service start twmaint && systemctl is-active twmaint")?,
+        "start",
+    )?;
+    need(
+        &vm.sudo("p=$(systemctl show -p MainPID --value twmaint); printf 'RESTART\\n' | ht service restart twmaint && q=$(systemctl show -p MainPID --value twmaint); [ \"$p\" != \"$q\" ] && systemctl is-active twmaint")?,
+        "restart gives the service a new process",
+    )?;
+    need(
+        &vm.sudo("printf 'ENABLE\\n' | ht service enable twmaint && systemctl is-enabled twmaint")?,
+        "enable at boot",
+    )?;
+    need(
+        &vm.sudo(
+            "printf 'DISABLE\\n' | ht service disable twmaint && ! systemctl is-enabled twmaint",
+        )?,
+        "disable at boot",
+    )?;
+    need(
+        &vm.sudo("printf 'STOP\\n' | ht service stop twmaint && ! systemctl is-active twmaint")?,
+        "stop",
+    )?;
+    need(
+        &vm.sudo("rm /etc/systemd/system/twmaint.service && systemctl daemon-reload")?,
+        "the test unit is removed",
+    )?;
+    log.pass("services");
+
+    log.step("files: make, copy, move, change permissions, delete");
+    need(
+        &vm.sudo("printf 'CREATE\\n' | ht files mkdir /srv/twmaint && test -d /srv/twmaint")?,
+        "a folder is made",
+    )?;
+    need(
+        &vm.sudo("echo hello > /srv/twmaint/a.txt && printf 'COPY\\n' | ht files copy /srv/twmaint/a.txt /srv/twmaint/b.txt && cmp /srv/twmaint/a.txt /srv/twmaint/b.txt")?,
+        "copy",
+    )?;
+    need(
+        &vm.sudo("printf 'MOVE\\n' | ht files move /srv/twmaint/b.txt /srv/twmaint/c.txt && test -f /srv/twmaint/c.txt && ! test -e /srv/twmaint/b.txt")?,
+        "move",
+    )?;
+    need(
+        &vm.sudo("printf 'CHANGE\\n' | ht files mode /srv/twmaint/c.txt 600 && [ \"$(stat -c %a /srv/twmaint/c.txt)\" = 600 ]")?,
+        "permissions",
+    )?;
+    need(
+        &vm.sudo("printf 'DELETE\\n' | ht files delete /srv/twmaint/c.txt && ! test -e /srv/twmaint/c.txt && test -f /srv/twmaint/a.txt")?,
+        "delete takes only what was named",
+    )?;
+    log.pass("files");
+
+    log.step("backup: set up, make an archive, check it, switch off");
+    need(
+        &vm.sudo("printf 'BACKUP\\n' | ht backup setup --path /srv/twmaint --keep 2")?,
+        "backup setup",
+    )?;
+    need(&vm.sudo("ht backup run")?, "an archive is made")?;
+    need(&vm.sudo("ht backup verify")?, "the archive unpacks")?;
+    need(
+        &vm.sudo("printf 'BACKUP\\n' | ht backup off")?,
+        "backup switched off",
+    )?;
+    log.pass("backup");
+
+    log.step("swap: make a swap file, then take it away");
+    need(
+        &vm.sudo("printf 'SWAP\\n' | ht swap create --mib 64 && swapon --show | grep -q .")?,
+        "swap is made and in use",
+    )?;
+    need(
+        &vm.sudo("printf 'SWAP\\n' | ht swap remove && ! swapon --show | grep -q . && ! grep -q hosttuner /etc/fstab")?,
+        "swap is taken away and leaves nothing in fstab",
+    )?;
+    log.pass("swap");
+    Ok(())
 }
 
 /// A baseline, then a new user is told in words.

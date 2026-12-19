@@ -96,6 +96,10 @@ jobs:
           TW_E2E_IPERF_ONLY: ${{ inputs.iperf_diagnostics_only && '1' || '0' }}
           TW_E2E_ISOLATE_ALL_SETTINGS: ${{ inputs.isolate_all_settings && '1' || '0' }}
         run: cargo xtask vm "${{ matrix.distro }}" smoke
+      - name: Services, files, backup and swap on a real systemd
+        # New: allowed to fail until it has run green on all three systems.
+        continue-on-error: true
+        run: cargo xtask vm "${{ matrix.distro }}" maintain
       - if: always()
         uses: actions/upload-artifact@v4
         with:
