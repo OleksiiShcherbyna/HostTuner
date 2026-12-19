@@ -25,7 +25,8 @@ pub struct AuditItem {
     pub fix: Option<&'static str>,
 }
 
-pub const IDS: [&str; 27] = [
+pub const IDS: [&str; 28] = [
+    "secrets-readable",
     "ubuntu-pro",
     "cpu-mitigations-off",
     "platform-unsupported",
@@ -65,6 +66,8 @@ pub struct SystemFacts {
     pub reboot_required: bool,
     /// Ubuntu Pro: (attached, Livepatch on). `None` where `pro` is not installed.
     pub pro: Option<(bool, bool)>,
+    /// Files that look like they hold a secret and that every user can read.
+    pub readable_secrets: Vec<String>,
     /// (path, mode, owner uid) for sensitive files that exist.
     pub files: Vec<(String, u32, u32)>,
 }
@@ -144,6 +147,48 @@ pub fn gather_with(root: &Path, phase: &mut dyn FnMut(&'static str)) -> SystemFa
     })
 }
 
+/// Names of files that look like they hold a secret (`.env`, Compose files, private keys,
+/// `wp-config.php`) and that any user can read. Only the names are taken, never the contents.
+pub fn find_readable_secrets(root: &Path) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut found = Vec::new();
+    let mut visited = 0usize;
+    let mut stack: Vec<(std::path::PathBuf, u8)> = ["srv", "opt", "var/www", "root", "home"]
+        .iter()
+        .map(|d| (root.join(d), 0))
+        .collect();
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > 20_000 || found.len() >= 20 {
+                return found;
+            }
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                let skip = matches!(name.as_str(), "node_modules" | ".git" | "target" | ".cache");
+                if depth < 4 && !skip && !entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            let secret_name = name == ".env"
+                || name.ends_with(".env")
+                || name.starts_with("docker-compose")
+                || name == "wp-config.php"
+                || matches!(name.as_str(), "id_rsa" | "id_ed25519" | "id_ecdsa");
+            if secret_name && meta.permissions().mode() & 0o004 != 0 {
+                found.push(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+    found
+}
+
 /// `pro status --format json`: whether the machine is attached, and Livepatch is on.
 pub fn parse_pro(text: &str) -> Option<(bool, bool)> {
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
@@ -188,6 +233,7 @@ pub fn gather_counted(
                 facts.sshd = Some(map);
             }
         }
+        facts.readable_secrets = find_readable_secrets(root);
         facts.pro = crate::scan::fixed_command("/usr/bin/pro", &["status", "--format", "json"])
             .and_then(|t| parse_pro(&t));
         phase("updates");
@@ -431,6 +477,23 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
         ),
         _ => {}
     }
+    if !facts.readable_secrets.is_empty() {
+        add(
+            "secrets-readable",
+            "permissions",
+            Warn,
+            format!(
+                "{} file(s) that may hold passwords or keys can be read by every user: {}. Make them readable by their owner only (chmod 600).",
+                facts.readable_secrets.len(),
+                facts.readable_secrets.join(", ")
+            ),
+            None,
+            vec![
+                facts.readable_secrets.len().to_string(),
+                facts.readable_secrets.join(", "),
+            ],
+        );
+    }
     // Permissions
     for (path, mode, uid) in &facts.files {
         let world_writable = mode & 0o002 != 0;
@@ -586,6 +649,27 @@ pub fn render(items: &[AuditItem]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn readable_secret_files_are_found_by_name_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("tw-secrets-{}", std::process::id()));
+        let app = dir.join("srv/app");
+        std::fs::create_dir_all(&app).unwrap();
+        for (name, mode) in [
+            (".env", 0o644),
+            ("docker-compose.yml", 0o600),
+            ("notes.txt", 0o644),
+        ] {
+            let f = app.join(name);
+            std::fs::write(&f, "PASSWORD=x").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let found = super::find_readable_secrets(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].ends_with("srv/app/.env"));
+    }
+
     #[test]
     fn pro_status_is_read_from_json() {
         let on = r#"{"attached": true, "services": [{"name": "livepatch", "status": "enabled"}]}"#;

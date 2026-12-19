@@ -446,6 +446,16 @@
       "why": "Pro даёт обновления безопасности для большего числа пакетов, а Livepatch ставит исправления ядра без перезагрузки. Это справка: ничего не меняется."
     }
   },
+  "secrets-readable": {
+    "en": {
+      "title": "Secrets any user can read",
+      "why": "Files such as .env or a private key hold passwords. Anyone with a login on the server can read them while their permissions are open. Only names are listed, never contents."
+    },
+    "ru": {
+      "title": "Секреты, которые может прочитать любой",
+      "why": "В файлах вроде .env или в закрытом ключе лежат пароли. Пока права открыты, их прочтёт любой, у кого есть вход на сервер. Показаны только имена, содержимое не читается."
+    }
+  },
   "reboot-required": {
    "en": {
     "title": "A reboot is needed",
