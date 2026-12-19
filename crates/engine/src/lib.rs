@@ -37,6 +37,7 @@ pub mod lowlat;
 pub mod metrics;
 pub mod migrate;
 pub mod monitor;
+pub mod netplan;
 pub mod nettools;
 pub mod network_guard;
 pub mod node;

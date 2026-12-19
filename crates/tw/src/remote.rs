@@ -2199,6 +2199,12 @@ pub fn smart_command() -> Result<()> {
     Ok(())
 }
 
+pub fn netplan_command() -> Result<()> {
+    crate::require_root()?;
+    print_json(&json!({"files": tw_engine::netplan::read(Path::new("/"))}));
+    Ok(())
+}
+
 pub fn hardware_command() -> Result<()> {
     crate::require_root()?;
     print_json(&json!(tw_engine::hardware::report()));

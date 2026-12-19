@@ -63,6 +63,8 @@ enum Command {
     Databases,
     /// Temperatures, fans, video cards and what each container takes (JSON).
     Hardware,
+    /// The network settings of netplan, read only (JSON).
+    Netplan,
     /// A WireGuard VPN: status, set it up, add or remove a device, switch it off (needs sudo).
     Wireguard {
         #[command(subcommand)]
@@ -561,6 +563,7 @@ fn main() -> anyhow::Result<()> {
         Command::Drift { action } => remote::drift_command(action)?,
         Command::Databases => remote::databases_command()?,
         Command::Hardware => remote::hardware_command()?,
+        Command::Netplan => remote::netplan_command()?,
         Command::Smart => remote::smart_command()?,
         Command::Wireguard { action } => remote::wireguard_command(action)?,
         Command::Swap { action } => remote::swap_command(action)?,

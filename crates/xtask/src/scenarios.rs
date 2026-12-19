@@ -259,6 +259,44 @@ fn maintain(vm: &Vm, log: &mut Log) -> Result<()> {
         "the update list is JSON",
     )?;
     log.pass("updates list");
+
+    log.step("people: add with a key, switch off, switch on, delete with the folder");
+    need(
+        &vm.sudo("ssh-keygen -q -t ed25519 -N '' -f /tmp/twk && printf 'ADD\\n' | ht account add twuser --key \"$(cat /tmp/twk.pub)\" && id twuser && grep -q \"$(cut -d' ' -f2 /tmp/twk.pub)\" /home/twuser/.ssh/authorized_keys")?,
+        "a person is added with their key",
+    )?;
+    need(
+        &vm.sudo("printf 'LOCK\\n' | ht account lock twuser && passwd -S twuser | awk '{print $2}' | grep -q '^L'")?,
+        "the account is switched off",
+    )?;
+    need(
+        &vm.sudo("printf 'UNLOCK\\n' | ht account lock twuser --unlock && ! passwd -S twuser | awk '{print $2}' | grep -q '^L'")?,
+        "the account is switched on again",
+    )?;
+    need(
+        &vm.sudo("printf 'REMOVE\\n' | ht account remove twuser --home && ! id twuser 2>/dev/null && ! test -d /home/twuser")?,
+        "the person and their folder are gone",
+    )?;
+    log.pass("people");
+
+    log.step("updates: one harmless package is upgraded after the word UPGRADE");
+    need(
+        &vm.sudo(
+            "apt-get update -qq >/dev/null; \
+             p=$(apt list --upgradable 2>/dev/null | cut -d/ -f1 | grep -Ev '^(Listing|linux-|openssh|systemd|libc6|dbus|cloud-init|netplan|udev|libsystemd|grub|initramfs|apparmor|ufw|sudo|qemu)' | head -1); \
+             if [ -z \"$p\" ]; then echo 'nothing harmless to upgrade'; exit 0; fi; \
+             printf 'UPGRADE\\n' | ht updates apply --package \"$p\" && ! apt list --upgradable 2>/dev/null | grep -q \"^$p/\"",
+        )?,
+        "one package is upgraded and no longer waits",
+    )?;
+    log.pass("updates apply");
+
+    log.step("netplan: read only, valid JSON, nothing changed");
+    need(
+        &vm.sudo("sum=$(find /etc/netplan -type f -exec sha256sum {} + 2>/dev/null | sort | sha256sum); ht netplan | python3 -c 'import json,sys; assert \"files\" in json.load(sys.stdin)' && [ \"$sum\" = \"$(find /etc/netplan -type f -exec sha256sum {} + 2>/dev/null | sort | sha256sum)\" ]")?,
+        "netplan is read and not changed",
+    )?;
+    log.pass("netplan");
     Ok(())
 }
 
