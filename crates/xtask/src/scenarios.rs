@@ -325,7 +325,7 @@ fn totp(vm: &Vm, log: &mut Log) -> Result<()> {
         "twp has a key",
     )?;
     need(
-        &vm.sudo("printf 'PasswordAuthentication no\\n' > /etc/ssh/sshd_config.d/00-twtest-pw.conf && sshd -t && (systemctl reload ssh 2>/dev/null || systemctl reload sshd) && sshd -T > /tmp/sshd.T && grep -q '^passwordauthentication no' /tmp/sshd.T")?,
+        &vm.sudo("printf 'PasswordAuthentication no\\n' > /etc/ssh/sshd_config.d/00-twtest-pw.conf && sshd -t && (systemctl reload ssh 2>/dev/null || systemctl reload sshd) && sshd -T > /tmp/sshd.T 2>&1; grep -q '^passwordauthentication no' /tmp/sshd.T || { echo 'sshd -t:'; sshd -t 2>&1; echo 'passwordauthentication lines:'; grep -i passwordauth /tmp/sshd.T; ls /etc/ssh/sshd_config.d; grep -ri passwordauth /etc/ssh/sshd_config.d /etc/ssh/sshd_config; exit 1; }")?,
         "passwords are off",
     )?;
     need(
