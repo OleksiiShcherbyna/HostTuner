@@ -398,7 +398,7 @@ fn totp(vm: &Vm, log: &mut Log) -> Result<()> {
 
     log.step("totp: refused when it would be unsafe");
     need(
-        &vm.sudo("rm -f /etc/ssh/sshd_config.d/00-twtest-pw.conf; printf 'PasswordAuthentication yes\\n' > /etc/ssh/sshd_config.d/00-twtest-pw.conf; (systemctl reload ssh 2>/dev/null || systemctl reload sshd); printf 'TOTP\\n' | ht totp enable twp 2>&1 | grep -q 'password login over SSH is on'; r=$?; rm -f /etc/ssh/sshd_config.d/00-twtest-pw.conf; (systemctl reload ssh 2>/dev/null || systemctl reload sshd); exit $r")?,
+        &vm.sudo("rm -f /etc/ssh/sshd_config.d/00-twtest-pw.conf; printf 'PasswordAuthentication yes\\n' > /etc/ssh/sshd_config.d/00-twtest-pw.conf; (systemctl reload ssh 2>/dev/null || systemctl reload sshd); out=$(printf 'TOTP\\n' | ht totp enable twp 2>&1); echo \"$out\" | grep -q 'password login over SSH is on'; r=$?; rm -f /etc/ssh/sshd_config.d/00-twtest-pw.conf; (systemctl reload ssh 2>/dev/null || systemctl reload sshd); exit $r")?,
         "it refuses while passwords are on",
     )?;
     log.pass("totp refusals");
