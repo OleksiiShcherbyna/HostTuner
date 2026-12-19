@@ -230,7 +230,7 @@ fn maintain(vm: &Vm, log: &mut Log) -> Result<()> {
         "the undo puts the earlier value back",
     )?;
     need(
-        &vm.sudo("chmod 644 /etc/crontab && printf 'FIX\\n' | ht compliance --fix mode:/etc/crontab && [ \"$(stat -c %a /etc/crontab)\" = 600 ] && printf 'UNDO\\n' | ht compliance --undo mode:/etc/crontab && [ \"$(stat -c %a /etc/crontab)\" = 644 ]")?,
+        &vm.sudo("chmod 664 /etc/group && printf 'FIX\\n' | ht compliance --fix mode:/etc/group && [ \"$(stat -c %a /etc/group)\" = 644 ] && printf 'UNDO\\n' | ht compliance --undo mode:/etc/group && [ \"$(stat -c %a /etc/group)\" = 664 ]; r=$?; chmod 644 /etc/group; exit $r")?,
         "a file mode is fixed and put back",
     )?;
     log.pass("cis fixes");
