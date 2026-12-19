@@ -436,6 +436,16 @@
     "why": "Установите их на вкладке «Обновления»."
    }
   },
+  "ubuntu-pro": {
+    "en": {
+      "title": "Ubuntu Pro and Livepatch",
+      "why": "Pro adds security updates for more packages and Livepatch applies kernel fixes without a reboot. It is a note: nothing is changed."
+    },
+    "ru": {
+      "title": "Ubuntu Pro и Livepatch",
+      "why": "Pro даёт обновления безопасности для большего числа пакетов, а Livepatch ставит исправления ядра без перезагрузки. Это справка: ничего не меняется."
+    }
+  },
   "reboot-required": {
    "en": {
     "title": "A reboot is needed",
