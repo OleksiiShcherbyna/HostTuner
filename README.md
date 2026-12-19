@@ -12,7 +12,7 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 [![Release](https://img.shields.io/github/v/release/OleksiiShcherbyna/HostTuner?label=release&color=4c8bf5)](https://github.com/OleksiiShcherbyna/HostTuner/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
-![Servers](https://img.shields.io/badge/servers-Ubuntu%2024.04%20%7C%20Debian%2013-E95420?logo=ubuntu&logoColor=white)
+![Servers](https://img.shields.io/badge/servers-Ubuntu%2024.04%20%7C%2026.04%20%7C%20Debian%2013-E95420?logo=ubuntu&logoColor=white)
 ![Window](https://img.shields.io/badge/window-macOS%20%7C%20Linux%20%7C%20Windows-555?logo=linux&logoColor=white)
 
 [Install](#install) · [The window](#the-window-htc) · [The terminal](#the-terminal-sudo-ht) · [Safety](#safety) · [Built with](#built-with) · [Reference](docs/guide.md) · [Compared with others](docs/competitors.md) (Russian) · [What to improve](docs/improvements.md) (Russian)
@@ -89,7 +89,7 @@ Details of every release: [CHANGELOG.md](CHANGELOG.md).
 |---|---|
 | **Check** | diagnostics of CPU, memory, disk and network · live graphs and an animated network diagram by interface and container, plus a day and week of history kept by a timer on the server · the system journal and a follow mode · PostgreSQL and MySQL/MariaDB status and sizes · failed services and containers · a report in HTML or PDF |
 | **Files** | a file browser for the server: folders, viewing, upload, download, move, copy, delete, permissions and owner; system files are shown only |
-| **Secure** | audit with one-at-a-time fixes and automatic undo · a selection of CIS recommendations · security updates sorted by CVE, attacked ones first · automatic security updates in one button · vulnerabilities of container images (Trivy) · fail2ban · alerts for a new user, SSH key or open port · SSH keys, firewall, login attempts |
+| **Secure** | audit with one-at-a-time fixes and automatic undo · a selection of 89 CIS recommendations (read-only, a few with a fix and undo) · security updates sorted by CVE, attacked ones first · automatic security updates in one button · vulnerabilities of container images (Trivy) · fail2ban · alerts for a new user, SSH key or open port · SSH keys, firewall, login attempts |
 | **Maintain** | package updates · install and remove programs · disk cleanup and "what ate the disk" · log rotation · nightly backups · services · containers grouped by application |
 | **People** | users and groups · new users with an SSH key · switching an account off · folder permissions |
 | **Tune** | profiles for web, low latency, database, file server, Ethereum node · repeated benchmarks with before/after charts · rollback · a careful custom-kernel workflow |
@@ -221,7 +221,7 @@ The window runs natively on a Mac, but `ht` tunes Linux, so to try it without a 
 
 ## Limits
 
-- Ubuntu 24.04 and Debian 13 only. Ubuntu 26.04 LTS (April 2026), Ubuntu 22.04 and Debian 12 are not supported yet: there you get diagnostics, not changes. x86-64 is tested in QEMU guests. aarch64 was checked on Ubuntu 24.04 in Multipass on Apple Silicon, not on Debian. Other systems get diagnostics, not changes.
+- Ubuntu 24.04, Ubuntu 26.04 and Debian 13. Ubuntu 26.04 LTS is supported by the code but has not been run in a VM yet; Ubuntu 22.04 and Debian 12 are not supported: there you get diagnostics, not changes. x86-64 is tested in QEMU guests. aarch64 was checked on Ubuntu 24.04 in Multipass on Apple Silicon, not on Debian. Other systems get diagnostics, not changes.
 - HostTuner is tested in QEMU virtual machines. A virtual machine does not show real CPU governor, IRQ, disk controller or network behaviour. Charts from a VM prove the program works, not that your hardware gets faster. The program says so when it detects a hypervisor.
 - A measurement error, a timeout or a different target means "unconfirmed"; the program then recommends a rollback.
 - Settings that need evidence (swap pressure, NVMe, a running database or file service, bare metal) stay off without it.
