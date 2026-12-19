@@ -221,7 +221,7 @@ The window runs natively on a Mac, but `ht` tunes Linux, so to try it without a 
 
 ## Limits
 
-- Ubuntu 24.04, Ubuntu 26.04 and Debian 13. Ubuntu 26.04 LTS is supported by the code but has not been run in a VM yet; Ubuntu 22.04 and Debian 12 are not supported: there you get diagnostics, not changes. x86-64 is tested in QEMU guests. aarch64 was checked on Ubuntu 24.04 in Multipass on Apple Silicon, not on Debian. Other systems get diagnostics, not changes.
+- Ubuntu 24.04, Ubuntu 26.04 and Debian 13. Ubuntu 26.04 LTS passes the same QEMU scenarios as 24.04 and Debian 13 in CI; Ubuntu 22.04 and Debian 12 are not supported: there you get diagnostics, not changes. x86-64 is tested in QEMU guests (Ubuntu 24.04, Ubuntu 26.04, Debian 13). aarch64 was checked on Ubuntu 24.04 in Multipass on Apple Silicon, not on Debian. Other systems get diagnostics, not changes.
 - HostTuner is tested in QEMU virtual machines. A virtual machine does not show real CPU governor, IRQ, disk controller or network behaviour. Charts from a VM prove the program works, not that your hardware gets faster. The program says so when it detects a hypervisor.
 - A measurement error, a timeout or a different target means "unconfirmed"; the program then recommends a rollback.
 - Settings that need evidence (swap pressure, NVMe, a running database or file service, bare metal) stay off without it.

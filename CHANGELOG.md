@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- **Ubuntu 26.04 LTS** is on the list of systems where changes are made (`cargo xtask vm ubuntu-26.04` builds the test machine); not yet run in a VM.
+- **Ubuntu 26.04 LTS** is on the list of systems where changes are made (`cargo xtask vm ubuntu-26.04` builds the test machine); its QEMU scenarios pass in CI like those of 24.04 and Debian 13.
 - **CIS selection: 89 checks** (was 21), all read-only: more kernel settings, SSH ciphers, key exchange (and whether post-quantum exchange is offered), password ageing, mount options of `/dev/shm` and `/tmp`, kernel modules that should be off, old services and packages, system accounts with a shell, duplicate user ids, sudo `use_pty`.
 - Audit: open ports are one line (`33 port(s) are open: 22 (sshd), 80 ...`), not one line per port.
 - Connection errors in words: DNS, refused, timeout, no route, cut by the server; the window shows what it means before the raw ssh text. At most two new logins at a time go to one server, so a burst cannot trip `MaxStartups` or fail2ban.

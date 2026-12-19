@@ -82,8 +82,6 @@ jobs:
         distro: [ubuntu-24.04, ubuntu-26.04, debian-13]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # 26.04 is new here: a failure shows in the log but does not turn the whole run red.
-    continue-on-error: ${{ matrix.distro == 'ubuntu-26.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
