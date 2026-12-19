@@ -244,7 +244,7 @@ fn maintain(vm: &Vm, log: &mut Log) -> Result<()> {
 
     log.step("logrotate: a large log gets a rule, then the rule is taken back");
     need(
-        &vm.sudo("command -v logrotate >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y logrotate >/dev/null; fallocate -l 60M /var/log/twlog.log && printf 'ROTATE\\n' | ht logrotate add /var/log/twlog.log && grep -rq '/var/log/twlog.log' /etc/logrotate.d")?,
+        &vm.sudo("command -v logrotate >/dev/null || { apt-get update -qq >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y logrotate >/dev/null; }; fallocate -l 60M /var/log/twlog.log && printf 'ROTATE\\n' | ht logrotate add /var/log/twlog.log && grep -rq '/var/log/twlog.log' /etc/logrotate.d")?,
         "a rule is written",
     )?;
     need(
