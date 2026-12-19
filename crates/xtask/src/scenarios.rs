@@ -267,11 +267,11 @@ fn maintain(vm: &Vm, log: &mut Log) -> Result<()> {
         "a person is added with their key",
     )?;
     need(
-        &vm.sudo("printf 'LOCK\\n' | ht account lock twuser && passwd -S twuser | awk '{print $2}' | grep -q '^L'")?,
+        &vm.sudo("printf 'LOCK\\n' | ht account lock twuser && chage -l twuser | grep 'Account expires' | grep -q 1970")?,
         "the account is switched off",
     )?;
     need(
-        &vm.sudo("printf 'UNLOCK\\n' | ht account lock twuser --unlock && ! passwd -S twuser | awk '{print $2}' | grep -q '^L'")?,
+        &vm.sudo("printf 'UNLOCK\\n' | ht account lock twuser --unlock && chage -l twuser | grep 'Account expires' | grep -q never")?,
         "the account is switched on again",
     )?;
     need(
