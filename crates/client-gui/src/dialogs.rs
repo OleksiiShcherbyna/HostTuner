@@ -135,7 +135,7 @@ impl Render for Panel {
                 }
             };
             v_flex()
-                .gap_1()
+                .gap_2()
                 .child(
                     h_flex()
                         .gap_2()
@@ -150,12 +150,14 @@ impl Render for Panel {
                             div()
                                 .id(("fill-word", i))
                                 .cursor_pointer()
-                                .px_2()
+                                .px_1p5()
+                                .py_0p5()
                                 .rounded_md()
                                 .border_1()
-                                .border_color(accent)
+                                .border_color(accent.opacity(0.5))
                                 .text_color(accent)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .hover(|d| d.bg(accent.opacity(0.15)))
                                 .tooltip({
                                     let hint = t(lang, "clickToFill");

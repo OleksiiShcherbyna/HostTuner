@@ -73,19 +73,6 @@ pub fn stat(name: &str, color: gpui::Hsla, text: impl Into<SharedString>) -> Div
         .when(!text.is_empty(), |d| d.child(text))
 }
 
-/// The accent bar on the left edge of the chosen row: with the tinted ground and the outline
-/// it makes the choice plain at a glance.
-pub fn selected_bar(color: gpui::Hsla) -> Div {
-    div()
-        .absolute()
-        .left(px(3.))
-        .top(px(8.))
-        .bottom(px(8.))
-        .w(px(3.))
-        .rounded_full()
-        .bg(color)
-}
-
 /// A small clickable label: a pill that lights under the pointer and says what a click does.
 pub fn chip_button(
     cx: &App,

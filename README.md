@@ -45,7 +45,7 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 
 ## On main, not released yet
 
-- **Steadier connections, clearer choice:** a connection cut by the server while it starts (ssh `kex_exchange_identification`, a dead shared connection) is retried instead of shown as an error; the chosen server and tab have an outline and an accent bar; spacing is tighter.
+- **Steadier connections, clearer choice:** a connection cut by the server while it starts (ssh `kex_exchange_identification`, a dead shared connection) is retried instead of shown as an error; the chosen server and tab have an outline; spacing is tighter.
 - **Reached through another server:** a "through a server first" field in the server form (`user@host:port`, ssh `-J`). The jump server is reached by key or agent only; a password goes to the target server and nothing else.
 - **More ways to be told, and when not to:** a chat webhook (Slack, Discord, Mattermost) and ntfy beside Telegram and e-mail, quiet hours (findings are held and told afterwards), and an alert when the newest backup is older than N days.
 - **Events beside the graphs:** what the alerts noticed (a problem, back to normal, an SSH login, a new key) is kept for eight days and listed under the history graphs.

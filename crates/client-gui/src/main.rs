@@ -1643,7 +1643,6 @@ impl Twc {
             .id(("server", id))
             .group("server-row")
             .w_full()
-            .relative()
             .gap_2()
             .px_2p5()
             .py_2()
@@ -1655,7 +1654,6 @@ impl Twc {
             .when(active, |d| {
                 d.bg(theme.primary.opacity(0.16))
                     .border_color(theme.primary.opacity(0.6))
-                    .child(ui::selected_bar(theme.primary))
             })
             .when(!active, |d| {
                 d.bg(theme.foreground.opacity(0.03))
@@ -2463,14 +2461,12 @@ impl Twc {
                     .items_center()
                     .when(!open, |d| d.justify_center())
                     .when(open, |d| d.px_3())
-                    .relative()
                     .rounded_xl()
                     .cursor_pointer()
                     .border_1()
                     .when(active, |d| {
                         d.bg(theme.primary.opacity(0.16))
                             .border_color(theme.primary.opacity(0.6))
-                            .child(ui::selected_bar(theme.primary))
                     })
                     .when(!active, |d| {
                         d.border_color(gpui::transparent_black())
