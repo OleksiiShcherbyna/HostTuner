@@ -181,7 +181,17 @@ pub fn find_readable_secrets(root: &Path) -> Vec<String> {
                 || name.starts_with("docker-compose")
                 || name == "wp-config.php"
                 || matches!(name.as_str(), "id_rsa" | "id_ed25519" | "id_ecdsa");
-            if secret_name && meta.permissions().mode() & 0o004 != 0 {
+            // A Compose file is only a finding when it carries something that looks secret.
+            let holds_secret = || {
+                !name.starts_with("docker-compose")
+                    || std::fs::read_to_string(&path).is_ok_and(|t| {
+                        let t = t.to_lowercase();
+                        ["password", "secret", "token", "api_key", "apikey"]
+                            .iter()
+                            .any(|w| t.contains(w))
+                    })
+            };
+            if secret_name && meta.permissions().mode() & 0o004 != 0 && holds_secret() {
                 found.push(path.to_string_lossy().into_owned());
             }
         }
