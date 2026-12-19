@@ -65,6 +65,11 @@ enum Command {
     Hardware,
     /// The network settings of netplan, read only (JSON).
     Netplan,
+    /// A second step for SSH logins of one person: their key, then a code from an app (needs sudo).
+    Totp {
+        #[command(subcommand)]
+        action: remote::TotpAction,
+    },
     /// A WireGuard VPN: status, set it up, add or remove a device, switch it off (needs sudo).
     Wireguard {
         #[command(subcommand)]
@@ -564,6 +569,7 @@ fn main() -> anyhow::Result<()> {
         Command::Databases => remote::databases_command()?,
         Command::Hardware => remote::hardware_command()?,
         Command::Netplan => remote::netplan_command()?,
+        Command::Totp { action } => remote::totp_command(action)?,
         Command::Smart => remote::smart_command()?,
         Command::Wireguard { action } => remote::wireguard_command(action)?,
         Command::Swap { action } => remote::swap_command(action)?,

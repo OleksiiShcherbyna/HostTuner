@@ -121,6 +121,7 @@ pub fn run(distro: &str, mode: &str) -> Result<()> {
         "watch" => watch(&vm, &mut log),
         "drift" => drift(&vm, &mut log),
         "maintain" => maintain(&vm, &mut log),
+        "totp" => totp(&vm, &mut log),
         _ => bail!("unknown mode"),
     };
     match &result {
@@ -297,6 +298,110 @@ fn maintain(vm: &Vm, log: &mut Log) -> Result<()> {
         "netplan is read and not changed",
     )?;
     log.pass("netplan");
+    Ok(())
+}
+
+/// The second step for SSH (key, then a code), end to end: the person really logs in with the
+/// key and a code from `oathtool`, a wrong or missing code is refused, everyone else keeps
+/// logging in by key, switching off puts every file back exactly, and an unconfirmed change is
+/// undone by the systemd timer by itself.
+fn totp(vm: &Vm, log: &mut Log) -> Result<()> {
+    vm.push(Path::new("target/release/ht"), "/usr/local/bin/ht", "0755")?;
+    let ssh = "ssh -i /tmp/twp_key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=20 -o NumberOfPasswordPrompts=1 twp@127.0.0.1";
+    let with_code = |script: &str| {
+        format!(
+            "printf '#!/bin/sh\\noathtool --totp -b \"$(cat /tmp/twsecret)\"\\n' > /tmp/code.sh; \
+             printf '#!/bin/sh\\necho 000000\\n' > /tmp/wrong.sh; chmod +x /tmp/code.sh /tmp/wrong.sh; {script}"
+        )
+    };
+
+    log.step("totp: the module, a code generator, a person with a key, passwords off");
+    need(
+        &vm.sudo("apt-get update -qq >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y libpam-google-authenticator oathtool >/dev/null")?,
+        "the module and oathtool are installed",
+    )?;
+    need(
+        &vm.sudo("id twp >/dev/null 2>&1 || useradd -m -s /bin/bash twp; rm -f /tmp/twp_key /tmp/twp_key.pub; ssh-keygen -q -t ed25519 -N '' -f /tmp/twp_key -C twp; install -d -m 700 -o twp -g twp /home/twp/.ssh; install -m 600 -o twp -g twp /tmp/twp_key.pub /home/twp/.ssh/authorized_keys")?,
+        "twp has a key",
+    )?;
+    need(
+        &vm.sudo("printf 'PasswordAuthentication no\\n' > /etc/ssh/sshd_config.d/00-twtest-pw.conf && sshd -t && (systemctl reload ssh 2>/dev/null || systemctl reload sshd) && sshd -T | grep -q '^passwordauthentication no'")?,
+        "passwords are off",
+    )?;
+    need(
+        &vm.sudo(&format!("{ssh} -o BatchMode=yes true"))?,
+        "twp logs in with the key alone",
+    )?;
+    need(
+        &vm.sudo("cp /etc/pam.d/sshd /tmp/pam.orig")?,
+        "the PAM file is kept for comparison",
+    )?;
+
+    log.step(
+        "totp: switched on; key alone is not enough, a wrong code is refused, the right one works",
+    );
+    need(
+        &vm.sudo("printf 'TOTP\\n' | ht totp enable twp > /tmp/twotp.out 2>&1; cat /tmp/twotp.out; sed -n 's/^Secret: //p' /tmp/twotp.out > /tmp/twsecret; test -s /tmp/twsecret && grep -q 'ht fix confirm' /tmp/twotp.out")?,
+        "enable prints the secret and the confirm line",
+    )?;
+    need(
+        &vm.sudo(&format!("! {ssh} -o BatchMode=yes true"))?,
+        "the key alone is refused",
+    )?;
+    need(
+        &vm.sudo(&with_code(&format!(
+            "! SSH_ASKPASS=/tmp/wrong.sh SSH_ASKPASS_REQUIRE=force DISPLAY=none {ssh} true"
+        )))?,
+        "a wrong code is refused",
+    )?;
+    need(
+        &vm.sudo(&with_code(&format!(
+            "SSH_ASKPASS=/tmp/code.sh SSH_ASKPASS_REQUIRE=force DISPLAY=none {ssh} echo logged-in | grep -q logged-in"
+        )))?,
+        "the key and the right code log in",
+    )?;
+    log.pass("totp login");
+
+    log.step("totp: confirmed from a new session, then switched off; every file is put back");
+    need(
+        &vm.sudo("id=$(grep -o 'confirm [0-9-]*' /tmp/twotp.out | head -1 | cut -d' ' -f2); printf 'ACCESS OK\\n' | ht fix confirm \"$id\" && ht totp status | grep -q '\"enabled\":true'")?,
+        "the change is kept after the confirmation",
+    )?;
+    need(
+        &vm.sudo(
+            "printf 'UNDO\\n' | ht totp disable && ht totp status | grep -q '\"enabled\":false'",
+        )?,
+        "switched off",
+    )?;
+    need(
+        &vm.sudo(&format!(
+            "cmp /etc/pam.d/sshd /tmp/pam.orig && ! test -e /etc/ssh/sshd_config.d/00-hosttuner-totp.conf && ! test -e /home/twp/.google_authenticator && {ssh} -o BatchMode=yes true"
+        ))?,
+        "the PAM file is as before, the drop-in and the secret are gone, the key alone works again",
+    )?;
+    log.pass("totp off");
+
+    log.step("totp: not confirmed; the timer undoes it by itself");
+    need(
+        &vm.sudo("printf 'TOTP\\n' | ht totp enable twp > /tmp/twotp2.out 2>&1; cat /tmp/twotp2.out; grep -q 'ht fix confirm' /tmp/twotp2.out && ht totp status | grep -q '\"enabled\":true'")?,
+        "enabled again, not confirmed",
+    )?;
+    need(&vm.sudo("sleep 170")?, "waiting")?;
+    need(&vm.sudo("sleep 170")?, "waiting")?;
+    need(
+        &vm.sudo(&format!(
+            "sleep 20; cmp /etc/pam.d/sshd /tmp/pam.orig && ! test -e /etc/ssh/sshd_config.d/00-hosttuner-totp.conf && ht totp status | grep -q '\"enabled\":false' && {ssh} -o BatchMode=yes true"
+        ))?,
+        "the timer undid the unconfirmed change",
+    )?;
+    log.pass("totp auto-undo");
+
+    log.step("totp: refused when it would be unsafe");
+    need(
+        &vm.sudo("rm -f /etc/ssh/sshd_config.d/00-twtest-pw.conf; printf 'PasswordAuthentication yes\\n' > /etc/ssh/sshd_config.d/00-twtest-pw.conf; (systemctl reload ssh 2>/dev/null || systemctl reload sshd); printf 'TOTP\\n' | ht totp enable twp 2>&1 | grep -q 'password login over SSH is on'; r=$?; rm -f /etc/ssh/sshd_config.d/00-twtest-pw.conf; (systemctl reload ssh 2>/dev/null || systemctl reload sshd); exit $r")?,
+        "it refuses while passwords are on",
+    )?;
+    log.pass("totp refusals");
     Ok(())
 }
 

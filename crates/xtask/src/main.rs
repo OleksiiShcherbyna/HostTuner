@@ -20,7 +20,7 @@ fn main() -> Result<()> {
     {
         ["vm", distro] => scenarios::run(distro, "smoke"),
         ["vm", distro, mode] => match *mode {
-            "smoke" | "maintain" | "release" | "fix" | "fix-extra" | "kernel" | "run"
+            "smoke" | "maintain" | "totp" | "release" | "fix" | "fix-extra" | "kernel" | "run"
             | "profiles" | "node" | "tui" | "bench" | "show" | "watch" | "drift" => {
                 scenarios::run(distro, mode)
             }

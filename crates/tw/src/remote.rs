@@ -2199,6 +2199,53 @@ pub fn smart_command() -> Result<()> {
     Ok(())
 }
 
+#[derive(clap::Subcommand)]
+pub enum TotpAction {
+    /// Is it on, for whom, and is the module installed.
+    Status,
+    /// Switch it on for one person (word TOTP); undone in five minutes unless confirmed from a new session.
+    Enable { user: String },
+    /// Switch it off (word UNDO).
+    Disable,
+}
+
+pub fn totp_command(action: TotpAction) -> Result<()> {
+    use tw_engine::{fixes::RealSsh, network_guard::SystemdFixGuard, totp};
+    crate::require_root()?;
+    let root = Path::new("/");
+    match action {
+        TotpAction::Status => print_json(&json!(totp::status(root))),
+        TotpAction::Enable { user } => {
+            totp::preconditions(root, &user, &RealSsh)?;
+            ask(
+                &mut std::io::stdout(),
+                &format!(
+                    "Ask {user} for a code after the key when they log in over SSH? Type TOTP:"
+                ),
+                "TOTP",
+            )?;
+            let done = totp::enable(root, &user, &RealSsh, &SystemdFixGuard, &totp::run_program)?;
+            println!("Secret: {}", done.secret);
+            println!("Add it to the authenticator app: {}", done.uri);
+            println!(
+                "Applied. Do NOT close this session yet.\nOpen a NEW terminal and log in as {user}: the key, then the code.\nIf that works, run within {} minutes: sudo ht fix confirm {}\nIf you do nothing, the change is undone automatically. Undo now: sudo ht totp disable",
+                tw_engine::fixes::CONFIRM_WINDOW / 60,
+                done.fix_id
+            );
+        }
+        TotpAction::Disable => {
+            ask(
+                &mut std::io::stdout(),
+                "Switch the code step off? Type UNDO:",
+                "UNDO",
+            )?;
+            let id = totp::disable(root, &RealSsh, &SystemdFixGuard)?;
+            println!("Undone ({id}). Logins use the key alone again.");
+        }
+    }
+    Ok(())
+}
+
 pub fn netplan_command() -> Result<()> {
     crate::require_root()?;
     print_json(&json!({"files": tw_engine::netplan::read(Path::new("/"))}));

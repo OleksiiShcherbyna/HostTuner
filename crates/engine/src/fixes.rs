@@ -341,7 +341,7 @@ pub(crate) fn journal_dir(root: &Path) -> PathBuf {
 fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
 }
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -351,7 +351,7 @@ fn now_unix() -> u64 {
 const APT_HEADER: &str = "// Managed by HostTuner. Remove with: ht fix rollback ID\n";
 const OLD_APT_HEADER: &str = "// Managed by Tunewright. Remove with: tw fix rollback ID\n";
 
-fn ours(text: &str) -> bool {
+pub(crate) fn ours(text: &str) -> bool {
     text.starts_with(HEADER) || text.starts_with(OLD_HEADER)
 }
 
@@ -596,7 +596,7 @@ fn preview_firewall(root: &Path, fix: &FixInfo, ssh: &dyn SshControl) -> anyhow:
     Ok(text)
 }
 
-fn save(root: &Path, j: &FixJournal) -> anyhow::Result<()> {
+pub(crate) fn save(root: &Path, j: &FixJournal) -> anyhow::Result<()> {
     let dir = journal_dir(root);
     fs::create_dir_all(&dir)?;
     fs::write(
@@ -605,7 +605,7 @@ fn save(root: &Path, j: &FixJournal) -> anyhow::Result<()> {
     )?;
     Ok(())
 }
-fn load(root: &Path, id: &str) -> anyhow::Result<FixJournal> {
+pub(crate) fn load(root: &Path, id: &str) -> anyhow::Result<FixJournal> {
     anyhow::ensure!(safe_id(id), "Invalid fix ID");
     let path = journal_dir(root).join(format!("{id}.json"));
     serde_json::from_slice(
@@ -859,7 +859,7 @@ fn undo_firewall(ssh: &dyn SshControl, extra: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn write_file(path: &Path, text: &str) -> anyhow::Result<()> {
+pub(crate) fn write_file(path: &Path, text: &str) -> anyhow::Result<()> {
     use std::io::Write;
     let dir = path.parent().context("no parent directory")?;
     fs::create_dir_all(dir)?;
@@ -875,7 +875,7 @@ fn write_file(path: &Path, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn restore_file(path: &Path, previous: Option<&str>) -> anyhow::Result<()> {
+pub(crate) fn restore_file(path: &Path, previous: Option<&str>) -> anyhow::Result<()> {
     match previous {
         Some(old) => write_file(path, old),
         None => match fs::remove_file(path) {
@@ -930,6 +930,13 @@ fn rollback_unlocked(
         ),
         "The fix is not in a state that allows undo"
     );
+    if j.fix == crate::totp::FIX {
+        let fix = crate::totp::undo(root, &j, ssh)?;
+        let _ = guard.disarm(id);
+        j.state = "rolled_back".into();
+        save(root, &j)?;
+        return Ok(fix);
+    }
     let kind = info(&j.fix)?.kind;
     if kind == FixKind::Firewall {
         undo_firewall(ssh, &j.extra)?;
