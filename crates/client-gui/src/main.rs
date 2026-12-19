@@ -1650,16 +1650,7 @@ impl Twc {
             .rounded_xl()
             .items_center()
             .cursor_pointer()
-            .border_1()
-            .when(active, |d| {
-                d.bg(theme.primary.opacity(0.16))
-                    .border_color(theme.primary.opacity(0.6))
-            })
-            .when(!active, |d| {
-                d.bg(theme.foreground.opacity(0.03))
-                    .border_color(gpui::transparent_black())
-                    .hover(|d| d.bg(theme.foreground.opacity(0.07)))
-            })
+            .map(|d| ui::selectable(d, active, &theme, true))
             .on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = Some(id);
@@ -2247,7 +2238,12 @@ impl Twc {
                 )
                 .into_any_element();
         }
-        let mut body = v_flex().gap_3().px_4().py_3().w_full().min_w_0();
+        let mut body = v_flex()
+            .gap(px(ui::PAGE_GAP))
+            .px(px(ui::PAGE_X))
+            .py(px(ui::PAGE_Y))
+            .w_full()
+            .min_w_0();
         for banner in self.pending_banners(cx) {
             body = body.child(banner);
         }
@@ -2463,15 +2459,7 @@ impl Twc {
                     .when(open, |d| d.px_3())
                     .rounded_xl()
                     .cursor_pointer()
-                    .border_1()
-                    .when(active, |d| {
-                        d.bg(theme.primary.opacity(0.16))
-                            .border_color(theme.primary.opacity(0.6))
-                    })
-                    .when(!active, |d| {
-                        d.border_color(gpui::transparent_black())
-                            .hover(|d| d.bg(theme.foreground.opacity(0.07)))
-                    })
+                    .map(|d| ui::selectable(d, active, &theme, false))
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     })

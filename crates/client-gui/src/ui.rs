@@ -73,6 +73,37 @@ pub fn stat(name: &str, color: gpui::Hsla, text: impl Into<SharedString>) -> Div
         .when(!text.is_empty(), |d| d.child(text))
 }
 
+/// The one look of a chosen row, wherever there is a list to choose from: a tinted ground and
+/// an outline in the accent colour; a row not chosen has an invisible outline of the same
+/// width, so nothing moves, and a faint ground under the pointer.
+pub fn selectable<E: Styled + gpui::StatefulInteractiveElement>(
+    row: E,
+    on: bool,
+    theme: &gpui_component::Theme,
+    resting: bool,
+) -> E {
+    let row = row.border_1();
+    if on {
+        row.bg(theme.primary.opacity(0.16))
+            .border_color(theme.primary.opacity(0.6))
+    } else {
+        let row = row.border_color(gpui::transparent_black());
+        let row = if resting {
+            row.bg(theme.foreground.opacity(0.03))
+        } else {
+            row
+        };
+        row.hover(|d| d.bg(theme.foreground.opacity(0.07)))
+    }
+}
+
+/// Spacing of the pages, in pixels: one place to make the program looser or tighter.
+pub const PAGE_X: f32 = 16.;
+pub const PAGE_Y: f32 = 12.;
+pub const PAGE_GAP: f32 = 12.;
+pub const CARD_PAD: f32 = 12.;
+pub const CARD_GAP: f32 = 8.;
+
 /// A small clickable label: a pill that lights under the pointer and says what a click does.
 pub fn chip_button(
     cx: &App,
@@ -196,8 +227,8 @@ pub fn card(cx: &App, title: Option<String>, children: Vec<AnyElement>) -> Div {
         .w_full()
         .min_w_0()
         .overflow_x_hidden()
-        .gap_2()
-        .p_3()
+        .gap(px(CARD_GAP))
+        .p(px(CARD_PAD))
         .rounded_lg()
         .bg(cx.theme().foreground.opacity(0.03));
     if let Some(title) = title {

@@ -1325,8 +1325,7 @@ impl Twc {
                     .items_center()
                     .text_sm()
                     .rounded_sm()
-                    .when(chosen, |r| r.bg(theme.accent))
-                    .hover(|r| r.bg(theme.accent))
+                    .map(|r| ui::selectable(r, chosen, &theme, false))
                     .child(
                         Checkbox::new(SharedString::from(format!("fm-tick-{id}-{name}")))
                             .cursor_pointer()
