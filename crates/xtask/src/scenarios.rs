@@ -219,6 +219,46 @@ fn maintain(vm: &Vm, log: &mut Log) -> Result<()> {
         "swap is taken away and leaves nothing in fstab",
     )?;
     log.pass("swap");
+
+    log.step("CIS fixes: a kernel setting and a file mode are changed and put back exactly");
+    need(
+        &vm.sudo("v=$(sysctl -n fs.suid_dumpable); echo $v > /tmp/twcis.before; sysctl -w fs.suid_dumpable=2 >/dev/null; printf 'FIX\\n' | ht compliance --fix sysctl:fs.suid_dumpable && [ \"$(sysctl -n fs.suid_dumpable)\" = 0 ]")?,
+        "the kernel setting is fixed",
+    )?;
+    need(
+        &vm.sudo("printf 'UNDO\\n' | ht compliance --undo sysctl:fs.suid_dumpable && [ \"$(sysctl -n fs.suid_dumpable)\" = 2 ]")?,
+        "the undo puts the earlier value back",
+    )?;
+    need(
+        &vm.sudo("chmod 644 /etc/crontab && printf 'FIX\\n' | ht compliance --fix mode:/etc/crontab && [ \"$(stat -c %a /etc/crontab)\" = 600 ] && printf 'UNDO\\n' | ht compliance --undo mode:/etc/crontab && [ \"$(stat -c %a /etc/crontab)\" = 644 ]")?,
+        "a file mode is fixed and put back",
+    )?;
+    log.pass("cis fixes");
+
+    log.step("cleanup: a cached package file is removed, nothing else");
+    need(
+        &vm.sudo("mkdir -p /var/cache/apt/archives && echo x > /var/cache/apt/archives/twtest.deb && echo keep > /srv/twmaint/keep.txt && printf 'CLEAN\\n' | ht clean apt-cache && ! test -e /var/cache/apt/archives/twtest.deb && test -f /srv/twmaint/keep.txt")?,
+        "cleanup removes the cache file and leaves other files",
+    )?;
+    log.pass("cleanup");
+
+    log.step("logrotate: a large log gets a rule, then the rule is taken back");
+    need(
+        &vm.sudo("command -v logrotate >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y logrotate >/dev/null; fallocate -l 60M /var/log/twlog.log && printf 'ROTATE\\n' | ht logrotate add /var/log/twlog.log && grep -rq '/var/log/twlog.log' /etc/logrotate.d")?,
+        "a rule is written",
+    )?;
+    need(
+        &vm.sudo("printf 'UNDO\\n' | ht logrotate remove /var/log/twlog.log && ! grep -rq '/var/log/twlog.log' /etc/logrotate.d; r=$?; rm -f /var/log/twlog.log; exit $r")?,
+        "the rule is taken back",
+    )?;
+    log.pass("logrotate");
+
+    log.step("updates: the list is read and is valid JSON");
+    need(
+        &vm.sudo("ht updates list --json | python3 -c 'import json,sys; json.load(sys.stdin)'")?,
+        "the update list is JSON",
+    )?;
+    log.pass("updates list");
     Ok(())
 }
 
