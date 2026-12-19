@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **`ht totp enable USER`**: a second step for SSH logins of one person, the key and then a six-digit code from an authenticator app (`libpam-google-authenticator`, installed by you). It refuses unless the person already logs in with a key and passwords are off; it keeps everyone else on the key alone; it is undone by a systemd timer in five minutes unless `ht fix confirm ID` is run from a NEW session; `ht totp disable` puts every file back exactly. Checked in CI in a VM with a real login by key and code on Ubuntu 24.04, 26.04 and Debian 13, including the timer.
+- **`ht netplan`**: the network settings of netplan, read only (interfaces, DHCP, addresses, DNS).
+- CI scenarios on a real system for people (add with a key, switch off and on, delete), one package upgrade and netplan.
 - **Drift** also watches key files by checksum (`sshd_config` and its drop-ins, `sudoers`, cron, PAM for ssh and sudo, `ld.so.preload`, hosts, public host keys) and set-uid/set-gid programs; a changed file is told by its path. Checked in CI on a real system (`cargo xtask vm <distro> drift`).
 - **Fix:** the logrotate rule used `su #0 #4`, which logrotate refuses; it now writes user and group names. Found by the new CI scenario on a real logrotate.
 - CI scenario `maintain` also covers CIS fix and undo, cleanup, logrotate and the update list, on Ubuntu 24.04, 26.04 and Debian 13.

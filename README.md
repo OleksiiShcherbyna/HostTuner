@@ -185,6 +185,8 @@ sudo ht account list          # people; add, key, group, lock, perms
 sudo ht backup setup --path /etc --path /srv
 sudo ht history               # what was changed and how to undo it
 ht report --full -o report.html
+sudo ht totp enable alice    # a code from an app after the key; undone in 5 minutes unless confirmed
+ht netplan                    # the network settings of netplan, read only
 ```
 
 All commands, profiles, measurements, fixes, the custom kernel and testing: **[docs/guide.md](docs/guide.md)**.
@@ -229,8 +231,8 @@ The window runs natively on a Mac, but `ht` tunes Linux, so to try it without a 
 - Reboot-dependent settings need separate consent; HostTuner never reboots the server.
 - Ethereum nodes: HostTuner never reads, copies or prints keys, keystores or passwords and never starts, stops or restarts clients or validators. Testnet is the default; mainnet needs a separate typed confirmation.
 - The auto-rollback timer protects network and SSH changes. It cannot help when the server hangs or the machine is unreachable at the network level.
-- Run on a real systemd in CI on Ubuntu 24.04, 26.04 and Debian 13: services (start, restart, stop, boot), files (make, copy, move, permissions, delete), backups (set up, archive, check), swap, CIS fixes with undo, cleanup of the package cache, log rotation, the update list, and drift (changed key files and new set-uid programs). Installing updates and deleting users or archives have unit tests only: try them in a VM first. The history and alerts timers were also run on Ubuntu 24.04 in a VM.
-- Not covered yet: other bootloaders than GRUB and non-Debian-family systems.
+- Run on a real systemd in CI on Ubuntu 24.04, 26.04 and Debian 13: services (start, restart, stop, boot), files (make, copy, move, permissions, delete), backups (set up, archive, check), swap, CIS fixes with undo, cleanup of the package cache, log rotation, the update list, one package upgrade, people (add with a key, switch off and on, delete), drift (changed key files and new set-uid programs), and the second step for SSH (the key and a code from an app: a wrong or missing code is refused, the right one logs in, switching off puts every file back, and an unconfirmed change is undone by the systemd timer after five minutes). Upgrading everything at once and deleting backup archives have unit tests only: try them in a VM first. The history and alerts timers were also run on Ubuntu 24.04 in a VM.
+- Not covered yet: other bootloaders than GRUB and non-Debian-family systems; hardware security keys (FIDO2) for SSH; changing netplan (it is read only); CrowdSec.
 
 ## Support the project
 
