@@ -420,8 +420,9 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
             );
         }
     }
-    // Open ports
+    // Open ports: the risky ones one by one, the rest in a single line.
     let mut seen = std::collections::BTreeSet::new();
+    let mut plain: Vec<String> = Vec::new();
     for l in scan
         .listener_queues
         .iter()
@@ -444,15 +445,31 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
                 vec![(*name).to_owned(), l.port.to_string(), who.to_owned()],
             );
         } else {
-            add(
-                "port-open",
-                "ports",
-                Info,
-                format!("Port {} is open to the network ({who}).", l.port),
-                None,
-                vec![l.port.to_string(), who.to_owned()],
-            );
+            plain.push(match &l.process {
+                Some(name) => format!("{} ({name})", l.port),
+                None => l.port.to_string(),
+            });
         }
+    }
+    if !plain.is_empty() {
+        let list = plain.join(", ");
+        let unknown = plain.iter().all(|p| !p.contains('('));
+        add(
+            "port-open",
+            "ports",
+            Info,
+            format!(
+                "{} port(s) are open to the network: {list}.{}",
+                plain.len(),
+                if unknown {
+                    " Process names are visible only as root."
+                } else {
+                    ""
+                }
+            ),
+            None,
+            vec![plain.len().to_string(), list],
+        );
     }
     // Services
     if let Some(services) = &scan.services {

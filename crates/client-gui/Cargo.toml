@@ -21,7 +21,7 @@ tw-client = { path = "../client" }
 gpui = "0.3.0"
 # font-kit is the text system on a Mac: without it nothing is drawn but boxes.
 # x11 and wayland are the windows on Linux: without them the program runs and shows nothing.
-gpui_platform = { version = "0.3.0", features = ["font-kit", "x11", "wayland"] }
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 # The grammars colour the file editor.
 gpui-base = "1.0.0"
 gpui-component = { version = "1.0.0", features = [
