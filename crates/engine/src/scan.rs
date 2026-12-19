@@ -205,10 +205,11 @@ pub fn scan_from(root: &Path, proc_root: &Path, sys_root: &Path) -> HostScan {
         .lines()
         .find(|l| l.starts_with("VERSION_ID="))
         .map(|l| unquote(&l[11..]));
-    s.supported_platform = matches!(s.architecture.as_str(), "x86_64" | "aarch64")
-        && ((os_id.as_deref() == Some("ubuntu")
-            && version.as_deref().is_some_and(|v| v.starts_with("24.04")))
-            || (os_id.as_deref() == Some("debian") && version.as_deref() == Some("13")));
+    s.supported_platform = supported_release(
+        &s.architecture,
+        os_id.as_deref().unwrap_or_default(),
+        version.as_deref().unwrap_or_default(),
+    );
     s.kernel = read(proc_root.join("sys/kernel/osrelease")).map(|x| x.trim().to_owned());
     let cpuinfo = read(proc_root.join("cpuinfo")).unwrap_or_default();
     s.cpu_model = cpuinfo
@@ -672,8 +673,32 @@ fn ipv4_from_proc_hex(raw: &str) -> Option<String> {
     ))
 }
 
+/// Releases whose changes are made and checked: Ubuntu 24.04 and 26.04 LTS, Debian 13.
+/// Any other system gets diagnostics only.
+pub fn supported_release(architecture: &str, id: &str, version: &str) -> bool {
+    matches!(architecture, "x86_64" | "aarch64")
+        && match id {
+            "ubuntu" => version.starts_with("24.04") || version.starts_with("26.04"),
+            "debian" => version == "13",
+            _ => false,
+        }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn supported_releases() {
+        use super::supported_release as ok;
+        assert!(ok("x86_64", "ubuntu", "24.04"));
+        assert!(ok("aarch64", "ubuntu", "26.04"));
+        assert!(ok("x86_64", "debian", "13"));
+        assert!(!ok("x86_64", "ubuntu", "22.04"));
+        assert!(!ok("x86_64", "ubuntu", "25.10"));
+        assert!(!ok("x86_64", "debian", "12"));
+        assert!(!ok("riscv64", "ubuntu", "24.04"));
+        assert!(!ok("x86_64", "fedora", "40"));
+    }
+
     use super::*;
     #[test]
     fn virtualization_is_found_without_the_x86_cpu_flag() {

@@ -363,6 +363,10 @@ impl Twc {
         if job["kind"] == "hostkey-changed" {
             text = format!("{}\n{}", self.tr("hostChanged"), text);
         }
+        let kind = job["kind"].as_str().unwrap_or_default();
+        if matches!(kind, "dns" | "refused" | "timeout" | "noroute" | "reset") {
+            text = format!("{}\n{}", self.tr(&format!("hint_{kind}")), text);
+        }
         // An error may carry the end of a log below its first line: show that as a log.
         Some(match text.split_once('\n') {
             Some((head, rest)) if !rest.trim().is_empty() => v_flex()

@@ -414,6 +414,8 @@ pub fn run(
     share: bool,
     progress: &mut dyn FnMut(bool, &[u8]),
 ) -> Result<Outcome, String> {
+    let gate = gate(target);
+    let _entry = enter(&gate);
     let mut share = share;
     let mut attempt = 0;
     loop {
@@ -526,9 +528,75 @@ pub fn failure_kind(stderr: &str) -> &'static str {
         "hostkey"
     } else if stderr.contains("Permission denied") {
         "auth"
+    } else if stderr.contains("Could not resolve hostname") {
+        "dns"
+    } else if stderr.contains("Connection refused") {
+        "refused"
+    } else if stderr.contains("timed out") || stderr.contains("Operation timed out") {
+        "timeout"
+    } else if stderr.contains("No route to host") || stderr.contains("Network is unreachable") {
+        "noroute"
+    } else if stderr.contains("kex_exchange_identification")
+        || stderr.contains("Connection reset")
+        || stderr.contains("Connection closed by")
+        || stderr.contains("mux_client")
+        || stderr.contains("Broken pipe")
+    {
+        "reset"
     } else {
         "connect"
     }
+}
+
+/// Failures that mean "the server could not be reached", as opposed to "it answered and said no".
+pub fn is_unreachable(kind: &str) -> bool {
+    matches!(
+        kind,
+        "connect" | "dns" | "refused" | "timeout" | "noroute" | "reset"
+    )
+}
+
+/// Most new connections to one server at a time: a server (or its fail2ban, `MaxStartups`)
+/// that sees a burst of logins cuts some of them during the key exchange.
+const PER_SERVER: usize = 2;
+
+type Gate = std::sync::Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>;
+
+struct Entry<'a>(&'a Gate);
+
+impl Drop for Entry<'_> {
+    fn drop(&mut self) {
+        let mut used = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+        *used -= 1;
+        self.0.1.notify_one();
+    }
+}
+
+fn gate(target: &Target) -> Gate {
+    static GATES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Gate>>> =
+        std::sync::OnceLock::new();
+    let key = format!(
+        "{}@{}:{}",
+        target.user,
+        target.host,
+        target.port.unwrap_or(22)
+    );
+    GATES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(key)
+        .or_default()
+        .clone()
+}
+
+fn enter(gate: &Gate) -> Entry<'_> {
+    let mut used = gate.0.lock().unwrap_or_else(|e| e.into_inner());
+    while *used >= PER_SERVER {
+        used = gate.1.wait(used).unwrap_or_else(|e| e.into_inner());
+    }
+    *used += 1;
+    Entry(gate)
 }
 
 /// A server key waiting for the person's decision.
@@ -884,7 +952,20 @@ mod tests {
             failure_kind("x: Permission denied (publickey,password)."),
             "auth"
         );
-        assert_eq!(failure_kind("Connection refused"), "connect");
+        assert_eq!(
+            failure_kind("ssh: connect to host x port 22: Connection refused"),
+            "refused"
+        );
+        assert_eq!(
+            failure_kind("kex_exchange_identification: read: Connection reset by peer"),
+            "reset"
+        );
+        assert_eq!(failure_kind("ssh: Could not resolve hostname nope"), "dns");
+        assert_eq!(
+            failure_kind("ssh: connect to host x port 22: Operation timed out"),
+            "timeout"
+        );
+        assert_eq!(failure_kind("something else"), "connect");
         let cut = |stderr: &str, stdout: &[u8]| Outcome {
             code: Some(255),
             stdout: stdout.to_vec(),

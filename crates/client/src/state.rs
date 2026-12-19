@@ -908,7 +908,8 @@ impl App {
                 }
                 let state = match failure.kind {
                     "hostkey" => "hostkey",
-                    "hostkey-changed" | "auth" | "connect" => "error",
+                    "hostkey-changed" | "auth" => "error",
+                    kind if ssh::is_unreachable(kind) => "error",
                     // The server answered; the command itself failed.
                     _ => "",
                 };

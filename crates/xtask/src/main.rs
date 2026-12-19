@@ -36,7 +36,7 @@ fn main() -> Result<()> {
         ["icon"] => icon::draw(),
         ["art"] => art::draw(),
         _ => bail!(
-            "usage: cargo xtask release | sign KEY | verify PUBKEY | linux | mac | install-mac | screens [tab..] | icon | art | cargo xtask vm <ubuntu-24.04|debian-13> [smoke|release|fix|kernel|run|profiles|bench|node|tui|show]"
+            "usage: cargo xtask release | sign KEY | verify PUBKEY | linux | mac | install-mac | screens [tab..] | icon | art | cargo xtask vm <ubuntu-24.04|ubuntu-26.04|debian-13> [smoke|release|fix|kernel|run|profiles|bench|node|tui|show]"
         ),
     }
 }
