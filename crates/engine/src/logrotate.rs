@@ -138,10 +138,25 @@ fn rule_file(path: &str) -> String {
     format!("/etc/logrotate.d/{PREFIX}{name}")
 }
 
+/// The name that belongs to a numeric id in `/etc/passwd` or `/etc/group` (logrotate takes
+/// names, not numbers); the number itself when no name is found.
+pub fn id_name(file: &str, id: u32) -> String {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| {
+            t.lines().find_map(|l| {
+                let mut f = l.split(':');
+                let name = f.next()?;
+                (f.nth(1)? == id.to_string()).then(|| name.to_owned())
+            })
+        })
+        .unwrap_or_else(|| id.to_string())
+}
+
 /// Daily, at once above 100 MB, a week kept compressed. `copytruncate` leaves the writing
 /// program's open file in place, so nothing has to be restarted.
-pub fn rule(path: &str, su: Option<(u32, u32)>) -> String {
-    let su = su.map_or(String::new(), |(u, g)| format!("    su #{u} #{g}\n"));
+pub fn rule(path: &str, su: Option<(String, String)>) -> String {
+    let su = su.map_or(String::new(), |(u, g)| format!("    su {u} {g}\n"));
     format!(
         "# Written by HostTuner.\n{path} {{\n{su}    daily\n    maxsize 100M\n    rotate 7\n    \
          compress\n    delaycompress\n    missingok\n    notifempty\n    copytruncate\n}}\n"
@@ -159,7 +174,12 @@ pub fn set_up(path: &str) -> Result<String> {
     );
     // logrotate refuses a folder others can write to unless told whom to act as.
     let folder = std::fs::metadata(Path::new(path).parent().context("no folder")?)?;
-    let su = (folder.mode() & 0o022 != 0).then(|| (folder.uid(), folder.gid()));
+    let su = (folder.mode() & 0o022 != 0).then(|| {
+        (
+            id_name("/etc/passwd", folder.uid()),
+            id_name("/etc/group", folder.gid()),
+        )
+    });
     let file = rule_file(path);
     std::fs::write(&file, rule(path, su)).with_context(|| format!("could not write {file}"))?;
     let check = Command::new("logrotate").args(["-d", &file]).output();
@@ -205,7 +225,11 @@ mod tests {
         );
         assert!(matches(&found[2], "/var/log/nginx/access.log"));
         assert!(!matches(&found[2], "/var/log/nginx/old/access.log"));
-        assert!(rule("/var/log/a.log", Some((0, 4))).contains("su #0 #4"));
+        assert!(
+            rule("/var/log/a.log", Some(("root".into(), "syslog".into())))
+                .contains("su root syslog")
+        );
+        assert_eq!(id_name("/etc/passwd", 0), "root");
         assert!(!valid("/var/log/../etc/x") && !valid("/etc/x") && !valid("/var/log/a b"));
         assert_eq!(
             rule_file("/var/log/suricata/eve.json"),
