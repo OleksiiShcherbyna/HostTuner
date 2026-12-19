@@ -79,12 +79,12 @@ jobs:
       # host CPU contention turning the bounded 5-second iperf run into noise.
       max-parallel: 1
       matrix:
-        distro: [ubuntu-24.04, ubuntu-26.04, ubuntu-26.10, debian-13]
+        distro: [ubuntu-24.04, ubuntu-26.04, ubuntu-26.10, ubuntu-27.04, debian-13]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # 26.10 is an interim release (nine months of support) and new here: a failure is shown
-    # but does not turn the run red.
-    continue-on-error: ${{ matrix.distro == 'ubuntu-26.10' }}
+    # 26.10 is an interim release (nine months of support) and new here; 27.04 is still in
+    # development (release 22 April 2027): a failure is shown but does not turn the run red.
+    continue-on-error: ${{ matrix.distro == 'ubuntu-26.10' || matrix.distro == 'ubuntu-27.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
