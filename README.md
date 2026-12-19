@@ -53,7 +53,7 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 - **Events beside the graphs:** what the alerts noticed (a problem, back to normal, an SSH login, a new key) is kept for eight days and listed under the history graphs.
 - **The Overview score** (0 to 100) beside each server in the list, and a Russian/English switch, a password strength bar and a Caps Lock note on the sign-in screen; wrong tries are counted on disk.
 - **Import from PuTTY** sessions together with `~/.ssh/config`.
-- **Drift:** a baseline of users, SSH keys, ports and boot services, and what changed since, in plain words.
+- **Drift:** a baseline of users, SSH keys, ports, boot services, key files (sshd, sudoers, cron, PAM, by checksum) and set-uid programs, and what changed since, in plain words.
 
 ## New in 0.3.14
 
@@ -229,7 +229,7 @@ The window runs natively on a Mac, but `ht` tunes Linux, so to try it without a 
 - Reboot-dependent settings need separate consent; HostTuner never reboots the server.
 - Ethereum nodes: HostTuner never reads, copies or prints keys, keystores or passwords and never starts, stops or restarts clients or validators. Testnet is the default; mainnet needs a separate typed confirmation.
 - The auto-rollback timer protects network and SSH changes. It cannot help when the server hangs or the machine is unreachable at the network level.
-- Services (start, restart, stop, boot), files (make, copy, move, permissions, delete), backups (set up, archive, check) and swap run on a real systemd in CI on Ubuntu 24.04, 26.04 and Debian 13. Updates, the daily check, cleanup, log rotation and CIS fixes have unit tests only: try them in a VM first. The history and alerts timers were also run on Ubuntu 24.04 in a VM.
+- Run on a real systemd in CI on Ubuntu 24.04, 26.04 and Debian 13: services (start, restart, stop, boot), files (make, copy, move, permissions, delete), backups (set up, archive, check), swap, CIS fixes with undo, cleanup of the package cache, log rotation, the update list, and drift (changed key files and new set-uid programs). Installing updates and deleting users or archives have unit tests only: try them in a VM first. The history and alerts timers were also run on Ubuntu 24.04 in a VM.
 - Not covered yet: other bootloaders than GRUB and non-Debian-family systems.
 
 ## Support the project

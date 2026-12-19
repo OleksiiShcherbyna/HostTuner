@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Drift** also watches key files by checksum (`sshd_config` and its drop-ins, `sudoers`, cron, PAM for ssh and sudo, `ld.so.preload`, hosts, public host keys) and set-uid/set-gid programs; a changed file is told by its path. Checked in CI on a real system (`cargo xtask vm <distro> drift`).
+- **Fix:** the logrotate rule used `su #0 #4`, which logrotate refuses; it now writes user and group names. Found by the new CI scenario on a real logrotate.
+- CI scenario `maintain` also covers CIS fix and undo, cleanup, logrotate and the update list, on Ubuntu 24.04, 26.04 and Debian 13.
 - Releases carry a signed statement of where each file was built (GitHub build provenance): `gh attestation verify FILE --repo OleksiiShcherbyna/HostTuner`. Takes effect with the next tagged release; not yet run.
 - **CI scenario `maintain`** (`cargo xtask vm <distro> maintain`): services, files, a backup and a swap file are changed on a real systemd and checked from outside `ht`, on Ubuntu 24.04, 26.04 and Debian 13.
 - Audit: files that may hold passwords or keys (`.env`, private keys, Compose files with a password word) and that every user can read, by name only; Ubuntu Pro and Livepatch status as a note.
