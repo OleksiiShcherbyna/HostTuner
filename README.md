@@ -228,7 +228,7 @@ The window runs natively on a Mac, but `ht` tunes Linux, so to try it without a 
 - Reboot-dependent settings need separate consent; HostTuner never reboots the server.
 - Ethereum nodes: HostTuner never reads, copies or prints keys, keystores or passwords and never starts, stops or restarts clients or validators. Testnet is the default; mainnet needs a separate typed confirmation.
 - The auto-rollback timer protects network and SSH changes. It cannot help when the server hangs or the machine is unreachable at the network level.
-- Updates, services, the daily check, cleanup, log rotation, CIS fixes, backups and deleting have unit tests only. Try them in a VM first. The history and alerts timers were also run on Ubuntu 24.04 in a VM.
+- Services (start, restart, stop, boot), files (make, copy, move, permissions, delete), backups (set up, archive, check) and swap run on a real systemd in CI on Ubuntu 24.04, 26.04 and Debian 13. Updates, the daily check, cleanup, log rotation and CIS fixes have unit tests only: try them in a VM first. The history and alerts timers were also run on Ubuntu 24.04 in a VM.
 - Not covered yet: other bootloaders than GRUB and non-Debian-family systems.
 
 ## Support the project

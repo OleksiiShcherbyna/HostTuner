@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **CI scenario `maintain`** (`cargo xtask vm <distro> maintain`): services, files, a backup and a swap file are changed on a real systemd and checked from outside `ht`, on Ubuntu 24.04, 26.04 and Debian 13.
+- Audit: files that may hold passwords or keys (`.env`, private keys, Compose files with a password word) and that every user can read, by name only; Ubuntu Pro and Livepatch status as a note.
 - **Ubuntu 26.04 LTS** is on the list of systems where changes are made (`cargo xtask vm ubuntu-26.04` builds the test machine); its QEMU scenarios pass in CI like those of 24.04 and Debian 13.
 - **CIS selection: 89 checks** (was 21), all read-only: more kernel settings, SSH ciphers, key exchange (and whether post-quantum exchange is offered), password ageing, mount options of `/dev/shm` and `/tmp`, kernel modules that should be off, old services and packages, system accounts with a shell, duplicate user ids, sudo `use_pty`.
 - Audit: open ports are one line (`33 port(s) are open: 22 (sshd), 80 ...`), not one line per port.
