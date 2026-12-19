@@ -673,12 +673,17 @@ fn ipv4_from_proc_hex(raw: &str) -> Option<String> {
     ))
 }
 
-/// Releases whose changes are made and checked: Ubuntu 24.04 and 26.04 LTS, Debian 13.
+/// Releases whose changes are made and checked: Ubuntu 24.04 and 26.04 LTS, 26.10 (an interim
+/// release, supported by Canonical until July 2027), Debian 13.
 /// Any other system gets diagnostics only.
 pub fn supported_release(architecture: &str, id: &str, version: &str) -> bool {
     matches!(architecture, "x86_64" | "aarch64")
         && match id {
-            "ubuntu" => version.starts_with("24.04") || version.starts_with("26.04"),
+            "ubuntu" => {
+                version.starts_with("24.04")
+                    || version.starts_with("26.04")
+                    || version.starts_with("26.10")
+            }
             "debian" => version == "13",
             _ => false,
         }
@@ -691,6 +696,8 @@ mod tests {
         use super::supported_release as ok;
         assert!(ok("x86_64", "ubuntu", "24.04"));
         assert!(ok("aarch64", "ubuntu", "26.04"));
+        assert!(ok("x86_64", "ubuntu", "26.10"));
+        assert!(!ok("x86_64", "ubuntu", "27.04"));
         assert!(ok("x86_64", "debian", "13"));
         assert!(!ok("x86_64", "ubuntu", "22.04"));
         assert!(!ok("x86_64", "ubuntu", "25.10"));

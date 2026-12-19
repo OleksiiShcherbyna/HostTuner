@@ -94,6 +94,8 @@ jobs:
       - run: chmod 0755 target/release/ht
       - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client gcc
       - name: Boot disposable QEMU guest and run rollback scenarios
+        # 27.04 is not on the list of supported systems yet, so the tuning plan is off there by design.
+        if: matrix.distro != 'ubuntu-27.04'
         env:
           TW_E2E_ARTIFACT_DIR: ${{ runner.temp }}/tunewright-e2e
           TW_E2E_IPERF_ONLY: ${{ inputs.iperf_diagnostics_only && '1' || '0' }}
