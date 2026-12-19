@@ -142,25 +142,29 @@ fn maintain(vm: &Vm, log: &mut Log) -> Result<()> {
         "the test unit is made",
     )?;
     need(
-        &vm.sudo("printf 'START\\n' | ht service start twmaint && systemctl is-active twmaint")?,
+        &vm.sudo(
+            "printf 'START\\n' | ht service start twmaint.service && systemctl is-active twmaint",
+        )?,
         "start",
     )?;
     need(
-        &vm.sudo("p=$(systemctl show -p MainPID --value twmaint); printf 'RESTART\\n' | ht service restart twmaint && q=$(systemctl show -p MainPID --value twmaint); [ \"$p\" != \"$q\" ] && systemctl is-active twmaint")?,
+        &vm.sudo("p=$(systemctl show -p MainPID --value twmaint); printf 'RESTART\\n' | ht service restart twmaint.service && q=$(systemctl show -p MainPID --value twmaint); [ \"$p\" != \"$q\" ] && systemctl is-active twmaint")?,
         "restart gives the service a new process",
     )?;
     need(
-        &vm.sudo("printf 'ENABLE\\n' | ht service enable twmaint && systemctl is-enabled twmaint")?,
+        &vm.sudo("printf 'ENABLE\\n' | ht service enable twmaint.service && systemctl is-enabled twmaint")?,
         "enable at boot",
     )?;
     need(
         &vm.sudo(
-            "printf 'DISABLE\\n' | ht service disable twmaint && ! systemctl is-enabled twmaint",
+            "printf 'DISABLE\\n' | ht service disable twmaint.service && ! systemctl is-enabled twmaint",
         )?,
         "disable at boot",
     )?;
     need(
-        &vm.sudo("printf 'STOP\\n' | ht service stop twmaint && ! systemctl is-active twmaint")?,
+        &vm.sudo(
+            "printf 'STOP\\n' | ht service stop twmaint.service && ! systemctl is-active twmaint",
+        )?,
         "stop",
     )?;
     need(
