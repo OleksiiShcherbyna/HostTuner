@@ -7,7 +7,7 @@
 //! exactly. It refuses unless the person already logs in with a key and passwords are off,
 //! and it never installs packages.
 use crate::fixes::{
-    CONFIRM_WINDOW, FixJournal, SshControl, accounts_with_keys, now_unix, ours, restore_file, save,
+    CONFIRM_WINDOW, FixJournal, SshControl, accounts_with_keys, now_unix, restore_file, save,
     write_file,
 };
 use crate::{apply::OperationLock, network_guard::RollbackGuard};
@@ -95,6 +95,11 @@ pub fn status(root: &Path) -> Status {
         }),
         fix_id: j.map(|j| j.id),
     }
+}
+
+/// Is this drop-in one that HostTuner wrote for the second step?
+fn ours(text: &str) -> bool {
+    text.starts_with(HEADER)
 }
 
 /// The text of the sshd drop-in for one person.
@@ -369,6 +374,12 @@ mod tests {
         ));
         // Everyone else stays on the key alone.
         assert!(t.contains("\nAuthenticationMethods publickey\n"));
+    }
+
+    #[test]
+    fn the_drop_in_is_recognised_as_ours_and_others_are_not() {
+        assert!(ours(&dropin_text("alice")));
+        assert!(!ours("PermitRootLogin no\n"));
     }
 
     #[test]
