@@ -211,7 +211,7 @@ fn maintain(vm: &Vm, log: &mut Log) -> Result<()> {
 
     log.step("swap: make a swap file, then take it away");
     need(
-        &vm.sudo("printf 'SWAP\\n' | ht swap create --mib 64 && swapon --show | grep -q .")?,
+        &vm.sudo("printf 'SWAP\\n' | ht swap create --mib 256 && swapon --show | grep -q .")?,
         "swap is made and in use",
     )?;
     need(
