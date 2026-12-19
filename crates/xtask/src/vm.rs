@@ -36,6 +36,13 @@ pub fn distro(name: &str) -> Result<Distro> {
             sum_tool: "sha256sum",
             default_port: 2233,
         },
+        "ubuntu-26.10" => Distro {
+            name: "ubuntu-26.10",
+            url: "https://cloud-images.ubuntu.com/stonking/current",
+            image: "stonking-server-cloudimg-amd64.img",
+            sum_tool: "sha256sum",
+            default_port: 2234,
+        },
         "debian-13" => Distro {
             name: "debian-13",
             url: "https://cloud.debian.org/images/cloud/trixie/latest",
@@ -43,7 +50,9 @@ pub fn distro(name: &str) -> Result<Distro> {
             sum_tool: "sha512sum",
             default_port: 2232,
         },
-        other => bail!("unknown distro `{other}` (ubuntu-24.04, ubuntu-26.04 or debian-13)"),
+        other => bail!(
+            "unknown distro `{other}` (ubuntu-24.04, ubuntu-26.04, ubuntu-26.10 or debian-13)"
+        ),
     })
 }
 
