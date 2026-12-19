@@ -82,11 +82,21 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # For the signed statement of where each file was built (see "Check a download").
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: files
           merge-multiple: true
+      - name: Say where every file was built (build provenance)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            files/HostTuner-*-linux-TUI-*
+            files/HostTuner-*-linux-GUI-x86_64.tar.gz
+            files/HostTuner-*-windows-GUI-x86_64.zip
       - name: One checksum file for everything
         working-directory: files
         run: |
@@ -108,7 +118,7 @@ jobs:
           | The same on an ARM Linux server (also Multipass on an Apple Silicon Mac) | **HostTuner-*-linux-TUI-aarch64** |
 
           Install on a server: `sudo install -m 0755 HostTuner-*-linux-TUI-$(uname -m) /usr/local/bin/ht`, then `sudo ht`.
-          Check a download: `sha256sum -c --ignore-missing SHA256SUMS`. What changed: CHANGELOG.md.
+          Check a download: `sha256sum -c --ignore-missing SHA256SUMS`, and where it was built: `gh attestation verify FILE --repo OleksiiShcherbyna/HostTuner`. What changed: CHANGELOG.md.
           The window for a Mac (Apple Silicon, **HostTuner-*-macos-GUI-arm64.dmg**) is added a few minutes after the rest; it is not signed: `xattr -dr com.apple.quarantine /Applications/HostTuner.app` if macOS refuses to open it.
           NOTES
           sed -i 's/^          //' notes.md

@@ -111,6 +111,7 @@ Take a file from **[Releases](https://github.com/OleksiiShcherbyna/HostTuner/rel
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS      # must print: OK
+gh attestation verify HostTuner-*-linux-TUI-$(uname -m) --repo OleksiiShcherbyna/HostTuner   # where it was built (releases after 0.3.14)
 sudo install -m 0755 HostTuner-*-linux-TUI-$(uname -m) /usr/local/bin/ht
 sudo ht
 ```

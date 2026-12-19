@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Releases carry a signed statement of where each file was built (GitHub build provenance): `gh attestation verify FILE --repo OleksiiShcherbyna/HostTuner`. Takes effect with the next tagged release; not yet run.
 - **CI scenario `maintain`** (`cargo xtask vm <distro> maintain`): services, files, a backup and a swap file are changed on a real systemd and checked from outside `ht`, on Ubuntu 24.04, 26.04 and Debian 13.
 - Audit: files that may hold passwords or keys (`.env`, private keys, Compose files with a password word) and that every user can read, by name only; Ubuntu Pro and Livepatch status as a note.
 - **Ubuntu 26.04 LTS** is on the list of systems where changes are made (`cargo xtask vm ubuntu-26.04` builds the test machine); its QEMU scenarios pass in CI like those of 24.04 and Debian 13.
