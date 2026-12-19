@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- A connection the server cut during the key exchange (`kex_exchange_identification ... Connection reset`, `mux_client_request_session ... Broken pipe`) is tried again up to three times, on a fresh connection, instead of showing the raw ssh error. Only when nothing had run yet.
+- The chosen server and the open tab are plain at a glance: tinted ground, an outline in the accent colour and an accent bar on the left edge.
+- Tighter spacing: page padding, gaps between cards and the server list are smaller.
 - A fix that is already in effect (ufw on) shows a green "already on" instead of the yellow "cannot be applied now", without the long explanation.
 - The confirmation window: the word to type (FIREWALL, BASELINE ...) is now a button, one click puts it into the box.
 - "Cannot be applied now" reasons on the Security tab are shown in the language of the window, and the ufw one now says plainly that the firewall is already on and what to do next.

@@ -414,6 +414,44 @@ pub fn run(
     share: bool,
     progress: &mut dyn FnMut(bool, &[u8]),
 ) -> Result<Outcome, String> {
+    let mut share = share;
+    let mut attempt = 0;
+    loop {
+        let out = run_once(target, remote, input.clone(), timeout, share, progress)?;
+        attempt += 1;
+        if attempt >= 3 || !transient(&out) {
+            return Ok(out);
+        }
+        // A shared connection that died is not tried again; a server that is busy gets a pause.
+        share = false;
+        std::thread::sleep(Duration::from_millis(700 * attempt));
+    }
+}
+
+/// A connection that never got as far as running the command: the server cut it during the
+/// key exchange (too many logins at once, a rate limit) or the shared connection was gone.
+/// Nothing was run, so the command can be sent again.
+fn transient(out: &Outcome) -> bool {
+    out.code == Some(255)
+        && out.stdout.is_empty()
+        && (out.stderr.contains("kex_exchange_identification")
+            || out.stderr.contains("mux_client_request_session")
+                && out.stderr.lines().all(|l| {
+                    l.contains("mux_client")
+                        || l.contains("kex_exchange_identification")
+                        || l.starts_with("Connection reset by")
+                        || l.trim().is_empty()
+                }))
+}
+
+fn run_once(
+    target: &Target,
+    remote: &str,
+    input: Vec<u8>,
+    timeout: Duration,
+    share: bool,
+    progress: &mut dyn FnMut(bool, &[u8]),
+) -> Result<Outcome, String> {
     let mut command = command(target, share, false)?;
     destination(&mut command, target);
     command.arg(remote);
@@ -847,5 +885,14 @@ mod tests {
             "auth"
         );
         assert_eq!(failure_kind("Connection refused"), "connect");
+        let cut = |stderr: &str, stdout: &[u8]| Outcome {
+            code: Some(255),
+            stdout: stdout.to_vec(),
+            stderr: stderr.to_owned(),
+        };
+        let seen = "mux_client_request_session: read from master failed: Broken pipe\nkex_exchange_identification: read: Connection reset by peer\nConnection reset by 1.2.3.4 port 22\n";
+        assert!(transient(&cut(seen, b"")));
+        assert!(!transient(&cut(seen, b"partial")));
+        assert!(!transient(&cut("Permission denied (publickey).", b"")));
     }
 }

@@ -1643,16 +1643,23 @@ impl Twc {
             .id(("server", id))
             .group("server-row")
             .w_full()
-            .gap_2p5()
-            .px_3()
-            .py_2p5()
+            .relative()
+            .gap_2()
+            .px_2p5()
+            .py_2()
             .when(indent, |d| d.ml_2())
             .rounded_xl()
             .items_center()
             .cursor_pointer()
-            .when(active, |d| d.bg(theme.primary.opacity(0.14)))
+            .border_1()
+            .when(active, |d| {
+                d.bg(theme.primary.opacity(0.16))
+                    .border_color(theme.primary.opacity(0.6))
+                    .child(ui::selected_bar(theme.primary))
+            })
             .when(!active, |d| {
                 d.bg(theme.foreground.opacity(0.03))
+                    .border_color(gpui::transparent_black())
                     .hover(|d| d.bg(theme.foreground.opacity(0.07)))
             })
             .on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone()))
@@ -1719,7 +1726,7 @@ impl Twc {
         let groups = self.m.app.categories();
         let all_ids: Vec<u64> = servers.iter().filter_map(|s| s["id"].as_u64()).collect();
 
-        let mut list = v_flex().gap_3();
+        let mut list = v_flex().gap_2();
         for g in &groups {
             let g = g.clone();
             let members: Vec<&Value> = servers
@@ -2242,7 +2249,7 @@ impl Twc {
                 )
                 .into_any_element();
         }
-        let mut body = v_flex().gap_4().px_6().py_5().w_full().min_w_0();
+        let mut body = v_flex().gap_3().px_4().py_3().w_full().min_w_0();
         for banner in self.pending_banners(cx) {
             body = body.child(banner);
         }
@@ -2456,11 +2463,18 @@ impl Twc {
                     .items_center()
                     .when(!open, |d| d.justify_center())
                     .when(open, |d| d.px_3())
+                    .relative()
                     .rounded_xl()
                     .cursor_pointer()
-                    .when(active, |d| d.bg(theme.primary.opacity(0.16)))
+                    .border_1()
+                    .when(active, |d| {
+                        d.bg(theme.primary.opacity(0.16))
+                            .border_color(theme.primary.opacity(0.6))
+                            .child(ui::selected_bar(theme.primary))
+                    })
                     .when(!active, |d| {
-                        d.hover(|d| d.bg(theme.foreground.opacity(0.07)))
+                        d.border_color(gpui::transparent_black())
+                            .hover(|d| d.bg(theme.foreground.opacity(0.07)))
                     })
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
