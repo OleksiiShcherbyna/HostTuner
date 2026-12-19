@@ -25,7 +25,8 @@ pub struct AuditItem {
     pub fix: Option<&'static str>,
 }
 
-pub const IDS: [&str; 26] = [
+pub const IDS: [&str; 27] = [
+    "ubuntu-pro",
     "cpu-mitigations-off",
     "platform-unsupported",
     "sshd-unreadable",
@@ -62,6 +63,8 @@ pub struct SystemFacts {
     pub unattended_upgrades: Option<bool>,
     pub security_updates: Option<usize>,
     pub reboot_required: bool,
+    /// Ubuntu Pro: (attached, Livepatch on). `None` where `pro` is not installed.
+    pub pro: Option<(bool, bool)>,
     /// (path, mode, owner uid) for sensitive files that exist.
     pub files: Vec<(String, u32, u32)>,
 }
@@ -141,6 +144,17 @@ pub fn gather_with(root: &Path, phase: &mut dyn FnMut(&'static str)) -> SystemFa
     })
 }
 
+/// `pro status --format json`: whether the machine is attached, and Livepatch is on.
+pub fn parse_pro(text: &str) -> Option<(bool, bool)> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let attached = v["attached"].as_bool()?;
+    let livepatch = v["services"].as_array().is_some_and(|list| {
+        list.iter()
+            .any(|s| s["name"] == "livepatch" && s["status"] == "enabled")
+    });
+    Some((attached, livepatch))
+}
+
 /// The security updates among the waiting ones.
 pub fn security_count(list: &[crate::updates::Package]) -> usize {
     list.iter().filter(|p| p.security).count()
@@ -174,6 +188,8 @@ pub fn gather_counted(
                 facts.sshd = Some(map);
             }
         }
+        facts.pro = crate::scan::fixed_command("/usr/bin/pro", &["status", "--format", "json"])
+            .and_then(|t| parse_pro(&t));
         phase("updates");
         // `apt list`, not a simulated upgrade: with hundreds of updates that takes a minute.
         facts.security_updates = security_updates();
@@ -396,6 +412,25 @@ pub fn audit(scan: &HostScan, facts: &SystemFacts) -> Vec<AuditItem> {
             Vec::new(),
         );
     }
+    match facts.pro {
+        Some((false, _)) => add(
+            "ubuntu-pro",
+            "updates",
+            Info,
+            "Ubuntu Pro is not attached: no extended security updates and no Livepatch (kernel fixes without a reboot). It is free for personal use on up to five machines.".into(),
+            None,
+            Vec::new(),
+        ),
+        Some((true, false)) => add(
+            "ubuntu-pro",
+            "updates",
+            Info,
+            "Ubuntu Pro is attached but Livepatch is off: kernel security fixes wait for a reboot.".into(),
+            None,
+            Vec::new(),
+        ),
+        _ => {}
+    }
     // Permissions
     for (path, mode, uid) in &facts.files {
         let world_writable = mode & 0o002 != 0;
@@ -551,6 +586,17 @@ pub fn render(items: &[AuditItem]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pro_status_is_read_from_json() {
+        let on = r#"{"attached": true, "services": [{"name": "livepatch", "status": "enabled"}]}"#;
+        assert_eq!(super::parse_pro(on), Some((true, true)));
+        assert_eq!(
+            super::parse_pro(r#"{"attached": false, "services": []}"#),
+            Some((false, false))
+        );
+        assert_eq!(super::parse_pro("not json"), None);
+    }
+
     #[test]
     fn the_score_falls_with_problems_and_warnings_and_stops_at_zero() {
         let item = |severity| super::AuditItem {
