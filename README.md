@@ -15,7 +15,7 @@ One static binary with a terminal UI, and a desktop window that manages your ser
 ![Servers](https://img.shields.io/badge/servers-Ubuntu%2024.04%20%7C%20Debian%2013-E95420?logo=ubuntu&logoColor=white)
 ![Window](https://img.shields.io/badge/window-macOS%20%7C%20Linux%20%7C%20Windows-555?logo=linux&logoColor=white)
 
-[Install](#install) · [The window](#the-window-htc) · [The terminal](#the-terminal-sudo-ht) · [Safety](#safety) · [Built with](#built-with) · [Reference](docs/guide.md) · [Compared with others](docs/competitors.md)
+[Install](#install) · [The window](#the-window-htc) · [The terminal](#the-terminal-sudo-ht) · [Safety](#safety) · [Built with](#built-with) · [Reference](docs/guide.md) · [Compared with others](docs/competitors.md) (Russian) · [What to improve](docs/improvements.md) (Russian)
 
 <img src="docs/screenshots/demo.gif" width="860" alt="Check the server, read what each fix would change, see the typed confirmation">
 
@@ -45,6 +45,8 @@ A server collects trouble quietly: password logins left open, updates waiting, a
 
 ## On main, not released yet
 
+- **Clearer confirmations:** the word to type is a small button that fills the box; a fix that is already in effect shows a green "already on"; reasons for a refused fix are in the window's language.
+- **Dependencies and audit:** ratatui 0.30 (`cargo audit` is clean), every `unsafe` call to the C library is in one module or has a `SAFETY` comment.
 - **Steadier connections, clearer choice:** a connection cut by the server while it starts (ssh `kex_exchange_identification`, a dead shared connection) is retried instead of shown as an error; the chosen server and tab have an outline; spacing is tighter.
 - **Reached through another server:** a "through a server first" field in the server form (`user@host:port`, ssh `-J`). The jump server is reached by key or agent only; a password goes to the target server and nothing else.
 - **More ways to be told, and when not to:** a chat webhook (Slack, Discord, Mattermost) and ntfy beside Telegram and e-mail, quiet hours (findings are held and told afterwards), and an alert when the newest backup is older than N days.
@@ -204,7 +206,7 @@ All commands, profiles, measurements, fixes, the custom kernel and testing: **[d
 | Connection | your system's OpenSSH; no server process, no open port |
 | On the server | apt and dpkg, systemd, ufw, the Docker CLI; static musl binaries for x86-64 and ARM |
 | Secrets | macOS Keychain, Windows Credential Manager or Secret Service; the window's own password as an Argon2id hash |
-| Checks | unit and mutation tests, QEMU end-to-end runs, GitHub Actions releases |
+| Checks | unit tests, tests that change a real (disposable) system, QEMU end-to-end runs, GitHub Actions releases |
 
 ```
 crates/engine      everything done on a server, and the terminal UI
@@ -215,11 +217,11 @@ crates/client-gui  the window itself
 
 ## Try it safely on a Mac
 
-HostTuner tunes Linux, so on a Mac it runs inside a Multipass Ubuntu VM; there is no macOS binary. On a Linux machine run `cargo xtask release` (it builds `x86_64` and `aarch64` static files and one `SHA256SUMS`). Copy `dist/` to the Mac and run `tests/multipass.sh` (read-only checks) or `tests/multipass.sh apply` (also measures, applies and rolls back inside the VM). The script deletes its VM when it ends and never touches the Mac.
+The window runs natively on a Mac, but `ht` tunes Linux, so to try it without a server it runs inside a Multipass Ubuntu VM; there is no macOS build of `ht`. On a Linux machine run `cargo xtask release` (it builds `x86_64` and `aarch64` static files and one `SHA256SUMS`). Copy `dist/` to the Mac and run `tests/multipass.sh` (read-only checks) or `tests/multipass.sh apply` (also measures, applies and rolls back inside the VM). The script deletes its VM when it ends and never touches the Mac.
 
 ## Limits
 
-- Ubuntu 24.04 and Debian 13 only. x86-64 is tested in QEMU guests. aarch64 was checked on Ubuntu 24.04 in Multipass on Apple Silicon, not on Debian. Other systems get diagnostics, not changes.
+- Ubuntu 24.04 and Debian 13 only. Ubuntu 26.04 LTS (April 2026), Ubuntu 22.04 and Debian 12 are not supported yet: there you get diagnostics, not changes. x86-64 is tested in QEMU guests. aarch64 was checked on Ubuntu 24.04 in Multipass on Apple Silicon, not on Debian. Other systems get diagnostics, not changes.
 - HostTuner is tested in QEMU virtual machines. A virtual machine does not show real CPU governor, IRQ, disk controller or network behaviour. Charts from a VM prove the program works, not that your hardware gets faster. The program says so when it detects a hypervisor.
 - A measurement error, a timeout or a different target means "unconfirmed"; the program then recommends a rollback.
 - Settings that need evidence (swap pressure, NVMe, a running database or file service, bare metal) stay off without it.
